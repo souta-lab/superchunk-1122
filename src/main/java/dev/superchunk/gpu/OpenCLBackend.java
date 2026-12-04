@@ -34,10 +34,19 @@ public final class OpenCLBackend {
 
     private static volatile boolean available = false;
     private static volatile boolean fp32 = false;
+    private static volatile boolean crDivideApplied = false;
+    private static volatile String nvOptLevelFlag = null;
     private static GpuConfig config = GpuConfig.defaults();
     private static OpenCLDevice chosenDevice;
     private static long context = NULL;
     private static long commandQueue = NULL;
+
+    private static final boolean CR_DIVIDE_ENABLED =
+            !"false".equalsIgnoreCase(System.getProperty("superchunk.gpu.crDivide", "true"));
+    private static final boolean ALLOW_CPU_DEVICE =
+            Boolean.getBoolean("superchunk.gpu.allowCpuDevice");
+    private static final String NV_OPT_LEVEL =
+            System.getProperty("superchunk.gpu.nvOptLevel", "").trim();
 
     private OpenCLBackend() {
     }
@@ -86,6 +95,10 @@ public final class OpenCLBackend {
                 context = ctx;
                 commandQueue = queue;
                 fp32 = config.desiredFp().useFp32(picked.fp64());
+                crDivideApplied = fp32 && CR_DIVIDE_ENABLED && picked.crDivideFp32();
+                nvOptLevelFlag = (picked.nvCompilerOptions() && !NV_OPT_LEVEL.isEmpty())
+                        ? "-cl-nv-opt-level=" + NV_OPT_LEVEL
+                        : null;
                 available = true;
             }
         } catch (Throwable t) {
@@ -96,6 +109,12 @@ public final class OpenCLBackend {
 
     public static synchronized void shutdown() {
         available = false;
+        crDivideApplied = false;
+        nvOptLevelFlag = null;
+        try {
+            CLProgramCache.clearMemory();
+        } catch (Throwable ignored) {
+        }
         if (commandQueue != NULL) {
             try {
                 clFinish(commandQueue);
@@ -120,6 +139,14 @@ public final class OpenCLBackend {
 
     public static boolean isFp32() {
         return fp32;
+    }
+
+    public static boolean crDivideApplied() {
+        return crDivideApplied;
+    }
+
+    public static String nvOptLevelFlag() {
+        return nvOptLevelFlag;
     }
 
     public static OpenCLDevice getDevice() {
@@ -149,13 +176,16 @@ public final class OpenCLBackend {
             for (int p = 0; p < platforms.capacity(); p++) {
                 long platform = platforms.get(p);
                 CLCapabilities platformCaps = CL.createPlatformCapabilities(platform);
+                long deviceType = ALLOW_CPU_DEVICE
+                        ? (CL_DEVICE_TYPE_GPU | CL_DEVICE_TYPE_CPU)
+                        : CL_DEVICE_TYPE_GPU;
                 IntBuffer numDevicesBuf = stack.mallocInt(1);
-                int rc = clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, null, numDevicesBuf);
+                int rc = clGetDeviceIDs(platform, deviceType, null, numDevicesBuf);
                 if (rc != CL_SUCCESS || numDevicesBuf.get(0) == 0) {
                     continue;
                 }
                 PointerBuffer devices = stack.mallocPointer(numDevicesBuf.get(0));
-                if (clGetDeviceIDs(platform, CL_DEVICE_TYPE_GPU, devices, (IntBuffer) null) != CL_SUCCESS) {
+                if (clGetDeviceIDs(platform, deviceType, devices, (IntBuffer) null) != CL_SUCCESS) {
                     continue;
                 }
                 for (int d = 0; d < devices.capacity(); d++) {
