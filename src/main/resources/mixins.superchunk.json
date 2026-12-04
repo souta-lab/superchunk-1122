@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "package": "dev.superchunk.mixin",
+  "refmap": "mixins.superchunk.refmap.json",
+  "compatibilityLevel": "JAVA_8",
+  "plugin": "dev.superchunk.SuperChunkMixinPlugin",
+  "mixins": [],
+  "client": [],
+  "server": []
+}

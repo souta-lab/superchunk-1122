@@ -1,0 +1,29 @@
+SuperChunk 1.12.2 (Cleanroom Port)
+==================================
+
+SuperChunk 1.12.2 is a Minecraft 1.12.2 (Cleanroom / Forge) port and adaptation
+of TheProKnightGamer/SuperChunk (NeoForge 1.21.1, commit bad6b42).
+
+The combined work is distributed under the GNU Lesser General Public License,
+version 3.0 (LGPL-3.0-only; see LICENSE).
+
+Upstream & Attributions
+-----------------------
+
+SuperChunk (NeoForge 1.21.1) — GPU/OpenCL host backend, chunk IO helpers, and
+worldgen optimization techniques:
+  Upstream:  https://github.com/TheProKnightGamer/SuperChunk
+  License:   GNU LGPL-3.0-only
+  Copyright: (c) 2026 the SuperChunk authors
+
+Upstream SuperChunk incorporates and credits:
+  - C2ME / FlowSched / VMP (ishland, MIT)
+  - MixinSquared (Bawnorton, MIT)
+  - Lithium (CaffeineMC, GNU LGPL-3.0)
+  - ScalableLux / Starlight (RelativityMC / Spottedleaf, GNU LGPL-3.0)
+  - Noisium (steveplays28, GNU LGPL-3.0-or-later)
+
+LWJGL OpenCL Java bindings (org.lwjgl:lwjgl-opencl):
+  Upstream:  https://www.lwjgl.org/
+  License:   BSD-3-Clause
+  Copyright: (c) 2012-present Lightweight Java Game Library
