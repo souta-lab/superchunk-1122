@@ -1,0 +1,176 @@
+package dev.superchunk.mixin.server;
+
+import dev.superchunk.SuperChunkMod;
+import dev.superchunk.scheduler.TerrainPrefetchPool;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import net.minecraft.world.WorldServer;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.IChunkLoader;
+import net.minecraft.world.gen.ChunkGeneratorEnd;
+import net.minecraft.world.gen.ChunkGeneratorHell;
+import net.minecraft.world.gen.ChunkGeneratorOverworld;
+import net.minecraft.world.gen.ChunkProviderServer;
+import net.minecraft.world.gen.IChunkGenerator;
+import org.spongepowered.asm.mixin.Final;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+import java.util.Collections;
+import java.util.Map;
+import java.util.Optional;
+import java.util.WeakHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Wires {@link TerrainPrefetchPool} into {@code ChunkProviderServer} (Phase 1B).
+ *
+ * <p>Behaviour:
+ * <ul>
+ *   <li>After a chunk is provided, the ring of neighbours (config
+ *       {@code worldgen.prefetchRadius}) is scheduled for Phase 1 generation on the
+ *       prefetch pool, skipping positions already loaded or already on disk.</li>
+ *   <li>When {@code provideChunk} is later asked for a prefetched position, the
+ *       finished chunk is consumed: it is registered in {@code loadedChunks} and run
+ *       through {@code onLoad} + {@code populate} on the server thread, exactly like
+ *       the vanilla generated-chunk path — Phase 2 ({@code populate}) always stays
+ *       on the server thread for mod compatibility.</li>
+ *   <li>Positions that exist on disk are never consumed from the pool (the vanilla
+ *       file load wins), and a position generated synchronously invalidates any
+ *       in-flight prefetch for it.</li>
+ * </ul>
+ *
+ * <p><b>Generator thread-safety:</b> vanilla generators mutate shared state
+ * ({@code Random}, {@code depthBuffer}, structure maps) inside {@code generateChunk}.
+ * All generation for one generator instance — pool workers and the server thread
+ * alike — is therefore serialised on a per-generator {@link ReentrantLock} while
+ * prefetch is active for that provider. The pool still overlaps generation with the
+ * server thread's tick/populate/save work, and different dimensions generate in
+ * parallel. Only the three exact vanilla generator classes are eligible; any custom
+ * {@code IChunkGenerator} (or subclass) keeps the untouched vanilla path.
+ */
+@Mixin(ChunkProviderServer.class)
+public abstract class ChunkProviderServerMixin {
+
+    private static final Map<IChunkGenerator, ReentrantLock> SUPERCHUNK_GEN_LOCKS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final Map<ChunkProviderServer, TerrainPrefetchPool<Chunk>> SUPERCHUNK_POOLS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    @Shadow
+    @Final
+    public IChunkGenerator chunkGenerator;
+
+    @Shadow
+    @Final
+    public IChunkLoader chunkLoader;
+
+    @Shadow
+    @Final
+    public Long2ObjectMap<Chunk> loadedChunks;
+
+    @Shadow
+    @Final
+    public WorldServer world;
+
+    @Shadow
+    public abstract Chunk getLoadedChunk(int x, int z);
+
+    @Inject(method = "provideChunk", at = @At("HEAD"), cancellable = true)
+    private void superchunk$provideChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        if (!superchunk$prefetchActive()) {
+            return;
+        }
+        superchunk$genLock().lock();
+        if (this.getLoadedChunk(x, z) != null) {
+            return; // vanilla loadChunk inside provideChunk returns it
+        }
+        TerrainPrefetchPool<Chunk> pool = superchunk$pool();
+        if (pool == null) {
+            return;
+        }
+        // A chunk that exists on disk must come from the file, never from prefetch.
+        if (this.chunkLoader.isChunkGeneratedAt(x, z)) {
+            pool.invalidate(x, z);
+            return;
+        }
+        Optional<Chunk> prefetched = pool.poll(x, z);
+        if (prefetched.isPresent()) {
+            Chunk chunk = prefetched.get();
+            this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
+            chunk.onLoad();
+            chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+            cir.setReturnValue(chunk);
+        } else {
+            // Vanilla will generate it synchronously under the same lock; make sure a
+            // late prefetch result for this position can never be consumed afterwards.
+            pool.invalidate(x, z);
+        }
+    }
+
+    @Inject(method = "provideChunk", at = @At("RETURN"))
+    private void superchunk$provideChunkReturn(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        if (!superchunk$prefetchActive()) {
+            return;
+        }
+        try {
+            Chunk chunk = cir.getReturnValue();
+            TerrainPrefetchPool<Chunk> pool = superchunk$pool();
+            if (chunk != null && pool != null) {
+                int radius = SuperChunkMod.config().prefetchRadius();
+                if (radius > 0) {
+                    pool.prefetch(x, z, radius, key -> {
+                        int px = (int) key;
+                        int pz = (int) (key >> 32);
+                        return this.loadedChunks.containsKey(key)
+                                || this.chunkLoader.isChunkGeneratedAt(px, pz);
+                    });
+                }
+            }
+        } finally {
+            superchunk$genLock().unlock();
+        }
+    }
+
+    private boolean superchunk$prefetchActive() {
+        if (!SuperChunkMod.config().prefetchEnabled()) {
+            return false;
+        }
+        Class<?> genClass = this.chunkGenerator.getClass();
+        return genClass == ChunkGeneratorOverworld.class
+                || genClass == ChunkGeneratorHell.class
+                || genClass == ChunkGeneratorEnd.class;
+    }
+
+    private ReentrantLock superchunk$genLock() {
+        synchronized (SUPERCHUNK_GEN_LOCKS) {
+            return SUPERCHUNK_GEN_LOCKS.computeIfAbsent(this.chunkGenerator, g -> new ReentrantLock());
+        }
+    }
+
+    private TerrainPrefetchPool<Chunk> superchunk$pool() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_POOLS) {
+            TerrainPrefetchPool<Chunk> pool = SUPERCHUNK_POOLS.get(self);
+            if (pool == null) {
+                ReentrantLock lock = superchunk$genLock();
+                IChunkGenerator generator = this.chunkGenerator;
+                pool = new TerrainPrefetchPool<>(
+                        SuperChunkMod.config().worldgenThreads(),
+                        256,
+                        (gx, gz) -> {
+                            lock.lock();
+                            try {
+                                return generator.generateChunk(gx, gz);
+                            } finally {
+                                lock.unlock();
+                            }
+                        });
+                SUPERCHUNK_POOLS.put(self, pool);
+            }
+            return pool;
+        }
+    }
+}

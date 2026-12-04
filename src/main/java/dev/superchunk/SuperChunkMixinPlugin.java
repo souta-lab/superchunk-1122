@@ -45,7 +45,9 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
-        if (this.hasCubicChunks && mixinClassName.contains(".mixin.worldgen.")) {
+        if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
+                || mixinClassName.contains(".mixin.chunkio.")
+                || mixinClassName.contains(".mixin.server."))) {
             return false;
         }
         if (this.hasExternalLightingMod && mixinClassName.contains(".mixin.lighting.")) {

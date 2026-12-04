@@ -23,6 +23,8 @@ public record SuperChunkConfig(
         boolean fastNoise,
         boolean threadLocalIntCache,
         boolean asyncChunkIo,
+        boolean prefetchEnabled,
+        int prefetchRadius,
         GpuConfig gpuConfig
 ) {
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
@@ -35,6 +37,8 @@ public record SuperChunkConfig(
                 true,
                 true,
                 true,
+                true,
+                1,
                 GpuConfig.defaults()
         );
     }
@@ -76,6 +80,8 @@ public record SuperChunkConfig(
         boolean fastNoise = parseBool(props, "worldgen.fastNoise", def.fastNoise());
         boolean tlIntCache = parseBool(props, "worldgen.threadLocalIntCache", def.threadLocalIntCache());
         boolean asyncChunkIo = parseBool(props, "chunkio.async", def.asyncChunkIo());
+        boolean prefetchEnabled = parseBool(props, "worldgen.prefetch", def.prefetchEnabled());
+        int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -84,7 +90,8 @@ public record SuperChunkConfig(
         int batchWindowMicros = parseInt(props, "gpu.batchWindowMicros", def.gpuConfig().batchWindowMicros(), 0, 50_000);
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros);
-        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo, gpu);
+        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
+                prefetchEnabled, prefetchRadius, gpu);
     }
 
     public static void writeDefaultFile(Path path, SuperChunkConfig cfg) throws IOException {
@@ -101,6 +108,8 @@ public record SuperChunkConfig(
                 worldgen.fastNoise=%s
                 worldgen.threadLocalIntCache=%s
                 chunkio.async=%s
+                worldgen.prefetch=%s
+                worldgen.prefetchRadius=%d
 
                 # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -115,6 +124,8 @@ public record SuperChunkConfig(
                 cfg.fastNoise(),
                 cfg.threadLocalIntCache(),
                 cfg.asyncChunkIo(),
+                cfg.prefetchEnabled(),
+                cfg.prefetchRadius(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),
