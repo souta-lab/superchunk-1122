@@ -15,7 +15,6 @@ import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
 import net.minecraft.world.gen.NoiseGeneratorImproved;
 import net.minecraft.world.gen.NoiseGeneratorOctaves;
-import net.minecraftforge.fml.relauncher.ReflectionHelper;
 
 import java.lang.reflect.Field;
 
@@ -27,8 +26,10 @@ public final class OverworldGpuTerrain {
 
     private static ChunkGeneratorOverworld owner;
     private static World world;
+    private static NoiseGeneratorOctaves depthSource;
     private static GpuTerrainBatcher batcher;
     private static boolean disabled;
+    private static boolean dispatched;
 
     private OverworldGpuTerrain() {
     }
@@ -46,11 +47,13 @@ public final class OverworldGpuTerrain {
         if (disabled || !OpenCLBackend.isAvailable()) return false;
 
         try {
-            if (owner != generator) {
+            NoiseGeneratorOctaves depth = (NoiseGeneratorOctaves) Fields.DEPTH.get(generator);
+            if (owner != generator || depthSource != depth) {
                 close();
                 world = (World) Fields.WORLD.get(generator);
                 owner = generator;
-                batcher = createBatcher(generator);
+                depthSource = depth;
+                batcher = createBatcher(generator, depth);
             }
             if (batcher == null || !batcher.isGpuReady()) return false;
 
@@ -77,11 +80,15 @@ public final class OverworldGpuTerrain {
 
             System.arraycopy(result.heightMaps(), 0, heightMap, 0, heightMap.length);
             applyPrimer(result.primers(), data);
+            if (!dispatched) {
+                dispatched = true;
+                OpenCLBackend.LOGGER.info("Overworld fp64 OpenCL terrain generation active");
+            }
             return true;
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
             close();
             disabled = true;
-            OpenCLBackend.LOGGER.warn("Overworld GPU integration disabled for this server: {}", e.toString());
+            OpenCLBackend.LOGGER.warn("Overworld GPU integration disabled for this server", e);
             return false;
         }
     }
@@ -93,7 +100,8 @@ public final class OverworldGpuTerrain {
         }
     }
 
-    private static GpuTerrainBatcher createBatcher(ChunkGeneratorOverworld generator) throws IllegalAccessException {
+    private static GpuTerrainBatcher createBatcher(ChunkGeneratorOverworld generator, NoiseGeneratorOctaves depth)
+            throws IllegalAccessException {
         ChunkGeneratorSettings s = (ChunkGeneratorSettings) Fields.SETTINGS.get(generator);
         if (s == null) return null;
         Settings settings = new Settings(s.coordinateScale, s.heightScale, s.upperLimitScale, s.lowerLimitScale,
@@ -105,7 +113,7 @@ public final class OverworldGpuTerrain {
         // A modded subclass can implement a different algorithm, so it stays on the CPU.
         OctaveTables tables = captureTables(
                 (NoiseGeneratorOctaves) Fields.MIN.get(generator), (NoiseGeneratorOctaves) Fields.MAX.get(generator),
-                (NoiseGeneratorOctaves) Fields.MAIN.get(generator), (NoiseGeneratorOctaves) Fields.DEPTH.get(generator));
+                (NoiseGeneratorOctaves) Fields.MAIN.get(generator), depth);
         return tables == null ? null : new GpuTerrainBatcher(tables, settings);
     }
 
@@ -149,6 +157,8 @@ public final class OverworldGpuTerrain {
         if (batcher != null) batcher.close();
         batcher = null;
         owner = null;
+        depthSource = null;
+        dispatched = false;
         world = null;
     }
 
@@ -163,13 +173,28 @@ public final class OverworldGpuTerrain {
         private static final Field MAX = overworld("maxLimitPerlinNoise", "field_185992_k");
         private static final Field MAIN = overworld("mainPerlinNoise", "field_185993_l");
         private static final Field DEPTH = overworld("depthNoise", "field_185984_c");
-        private static final Field OCTAVES = ReflectionHelper.findField(
+        private static final Field OCTAVES = findField(
                 NoiseGeneratorOctaves.class, "generatorCollection", "field_76307_a");
-        private static final Field PERMUTATIONS = ReflectionHelper.findField(
+        private static final Field PERMUTATIONS = findField(
                 NoiseGeneratorImproved.class, "permutations", "field_76312_d");
 
         private static Field overworld(String mcp, String srg) {
-            return ReflectionHelper.findField(ChunkGeneratorOverworld.class, mcp, srg);
+            return findField(ChunkGeneratorOverworld.class, mcp, srg);
+        }
+
+        private static Field findField(Class<?> type, String mcp, String srg) {
+            try {
+                Field field;
+                try {
+                    field = type.getDeclaredField(mcp);
+                } catch (NoSuchFieldException missingMcp) {
+                    field = type.getDeclaredField(srg);
+                }
+                field.setAccessible(true);
+                return field;
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException("Missing terrain field " + type.getName() + "." + mcp, e);
+            }
         }
     }
 }
