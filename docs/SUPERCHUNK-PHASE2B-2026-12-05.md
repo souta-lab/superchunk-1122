@@ -35,14 +35,16 @@ Overworld は最初の 8 チャンクを除いた 120 件のレイテンシ。�
 
 JDK 21 の `javac --release 21` と JUnit Platform Console 1.13.4 で全 31 テスト成功。クラスパスは先行フェーズの RFG で生成・コンパイル済みの Forge 1.12.2 とキャッシュ済み依存関係を使用した。Mixin 0.8.7 / ASM 9.7.1 の単体変換で、MCP と SRG の両方のバイトコードに Overworld の callback が挿入されたことを確認した。変換後の両クラスは JDK 21 の `-Xverify:all` を通過した。これは Mixin をロードするゲーム全体の起動とは別の検証。
 
-通常の Gradle はこの VM で daemon の接続待ちになった。Gradle を同一 JVM で起動すると RFG の `downloadFernflower` が offline で失敗し、そのタスクを除外した JDK 25 実行では `:compileJava` が JDK 21 コンパイラ worker の接続待ちになった。
+通常の Gradle はこの VM で daemon の接続待ちになった。Gradle を同一 JVM で起動すると RFG の `downloadFernflower` が offline で失敗し、そのタスクを除外した JDK 25 実行では `:compileJava` が JDK 21 コンパイラ worker の接続待ちになった。 キャッシュ済みの RFG 入力を使い、一時 init script で `compileJava.options.forkOptions.executable` に JDK 21 の `javac` を指定すると、JDK 25 ホストで `compileJava shadowJar` と `reobfShadowJar` が成功した。
+
+配布用の SRG 変換済み JAR は `build/libs/superchunk-1122-0.1.0-alpha.1.jar`。SHA-256 は `f262b4b157c7536eba6b6bdf01fec3f034b0a9feca182a63f359cc51c94b4b54`。ZIP 検査、Mixin 設定・3 カーネル・LWJGL OpenCL バインディングの格納、Overworld 接続コードの MCP 呼び出しが SRG 名に変換されたことを確認した。既存の Mixin 設定が参照する `mixins.superchunk.refmap.json` はこの JAR に含まれていない。今回の Overworld Mixin は MCP/SRG 両方の明示的なターゲットを使用しており、配布 JAR 全体の起動で従来の Mixin も検証する必要がある。
 
 ## 実機で残る確認
 
-物理 GPU 上の fp64 パリティ、GPU の JIT・バイナリ再ロード・スループット、パッケージをロードした Cleanroom サーバでの Mixin 実走が残る。fp64 対応の OpenCL GPU ICD、Java 21、対象 OS/アーキテクチャの LWJGL 3.4.1 コアネイティブが必要。PC fixture は着手時に別レーンが保持していた。
+物理 GPU 上の fp64 パリティ、GPU の JIT・バイナリ再ロード・スループット、パッケージをロードした Cleanroom サーバでの Mixin 実走が残る。fp64 対応の OpenCL GPU ICD、Java 21、対象 OS/アーキテクチャの LWJGL 3.4.1 コアネイティブが必要。PC fixture は着手時に別レーンが保持していた。後継の `q-superchunk-port-0006` を ready で登録した。
 
 1. `Mc1122LiveOpenCLTest` を対象に `-Dsuperchunk.test.requireOpenCL=true` をテスト JVM に渡す。複数デバイスがある場合は `-Dsuperchunk.test.deviceFilter=<GPU 名の部分文字列>` を追加する。実機では `superchunk.gpu.allowCpuDevice` を無効のままにする。
-2. Gradle 経由では `JAVA_TOOL_OPTIONS` でテスト JVM に上記のプロパティと `-Dorg.lwjgl.librarypath=<ネイティブの展開先>` を渡し、`./gradlew test --rerun-tasks --tests '*Mc1122LiveOpenCLTest'` を実行する。Linux の loader が `libOpenCL.so.1` のみを提供する環境では `-Dorg.lwjgl.opencl.libname=libOpenCL.so.1` も指定する。結果は `build/test-results/test/TEST-dev.superchunk.gpu.Mc1122LiveOpenCLTest.xml` に出力される。GPU 型・ドライバー情報・両差分 0・バイナリのロード結果・温間の計測値 を保存する。
-3. Cleanroom サーバでパッケージをロードし、`gpu.enabled=true` / `gpu.desiredFp=fp64` で新規 Overworld を生成する。ログの `Overworld fp64 OpenCL terrain generation active` で実際の dispatch を確認する。同じ seed・設定・座標を `gpu.enabled=false` で生成してブロックハッシュと生成時間を比較する。
+2. RFG 2.0.4 の Gradle ホストには JDK 25 を使う。Gradle 経由では `JAVA_TOOL_OPTIONS` でテスト JVM に上記のプロパティと `-Dorg.lwjgl.librarypath=<ネイティブの展開先>` を渡し、`./gradlew test --rerun --tests '*Mc1122LiveOpenCLTest'` を実行する。Linux の loader が `libOpenCL.so.1` のみを提供する環境では `-Dorg.lwjgl.opencl.libname=libOpenCL.so.1` も指定する。結果は `build/test-results/test/TEST-dev.superchunk.gpu.Mc1122LiveOpenCLTest.xml` に出力される。GPU 型・ドライバー情報・両差分 0・バイナリのロード結果・温間の計測値を保存する。
+3. Cleanroom サーバで上記の SRG 変換済み JAR をロードし、`gpu.enabled=true` / `gpu.desiredFp=fp64` で新規 Overworld を生成する。ログの `Overworld fp64 OpenCL terrain generation active` で実際の dispatch を確認する。同じ seed・設定・座標を `gpu.enabled=false` で生成してブロックハッシュと生成時間を比較する。
 
 DeepSeek は未使用。対象はローカルの生成器 3 クラス、既存 OpenCL ホスト、Mixin 接続に絞られており、コードとテストオラクルを直接照合した。
