@@ -60,6 +60,16 @@ inline long mc_lfloor_l(real v) {
     return (v < (real) i) ? (i - 1L) : i;
 }
 
+// OpenCL float division can use an approximate reciprocal. In fp64 mode divide
+// in binary64 before rounding to float, as required for the Java float intermediates.
+inline float mc_java_float_div(float numerator, float denominator) {
+#ifdef USE_FP32
+    return numerator / denominator;
+#else
+    return (float) ((double) numerator / (double) denominator);
+#endif
+}
+
 inline real mc_fade(real t) {
     return t * t * t * (t * (t * REAL_C(6.0) - REAL_C(15.0)) + REAL_C(10.0));
 }

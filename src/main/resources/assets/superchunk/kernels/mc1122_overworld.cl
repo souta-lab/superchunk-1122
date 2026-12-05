@@ -80,7 +80,7 @@ __kernel void mc1122_overworld_heightmap(
                 f5 = 1.0f + f5 * 2.0f;
                 f6 = 1.0f + f6 * 4.0f;
             }
-            float f7 = biomeWeights[(j1 + 2) + (k1 + 2) * 5] / (f5 + 2.0f);
+            float f7 = mc_java_float_div(biomeWeights[(j1 + 2) + (k1 + 2) * 5], f5 + 2.0f);
             if (b1Base > centerBase) {
                 f7 /= 2.0f;
             }
@@ -90,8 +90,8 @@ __kernel void mc1122_overworld_heightmap(
         }
     }
 
-    f2 /= f4;
-    f3 /= f4;
+    f2 = mc_java_float_div(f2, f4);
+    f3 = mc_java_float_div(f3, f4);
     f2 = f2 * 0.9f + 0.1f;
     f3 = (f3 * 4.0f - 1.0f) / 8.0f;
 
@@ -128,9 +128,9 @@ __kernel void mc1122_overworld_heightmap(
 
     // 3) 3D octave columns (main=8 oct, minLimit=16 oct, maxLimit=16 oct)
     // Note: vanilla computes `f / mainNoiseScaleX` in Java `float`, then widens to `double`.
-    real mainScaleX = (real) (coordinateScale / mainNoiseScaleX);
-    real mainScaleY = (real) (heightScale     / mainNoiseScaleY);
-    real mainScaleZ = (real) (coordinateScale / mainNoiseScaleZ);
+    real mainScaleX = (real) mc_java_float_div(coordinateScale, mainNoiseScaleX);
+    real mainScaleY = (real) mc_java_float_div(heightScale, mainNoiseScaleY);
+    real mainScaleZ = (real) mc_java_float_div(coordinateScale, mainNoiseScaleZ);
     real coordScaleR = (real) coordinateScale;
     real heightScaleR = (real) heightScale;
 
@@ -160,7 +160,7 @@ __kernel void mc1122_overworld_heightmap(
         real d5 = mc_clamped_lerp(d2, d3, d4) - d1;
 
         if (l1 > 29) {
-            real d6 = (real) ((float) (l1 - 29) / 3.0f);
+            real d6 = (real) mc_java_float_div((float) (l1 - 29), 3.0f);
             d5 = d5 * (REAL_C(1.0) - d6) + REAL_C(-10.0) * d6;
         }
         dst[l1] = d5;

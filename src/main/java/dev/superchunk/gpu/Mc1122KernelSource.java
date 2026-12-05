@@ -12,12 +12,18 @@ public final class Mc1122KernelSource {
     public static final String NOISE_RESOURCE = "assets/superchunk/kernels/mc1122_noise.cl";
     public static final String OVERWORLD_RESOURCE = "assets/superchunk/kernels/mc1122_overworld.cl";
 
+    public static final String NETHER_END_RESOURCE = "assets/superchunk/kernels/mc1122_nether_end.cl";
+
     private Mc1122KernelSource() {
     }
 
     /** Returns the concatenated OpenCL translation unit (noise + overworld terrain kernels). */
     public static String loadOverworldProgramSource() {
         return readResource(NOISE_RESOURCE) + "\n" + readResource(OVERWORLD_RESOURCE);
+    }
+
+    public static String loadNetherEndProgramSource() {
+        return readResource(NOISE_RESOURCE) + "\n" + readResource(NETHER_END_RESOURCE);
     }
 
     public static String readResource(String resourcePath) {
