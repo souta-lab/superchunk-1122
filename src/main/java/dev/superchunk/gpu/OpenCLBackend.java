@@ -60,7 +60,7 @@ public final class OpenCLBackend {
             return;
         }
         try {
-            CL.create();
+            ensureBindingsLoaded();
             List<OpenCLDevice> devices = enumerateGpuDevices();
             if (devices.isEmpty()) {
                 LOGGER.warn("No OpenCL GPU devices found.");
@@ -105,6 +105,17 @@ public final class OpenCLBackend {
             LOGGER.warn("OpenCL initialization failed; continuing on CPU: {}", t.toString());
             shutdown();
         }
+    }
+
+    private static void ensureBindingsLoaded() {
+        // LWJGL loads automatically unless OPENCL_EXPLICIT_INIT is set. Keep the shared
+        // bindings alive across integrated-server restarts and other OpenCL users.
+        try {
+            if (CL.getFunctionProvider() != null) return;
+        } catch (IllegalStateException uninitialized) {
+            // In checked mode the getter throws before explicit initialization.
+        }
+        CL.create();
     }
 
     public static synchronized void shutdown() {

@@ -143,6 +143,17 @@ public final class GpuTerrainBatcher implements AutoCloseable {
             float[] biomeHeightVars,
             char stoneStateId,
             char oceanStateId) {
+        long start = System.nanoTime();
+        BatchResult gpu = tryGenerateGpuBatch(chunkCoords, biomeBaseHeights, biomeHeightVars,
+                stoneStateId, oceanStateId);
+        return gpu != null ? gpu : runOnCpu(chunkCoords.length / 2, chunkCoords,
+                biomeBaseHeights, biomeHeightVars, stoneStateId, oceanStateId, start);
+    }
+
+    /** Returns null on GPU failure so the game can continue in its own terrain generator. */
+    public synchronized BatchResult tryGenerateGpuBatch(
+            int[] chunkCoords, float[] biomeBaseHeights, float[] biomeHeightVars,
+            char stoneStateId, char oceanStateId) {
         int numChunks = chunkCoords.length / 2;
         if (numChunks <= 0 || chunkCoords.length != numChunks * 2) {
             throw new IllegalArgumentException("chunkCoords length must be positive and even");
@@ -151,19 +162,19 @@ public final class GpuTerrainBatcher implements AutoCloseable {
                 || biomeHeightVars.length != numChunks * Mc1122OverworldParams.BIOME_GRID_SIZE) {
             throw new IllegalArgumentException("biome arrays must have length numChunks * 100");
         }
-
-        long start = System.nanoTime();
-        if (isGpuReady()) {
-            try {
-                return runOnGpu(numChunks, chunkCoords, biomeBaseHeights, biomeHeightVars,
-                        stoneStateId, oceanStateId, start);
-            } catch (Throwable t) {
-                LOGGER.warn("GPU terrain batch failed ({} chunks); falling back to CPU: {}",
-                        numChunks, t.toString());
-            }
+        if (!isGpuReady()) {
+            return null;
         }
-        return runOnCpu(numChunks, chunkCoords, biomeBaseHeights, biomeHeightVars,
-                stoneStateId, oceanStateId, start);
+
+        try {
+            return runOnGpu(numChunks, chunkCoords, biomeBaseHeights, biomeHeightVars,
+                    stoneStateId, oceanStateId, System.nanoTime());
+        } catch (Exception | LinkageError e) {
+            LOGGER.warn("GPU terrain batch failed ({} chunks); falling back to CPU: {}",
+                    numChunks, e.toString());
+            releaseGpuResources();
+            return null;
+        }
     }
 
     private BatchResult runOnGpu(

@@ -50,7 +50,7 @@ public final class FastChunkBuilder {
     private static final IBlockState AIR = Blocks.AIR.getDefaultState();
 
     // Reflective accessors, resolved once. Any failure disables the direct-pack fast path.
-    private static final Field PRIMER_DATA = field(ChunkPrimer.class, "data");
+    private static final Field PRIMER_DATA = field(ChunkPrimer.class, "data", "field_177860_a");
     private static final Field CONTAINER_STORAGE = field(BlockStateContainer.class, "storage");
     private static final Field CONTAINER_PALETTE = field(BlockStateContainer.class, "palette");
     private static final Field CONTAINER_BITS = field(BlockStateContainer.class, "bits");
@@ -70,9 +70,15 @@ public final class FastChunkBuilder {
     private FastChunkBuilder() {
     }
 
-    private static Field field(Class<?> owner, String name) {
+    private static Field field(Class<?> owner, String name, String... aliases) {
         try {
-            Field f = owner.getDeclaredField(name);
+            Field f;
+            try {
+                f = owner.getDeclaredField(name);
+            } catch (NoSuchFieldException missing) {
+                if (aliases.length == 0) throw missing;
+                f = owner.getDeclaredField(aliases[0]);
+            }
             f.setAccessible(true);
             return f;
         } catch (Throwable t) {
@@ -292,7 +298,8 @@ public final class FastChunkBuilder {
         }
     }
 
-    private static char[] primerData(ChunkPrimer primer) {
+    /** Raw primer state IDs, or null when the backing field cannot be resolved. */
+    public static char[] primerData(ChunkPrimer primer) {
         if (PRIMER_DATA == null) {
             return null;
         }

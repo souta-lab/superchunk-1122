@@ -2,9 +2,14 @@ package dev.superchunk;
 
 import dev.superchunk.config.SuperChunkConfig;
 import dev.superchunk.gpu.OpenCLBackend;
+import dev.superchunk.gpu.OverworldGpuTerrain;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
+import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
+import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -47,6 +52,11 @@ public final class SuperChunkMod {
                     config.asyncChunkIo());
         }
 
+        MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    @Mod.EventHandler
+    public void onServerAboutToStart(FMLServerAboutToStartEvent event) {
         if (config.gpuConfig().enabled()) {
             OpenCLBackend.init(config.gpuConfig());
             if (OpenCLBackend.isAvailable()) {
@@ -59,8 +69,14 @@ public final class SuperChunkMod {
         }
     }
 
+    @SubscribeEvent
+    public void onWorldUnload(WorldEvent.Unload event) {
+        OverworldGpuTerrain.unload(event.getWorld());
+    }
+
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
+        OverworldGpuTerrain.shutdown();
         OpenCLBackend.shutdown();
     }
 }
