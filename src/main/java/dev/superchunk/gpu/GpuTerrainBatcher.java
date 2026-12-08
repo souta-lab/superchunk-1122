@@ -25,6 +25,18 @@ public final class GpuTerrainBatcher implements AutoCloseable {
 
     private static final Logger LOGGER = OpenCLBackend.LOGGER;
 
+    /**
+     * Batch-size thresholds measured 2026-12-05 on Intel UHD Graphics 630 / OpenCL 3.0 NEO
+     * (driver 24.35.030872), PC live run {@code ~/junit-direct7.log} (q-superchunk-port-0012):
+     * per-chunk p50 was 2.442 ms at K=1 against vanilla 1.710 ms/chunk, first beat vanilla at
+     * K=2 (1.155 ms), and bottomed out at K=32 (0.187 ms). A GPU batch smaller than
+     * {@link #MIN_EFFICIENT_BATCH_CHUNKS} loses to the CPU path on that device; batching
+     * callers should accumulate up to {@link #OPTIMAL_BATCH_CHUNKS}. Full table:
+     * docs/SUPERCHUNK-PHASE2B-GPU7-PC-2026-12-05.md.
+     */
+    public static final int MIN_EFFICIENT_BATCH_CHUNKS = 2;
+    public static final int OPTIMAL_BATCH_CHUNKS = 32;
+
     private final OctaveTables tables;
     private final Settings settings;
     private final float[] biomeWeights;

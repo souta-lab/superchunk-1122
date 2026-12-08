@@ -62,11 +62,17 @@ inline long mc_lfloor_l(real v) {
 
 // OpenCL float division can use an approximate reciprocal. In fp64 mode divide
 // in binary64 before rounding to float, as required for the Java float intermediates.
+// The volatile store is load-bearing: Intel NEO's optimizer pattern-matches the
+// plain (float)((double)a / (double)b) shape and demotes it to an approximate
+// native float division (measured 2026-12-05, probe-gpu4: ~29% of divisions and
+// ~43% of biome-smoothing results off by 1 float ulp; -cl-opt-disable or the
+// volatile round-trip both restore exactness). Do not remove it.
 inline float mc_java_float_div(float numerator, float denominator) {
 #ifdef USE_FP32
     return numerator / denominator;
 #else
-    return (float) ((double) numerator / (double) denominator);
+    volatile double quotient = (double) numerator / (double) denominator;
+    return (float) quotient;
 #endif
 }
 

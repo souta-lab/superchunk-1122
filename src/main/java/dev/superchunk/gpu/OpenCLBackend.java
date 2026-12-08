@@ -186,7 +186,19 @@ public final class OpenCLBackend {
 
             for (int p = 0; p < platforms.capacity(); p++) {
                 long platform = platforms.get(p);
-                CLCapabilities platformCaps = CL.createPlatformCapabilities(platform);
+                CLCapabilities platformCaps;
+                try {
+                    platformCaps = CL.createPlatformCapabilities(platform);
+                } catch (Throwable t) {
+                    // Some ICDs (e.g. Rusticl) throw "OpenCL error [-1]" from
+                    // createPlatformCapabilities even though other platforms
+                    // host usable devices. Skip only this platform instead of
+                    // failing the whole enumeration (found 2026-12-05, UHD630
+                    // + Rusticl co-resident environment).
+                    LOGGER.warn("Skipping OpenCL platform {}: createPlatformCapabilities failed: {}",
+                            platform, t.toString());
+                    continue;
+                }
                 long deviceType = ALLOW_CPU_DEVICE
                         ? (CL_DEVICE_TYPE_GPU | CL_DEVICE_TYPE_CPU)
                         : CL_DEVICE_TYPE_GPU;
@@ -201,7 +213,14 @@ public final class OpenCLBackend {
                 }
                 for (int d = 0; d < devices.capacity(); d++) {
                     long device = devices.get(d);
-                    CLCapabilities devCaps = CL.createDeviceCapabilities(device, platformCaps);
+                    CLCapabilities devCaps;
+                    try {
+                        devCaps = CL.createDeviceCapabilities(device, platformCaps);
+                    } catch (Throwable t) {
+                        LOGGER.warn("Skipping OpenCL device {} on platform {}: "
+                                + "createDeviceCapabilities failed: {}", device, platform, t.toString());
+                        continue;
+                    }
                     String name = queryDeviceString(device, CL_DEVICE_NAME);
                     String vendor = queryDeviceString(device, CL_DEVICE_VENDOR);
                     String version = queryDeviceString(device, CL_DEVICE_VERSION);
