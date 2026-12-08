@@ -146,6 +146,7 @@ tasks.named<ShadowJar>("shadowJar") {
     from(mixinRefMapFile)
     archiveClassifier.set("all")
     configurations.set(listOf(modEmbed))
+    relocate("org.lwjgl.opencl", "dev.superchunk.shaded.org.lwjgl.opencl")
     exclude("module-info.class", "**/module-info.class")
 }
 
