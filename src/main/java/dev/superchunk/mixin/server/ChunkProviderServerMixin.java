@@ -99,9 +99,13 @@ public abstract class ChunkProviderServerMixin {
         Optional<Chunk> prefetched = pool.poll(x, z);
         if (prefetched.isPresent()) {
             Chunk chunk = prefetched.get();
-            this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
-            chunk.onLoad();
-            chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+            try {
+                this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
+                chunk.onLoad();
+                chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+            } finally {
+                superchunk$genLock().unlock();
+            }
             cir.setReturnValue(chunk);
         } else {
             // Vanilla will generate it synchronously under the same lock; make sure a

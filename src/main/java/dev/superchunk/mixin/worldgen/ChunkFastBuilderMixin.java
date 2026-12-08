@@ -8,20 +8,19 @@ import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
 
 /**
  * Replaces the per-block primer conversion loop of
  * {@code Chunk.<init>(World, ChunkPrimer, int, int)} with {@link FastChunkBuilder}.
  *
- * <p>The injection point is {@code HEAD} of the primer constructor. That constructor first
- * delegates to {@code Chunk(World, int, int)}, which initialises every field (including
- * {@code storageArrays}); the {@code HEAD} handler therefore runs with a fully initialised
- * field set and only has to reproduce the primer loop before cancelling the original body.
- * With the {@code fastChunkBuilder} toggle off, the handler returns without cancelling and
- * the vanilla loop runs unchanged.
+ * <p>Mixin forbids cancellable {@code @Inject} targets inside constructors ({@code <init>}).
+ * Instead we intercept the outer loop bound ({@code for (int j = 0; j < 16; ++j)}, the first
+ * {@code intValue = 16} constant in the constructor, after {@code this(worldIn, x, z)} has
+ * initialised {@code storageArrays}), fill {@code storageArrays} via {@link FastChunkBuilder},
+ * and return {@code 0} so the vanilla triple loop executes zero iterations. With
+ * {@code fastChunkBuilder} off, the original bound ({@code 16}) is returned unchanged.
  */
 @Mixin(Chunk.class)
 public abstract class ChunkFastBuilderMixin {
@@ -29,13 +28,14 @@ public abstract class ChunkFastBuilderMixin {
     @Shadow
     private ExtendedBlockStorage[] storageArrays;
 
-    @Inject(method = "<init>(Lnet/minecraft/world/World;Lnet/minecraft/world/chunk/ChunkPrimer;II)V",
-            at = @At("HEAD"), cancellable = true)
-    private void superchunk$fastBuild(World world, ChunkPrimer primer, int x, int z, CallbackInfo ci) {
+    @ModifyConstant(
+            method = "<init>(Lnet/minecraft/world/World;Lnet/minecraft/world/chunk/ChunkPrimer;II)V",
+            constant = @Constant(intValue = 16, ordinal = 0))
+    private int superchunk$fastBuild(int original, World world, ChunkPrimer primer, int x, int z) {
         if (!SuperChunkMod.config().fastChunkBuilder()) {
-            return;
+            return original;
         }
         FastChunkBuilder.fill(this.storageArrays, primer, world.provider.hasSkyLight());
-        ci.cancel();
+        return 0;
     }
 }
