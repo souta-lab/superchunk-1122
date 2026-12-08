@@ -1,4 +1,5 @@
 import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import com.gtnewhorizons.retrofuturagradle.mcp.ReobfuscatedJar
 
 plugins {
     id("com.gtnewhorizons.retrofuturagradle")
@@ -51,6 +52,11 @@ val mixinBooterVersion = property("mixinbooter_version").toString()
 
 dependencies {
     implementation("zone.rong:mixinbooter:$mixinBooterVersion")
+    annotationProcessor("zone.rong:mixinbooter:$mixinBooterVersion")
+    annotationProcessor("org.ow2.asm:asm:9.7.1")
+    annotationProcessor("org.ow2.asm:asm-tree:9.7.1")
+    annotationProcessor("org.ow2.asm:asm-commons:9.7.1")
+    annotationProcessor("org.ow2.asm:asm-util:9.7.1")
 
     // Cleanroom ships org.lwjgl (core) at 3.4.1; only embed lwjgl-opencl Java bindings.
     compileOnly("org.lwjgl:lwjgl:$lwjglVersion")
@@ -66,12 +72,32 @@ dependencies {
     testImplementation("org.lwjgl:lwjgl:$lwjglVersion")
 }
 
+val mixinRefMapFile = layout.buildDirectory.file("generated/mixin/mixins.superchunk.refmap.json")
+val mixinOutSrgFile = layout.buildDirectory.file("generated/mixin/mixins.superchunk.srg")
+val mcpToSrgFile = mcpTasks.srgFile("mcp-srg.srg")
+
 // Target Java 21 (Cleanroom Loader runtime JVM is Java 21+).
 tasks.named<JavaCompile>("compileJava") {
+    dependsOn(mcpTasks.taskGenerateForgeSrgMappings)
+    outputs.file(mixinRefMapFile)
+    outputs.file(mixinOutSrgFile)
     options.release.set(21)
     javaCompiler.set(javaToolchains.compilerFor {
         languageVersion.set(JavaLanguageVersion.of(21))
     })
+    doFirst {
+        mixinRefMapFile.get().asFile.parentFile.mkdirs()
+    }
+    options.compilerArgs.addAll(
+        listOf(
+            "-processor",
+            "org.spongepowered.tools.obfuscation.MixinObfuscationProcessorTargets,org.spongepowered.tools.obfuscation.MixinObfuscationProcessorInjection",
+            "-AreobfSrgFile=${mcpToSrgFile.get().asFile.absolutePath}",
+            "-AoutRefMapFile=${mixinRefMapFile.get().asFile.absolutePath}",
+            "-AoutSrgFile=${mixinOutSrgFile.get().asFile.absolutePath}",
+            "-AdefaultObfuscationEnv=searge"
+        )
+    )
 }
 
 tasks.named<JavaCompile>("compileTestJava") {
@@ -100,6 +126,8 @@ tasks.named<ProcessResources>("processResources") {
 }
 
 tasks.named<Jar>("jar") {
+    dependsOn(tasks.named("compileJava"))
+    from(mixinRefMapFile)
     from(rootProject.file("LICENSE"))
     from(rootProject.file("NOTICE"))
     manifest {
@@ -114,7 +142,14 @@ tasks.named<Jar>("jar") {
 }
 
 tasks.named<ShadowJar>("shadowJar") {
+    dependsOn(tasks.named("compileJava"))
+    from(mixinRefMapFile)
     archiveClassifier.set("all")
     configurations.set(listOf(modEmbed))
     exclude("module-info.class", "**/module-info.class")
+}
+
+tasks.withType<ReobfuscatedJar>().configureEach {
+    dependsOn(tasks.named("compileJava"))
+    extraSrgFiles.from(mixinOutSrgFile)
 }
