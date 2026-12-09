@@ -154,3 +154,13 @@ tasks.withType<ReobfuscatedJar>().configureEach {
     dependsOn(tasks.named("compileJava"))
     extraSrgFiles.from(mixinOutSrgFile)
 }
+
+// q-superchunk-port-0026: the -all (shadow) jar must go through reobf like the
+// plain jar does, otherwise it ships with MCP names and crashes at runtime
+// with NoSuchFieldError/NoSuchMethodError (see SUPERCHUNK-REOBF-0025 §1/§2).
+// NOTE: reobfShadowJar's exact output path still needs confirmation from a
+// successful local run (Gradle daemon died under memory pressure on
+// 2026-12-09); successor lane verifies output path + constant-pool scan.
+tasks.named("assemble") {
+    dependsOn("reobfShadowJar")
+}
