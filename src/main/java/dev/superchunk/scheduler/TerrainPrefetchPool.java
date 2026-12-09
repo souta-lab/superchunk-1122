@@ -55,7 +55,21 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         T generate(int x, int z) throws Exception;
     }
 
+    /**
+     * Generates many chunks in one call (design q-0035 §1.3-A). Receives the newly
+     * scheduled positions as {@code int[]{x, z}} entries and returns the produced
+     * chunks keyed by {@link #key(int, int)}. Positions missing from the returned map
+     * (or mapped to {@code null}) are treated as "no result" for that position only —
+     * the remaining positions still complete normally. Implementations must be safe
+     * to call from pool threads.
+     */
+    @FunctionalInterface
+    public interface BatchGenerator<T> {
+        Map<Long, T> generate(List<int[]> positions) throws Exception;
+    }
+
     private final Generator<T> generator;
+    private final BatchGenerator<T> batchGenerator;
     private final ExecutorService pool;
     private final int capacity;
 
@@ -72,6 +86,11 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     private volatile boolean closed;
 
     public TerrainPrefetchPool(int threads, int capacity, Generator<T> generator) {
+        this(threads, capacity, generator, null);
+    }
+
+    public TerrainPrefetchPool(int threads, int capacity, Generator<T> generator,
+                               BatchGenerator<T> batchGenerator) {
         if (threads < 1) {
             throw new IllegalArgumentException("threads must be >= 1");
         }
@@ -79,6 +98,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             throw new IllegalArgumentException("capacity must be >= 1");
         }
         this.generator = generator;
+        this.batchGenerator = batchGenerator;
         this.capacity = capacity;
         ThreadFactory factory = new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
@@ -137,6 +157,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         if (closed) {
             return;
         }
+        List<int[]> fresh = new ArrayList<>();
         for (int[] offset : ringOffsets(radius)) {
             int x = centerX + offset[0];
             int z = centerZ + offset[1];
@@ -149,41 +170,137 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     continue;
                 }
             }
-            schedule(x, z, key);
+            fresh.add(new int[]{x, z});
+        }
+        // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator and at
+        // least two fresh positions, the whole list goes to the pool as ONE task.
+        // A single fresh position falls back to the per-position path.
+        if (batchGenerator != null && fresh.size() >= 2) {
+            scheduleBatch(fresh);
+            return;
+        }
+        for (int[] pos : fresh) {
+            schedule(pos[0], pos[1], key(pos[0], pos[1]));
         }
     }
 
-    private void schedule(int x, int z, long key) {
+    /** Registers {@code key} in-flight; returns the new future, or null if already in flight. */
+    private CompletableFuture<T> register(long key) {
         requested.incrementAndGet();
         CompletableFuture<T> future = new CompletableFuture<>();
         if (inFlight.putIfAbsent(key, future) != null) {
-            return; // another caller is already generating this chunk
+            return null; // another caller is already generating this chunk
+        }
+        return future;
+    }
+
+    private void schedule(int x, int z, long key) {
+        CompletableFuture<T> future = register(key);
+        if (future == null) {
+            return;
         }
         try {
-            pool.execute(() -> {
-                try {
-                    T chunk = generator.generate(x, z);
-                    if (chunk == null) {
-                        inFlight.remove(key, future);
-                        future.complete(null);
-                        return;
-                    }
-                    generated.incrementAndGet();
-                    synchronized (cache) {
-                        cache.put(key, chunk);
-                    }
-                    inFlight.remove(key, future);
-                    future.complete(chunk);
-                } catch (Throwable t) {
-                    failures.incrementAndGet();
-                    inFlight.remove(key, future);
-                    future.completeExceptionally(t);
-                    LOGGER.error("Prefetch generation failed for chunk {},{}", x, z, t);
-                }
-            });
+            pool.execute(() -> runSingle(x, z, key, future));
         } catch (RuntimeException rejected) {
             inFlight.remove(key, future);
             future.completeExceptionally(rejected);
+        }
+    }
+
+    private void runSingle(int x, int z, long key, CompletableFuture<T> future) {
+        try {
+            T chunk = generator.generate(x, z);
+            if (chunk == null) {
+                inFlight.remove(key, future);
+                future.complete(null);
+                return;
+            }
+            generated.incrementAndGet();
+            synchronized (cache) {
+                cache.put(key, chunk);
+            }
+            inFlight.remove(key, future);
+            future.complete(chunk);
+        } catch (Throwable t) {
+            failures.incrementAndGet();
+            inFlight.remove(key, future);
+            future.completeExceptionally(t);
+            LOGGER.error("Prefetch generation failed for chunk {},{}", x, z, t);
+        }
+    }
+
+    /**
+     * Submits all freshly registered positions as a single batch task. In-flight
+     * registration, cache storage and future completion stay per-position: a
+     * position whose entry was invalidated (or superseded) while the batch ran is
+     * dropped instead of cached, and positions missing from the batch result
+     * complete with no result so a later {@code prefetch} can reschedule them.
+     */
+    private void scheduleBatch(List<int[]> positions) {
+        List<int[]> batchPositions = new ArrayList<>();
+        List<Long> batchKeys = new ArrayList<>();
+        List<CompletableFuture<T>> batchFutures = new ArrayList<>();
+        for (int[] pos : positions) {
+            long key = key(pos[0], pos[1]);
+            CompletableFuture<T> future = register(key);
+            if (future == null) {
+                continue;
+            }
+            batchPositions.add(pos);
+            batchKeys.add(key);
+            batchFutures.add(future);
+        }
+        if (batchPositions.isEmpty()) {
+            return;
+        }
+        if (batchPositions.size() == 1) {
+            // Registration races shrank the batch to one position: per-position path.
+            int[] pos = batchPositions.get(0);
+            try {
+                pool.execute(() -> runSingle(pos[0], pos[1], batchKeys.get(0), batchFutures.get(0)));
+            } catch (RuntimeException rejected) {
+                inFlight.remove(batchKeys.get(0), batchFutures.get(0));
+                batchFutures.get(0).completeExceptionally(rejected);
+            }
+            return;
+        }
+        try {
+            pool.execute(() -> runBatch(batchPositions, batchKeys, batchFutures));
+        } catch (RuntimeException rejected) {
+            for (int i = 0; i < batchKeys.size(); i++) {
+                inFlight.remove(batchKeys.get(i), batchFutures.get(i));
+                batchFutures.get(i).completeExceptionally(rejected);
+            }
+        }
+    }
+
+    private void runBatch(List<int[]> positions, List<Long> keys, List<CompletableFuture<T>> futures) {
+        Map<Long, T> results;
+        try {
+            results = batchGenerator.generate(positions);
+        } catch (Throwable t) {
+            for (int i = 0; i < keys.size(); i++) {
+                failures.incrementAndGet();
+                inFlight.remove(keys.get(i), futures.get(i));
+                futures.get(i).completeExceptionally(t);
+            }
+            LOGGER.error("Prefetch batch generation failed for {} chunks", keys.size(), t);
+            return;
+        }
+        for (int i = 0; i < keys.size(); i++) {
+            long key = keys.get(i);
+            CompletableFuture<T> future = futures.get(i);
+            T chunk = results != null ? results.get(key) : null;
+            // Only cache if this exact registration is still the in-flight one:
+            // an invalidate() (or a newer registration) during the batch wins.
+            boolean stillRegistered = inFlight.remove(key, future);
+            if (chunk != null && stillRegistered) {
+                generated.incrementAndGet();
+                synchronized (cache) {
+                    cache.put(key, chunk);
+                }
+            }
+            future.complete(chunk);
         }
     }
 

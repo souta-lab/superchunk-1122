@@ -109,6 +109,155 @@ class TerrainPrefetchPoolTest {
     }
 
     @Test
+    void batchPrefetchSubmitsWholeRingAsOneTask() throws Exception {
+        AtomicInteger batchCalls = new AtomicInteger();
+        AtomicInteger batchPositions = new AtomicInteger();
+        AtomicInteger singleCalls = new AtomicInteger();
+        TerrainPrefetchPool.BatchGenerator<String> batch = positions -> {
+            batchCalls.incrementAndGet();
+            batchPositions.addAndGet(positions.size());
+            java.util.Map<Long, String> out = new java.util.HashMap<>();
+            for (int[] p : positions) {
+                out.put(TerrainPrefetchPool.key(p[0], p[1]), "chunk-" + p[0] + "," + p[1]);
+            }
+            return out;
+        };
+        try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
+                (x, z) -> {
+                    singleCalls.incrementAndGet();
+                    return "single";
+                }, batch)) {
+            pool.prefetch(0, 0, 1, null); // 3x3 ring = 9 fresh positions
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (pool.generated() < 9 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(9, pool.generated());
+            assertEquals(1, batchCalls.get()); // one task for the whole list
+            assertEquals(9, batchPositions.get());
+            assertEquals(0, singleCalls.get()); // per-position generator untouched
+            assertEquals(9, pool.cachedCount());
+            assertEquals("chunk-1,-1", pool.poll(1, -1).orElseThrow());
+        }
+    }
+
+    @Test
+    void singleFreshPositionFallsBackToPerPositionPath() throws Exception {
+        AtomicInteger batchCalls = new AtomicInteger();
+        AtomicInteger singleCalls = new AtomicInteger();
+        TerrainPrefetchPool.BatchGenerator<String> batch = positions -> {
+            batchCalls.incrementAndGet();
+            return java.util.Map.of();
+        };
+        try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 16,
+                (x, z) -> {
+                    singleCalls.incrementAndGet();
+                    return "single-" + x + "," + z;
+                }, batch)) {
+            pool.prefetch(4, 4, 0, null); // radius 0 = exactly one fresh position
+            awaitCached(pool, 4, 4);
+            assertEquals(0, batchCalls.get());
+            assertEquals(1, singleCalls.get());
+            assertEquals("single-4,4", pool.poll(4, 4).orElseThrow());
+        }
+    }
+
+    @Test
+    void batchPartialResultLeavesMissingPositionsReschedulable() throws Exception {
+        TerrainPrefetchPool.BatchGenerator<String> batch = positions -> {
+            java.util.Map<Long, String> out = new java.util.HashMap<>();
+            for (int[] p : positions) {
+                if (p[0] == 0 && p[1] == 0) {
+                    continue; // centre missing from the batch result
+                }
+                out.put(TerrainPrefetchPool.key(p[0], p[1]), "chunk-" + p[0] + "," + p[1]);
+            }
+            return out;
+        };
+        try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
+                (x, z) -> "single-" + x + "," + z, batch)) {
+            pool.prefetch(0, 0, 1, null);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (pool.generated() < 8 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(8, pool.generated());
+            assertEquals(8, pool.cachedCount());
+            assertEquals(0, pool.failures()); // a missing entry is not a failure
+            assertFalse(pool.isInFlightOrCached(0, 0)); // free to be rescheduled
+            // Reschedule: the centre is now the only fresh position, so it goes
+            // through the per-position path and lands in the cache.
+            pool.prefetch(0, 0, 0, null);
+            awaitCached(pool, 0, 0);
+            assertEquals("single-0,0", pool.poll(0, 0).orElseThrow());
+        }
+    }
+
+    @Test
+    void batchFailureCountsPerPositionAndDoesNotPoisonPool() throws Exception {
+        AtomicInteger batchCalls = new AtomicInteger();
+        TerrainPrefetchPool.BatchGenerator<String> batch = positions -> {
+            if (batchCalls.incrementAndGet() == 1) {
+                throw new IllegalStateException("batch boom");
+            }
+            java.util.Map<Long, String> out = new java.util.HashMap<>();
+            for (int[] p : positions) {
+                out.put(TerrainPrefetchPool.key(p[0], p[1]), "chunk-" + p[0] + "," + p[1]);
+            }
+            return out;
+        };
+        try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
+                (x, z) -> "single", batch)) {
+            pool.prefetch(0, 0, 1, null);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (pool.failures() < 9 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(9, pool.failures()); // one failure per batch position
+            assertEquals(0, pool.generated());
+            assertEquals(0, pool.cachedCount());
+            assertFalse(pool.isInFlightOrCached(0, 0));
+            pool.prefetch(0, 0, 1, null); // retry reaches the batch generator again
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (pool.generated() < 9 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(9, pool.generated());
+            assertEquals(2, batchCalls.get());
+        }
+    }
+
+    @Test
+    void invalidateDuringBatchDropsOnlyThatPosition() throws Exception {
+        CountDownLatch batchStarted = new CountDownLatch(1);
+        CountDownLatch releaseBatch = new CountDownLatch(1);
+        TerrainPrefetchPool.BatchGenerator<String> batch = positions -> {
+            batchStarted.countDown();
+            releaseBatch.await();
+            java.util.Map<Long, String> out = new java.util.HashMap<>();
+            for (int[] p : positions) {
+                out.put(TerrainPrefetchPool.key(p[0], p[1]), "chunk-" + p[0] + "," + p[1]);
+            }
+            return out;
+        };
+        try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
+                (x, z) -> "single", batch)) {
+            pool.prefetch(0, 0, 1, null);
+            assertTrue(batchStarted.await(10, TimeUnit.SECONDS));
+            pool.invalidate(0, 0); // centre generated synchronously meanwhile
+            releaseBatch.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (pool.generated() < 8 && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(8, pool.generated()); // invalidated centre was dropped
+            assertEquals(8, pool.cachedCount());
+            assertTrue(pool.poll(0, 0).isEmpty());
+            assertEquals("chunk-1,1", pool.poll(1, 1).orElseThrow());
+        }
+    }
+
+    @Test
     void generatorFailureIsCountedAndDoesNotPoisonPool() throws Exception {
         AtomicInteger calls = new AtomicInteger();
         try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(1, 8, (x, z) -> {
