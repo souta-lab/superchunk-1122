@@ -10,6 +10,7 @@ import net.minecraft.init.Blocks;
 import net.minecraft.world.World;
 import net.minecraft.world.WorldType;
 import net.minecraft.world.biome.Biome;
+import net.minecraft.world.biome.BiomeProvider;
 import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
@@ -20,7 +21,9 @@ import java.lang.reflect.Field;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static dev.superchunk.gpu.Mc1122OverworldParams.BIOME_GRID_SIZE;
 import static dev.superchunk.gpu.Mc1122OverworldParams.HEIGHTMAP_SIZE;
@@ -46,6 +49,31 @@ public final class OverworldGpuTerrain {
     private static final Object BATCH_LOCK = new Object();
     private static final ArrayDeque<Pending> pending = new ArrayDeque<>();
     private static long firstQueuedNanos;
+
+    // Batch prefetch session store (design SUPERCHUNK-BATCHDESIGN-0035 §1.1-1.2):
+    // batchPrefetchTerrain writes one entry per position and the matching
+    // generateChunk -> tryGenerate call consumes it at the head of the next
+    // visit. Entries are only ever written and consumed while the caller
+    // holds the generator genLock (the mixin wiring owns that), so no other
+    // thread can observe, steal or double-consume them; closeLocked and
+    // clearPrecomputed drop any leftovers from an aborted session.
+    private static final Map<Long, Precomputed> precomputed = new HashMap<>();
+
+    private static final class Precomputed {
+        final ChunkGeneratorOverworld generator;
+        final double[] heightMap;
+        final char[] primer;
+
+        Precomputed(ChunkGeneratorOverworld generator, double[] heightMap, char[] primer) {
+            this.generator = generator;
+            this.heightMap = heightMap;
+            this.primer = primer;
+        }
+    }
+
+    static long chunkKey(int x, int z) {
+        return ((long) x << 32) | (z & 0xFFFF_FFFFL);
+    }
 
     private static final class Pending {
         final int x;
@@ -76,6 +104,13 @@ public final class OverworldGpuTerrain {
     }
 
     public static boolean tryGenerate(ChunkGeneratorOverworld generator, int x, int z, ChunkPrimer primer) {
+        // Precomputed consumption comes first (design §1.1 phase C): a batch
+        // prefetch session already paid for this chunk, so apply its slices
+        // instead of re-dispatching through the micro-batch collector.
+        if (primer != null && primer.getClass() == ChunkPrimer.class
+                && consumePrecomputed(generator, x, z, primer)) {
+            return true;
+        }
         if (!SuperChunkMod.config().gpuConfig().enabled() || !OpenCLBackend.isAvailable()
                 || OpenCLBackend.isFp32() || generator.getClass() != ChunkGeneratorOverworld.class
                 || primer.getClass() != ChunkPrimer.class) {
@@ -84,34 +119,58 @@ public final class OverworldGpuTerrain {
         return generate(generator, x, z, primer);
     }
 
+    /**
+     * Applies and removes the precomputed slices for (x, z), if a batch
+     * prefetch session stored them for this exact generator. The heightMap
+     * slice replaces the generator's shared heightMap contents (vanilla's
+     * interpolation step, the only reader, is cancelled by the mixin) and
+     * the primer slice goes through the same applyPrimer as a live batch.
+     */
+    private static boolean consumePrecomputed(ChunkGeneratorOverworld generator, int x, int z, ChunkPrimer primer) {
+        synchronized (BATCH_LOCK) {
+            Precomputed pre = precomputed.remove(chunkKey(x, z));
+            if (pre == null || pre.generator != generator) return false;
+            char[] data = FastChunkBuilder.primerData(primer);
+            if (data == null) return false;
+            try {
+                double[] heightMap = (double[]) Fields.HEIGHT_MAP.get(generator);
+                System.arraycopy(pre.heightMap, 0, heightMap, 0,
+                        Math.min(HEIGHTMAP_SIZE, heightMap.length));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+                return false;
+            }
+            applyPrimer(pre.primer, data);
+            return true;
+        }
+    }
+
+    /** Drops every unconsumed precomputed entry (aborted batch session). */
+    public static void clearPrecomputed() {
+        synchronized (BATCH_LOCK) {
+            precomputed.clear();
+        }
+    }
+
+    static int precomputedSize() {
+        synchronized (BATCH_LOCK) {
+            return precomputed.size();
+        }
+    }
+
     private static boolean generate(ChunkGeneratorOverworld generator, int x, int z, ChunkPrimer primer) {
         Pending request;
         synchronized (BATCH_LOCK) {
             if (disabled || !OpenCLBackend.isAvailable()) return false;
 
             try {
-                NoiseGeneratorOctaves depth = (NoiseGeneratorOctaves) Fields.DEPTH.get(generator);
-                if (owner != generator || depthSource != depth) {
-                    // Never carry queued chunks across a generator switch: flush
-                    // them with the old batcher before it is closed.
-                    flushLocked();
-                    closeLocked();
-                    world = (World) Fields.WORLD.get(generator);
-                    owner = generator;
-                    depthSource = depth;
-                    batcher = createBatcher(generator, depth);
-                }
-                if (batcher == null || !batcher.isGpuReady()) return false;
+                if (!ensureBatcherLocked(generator)) return false;
 
                 char[] data = FastChunkBuilder.primerData(primer);
                 if (data == null) return false;
                 Biome[] biomes = (Biome[]) Fields.BIOMES.get(generator);
                 float[] baseHeights = new float[BIOME_GRID_SIZE];
                 float[] variations = new float[BIOME_GRID_SIZE];
-                for (int i = 0; i < BIOME_GRID_SIZE; i++) {
-                    baseHeights[i] = biomes[i].getBaseHeight();
-                    variations[i] = biomes[i].getHeightVariation();
-                }
+                extractBiomeHeights(biomes, baseHeights, variations);
 
                 IBlockState ocean = (IBlockState) Fields.OCEAN.get(generator);
                 int stoneId = Block.BLOCK_STATE_IDS.get(Blocks.STONE.getDefaultState());
@@ -159,6 +218,139 @@ public final class OverworldGpuTerrain {
         return request.success;
     }
 
+    /**
+     * Makes the batcher ready for {@code generator}, switching generators if
+     * needed. Caller holds BATCH_LOCK. Queued chunks are never carried across
+     * a generator switch: they are flushed with the old batcher before it is
+     * closed. Returns true only when a GPU-ready batcher is in place.
+     */
+    private static boolean ensureBatcherLocked(ChunkGeneratorOverworld generator) throws IllegalAccessException {
+        NoiseGeneratorOctaves depth = (NoiseGeneratorOctaves) Fields.DEPTH.get(generator);
+        if (owner != generator || depthSource != depth) {
+            flushLocked();
+            closeLocked();
+            world = (World) Fields.WORLD.get(generator);
+            owner = generator;
+            depthSource = depth;
+            batcher = createBatcher(generator, depth);
+        }
+        return batcher != null && batcher.isGpuReady();
+    }
+
+    /** Extracts the generateBatch biome inputs from a filled 10x10 biome grid. */
+    static void extractBiomeHeights(Biome[] biomes, float[] baseHeights, float[] variations) {
+        for (int i = 0; i < BIOME_GRID_SIZE; i++) {
+            baseHeights[i] = biomes[i].getBaseHeight();
+            variations[i] = biomes[i].getHeightVariation();
+        }
+    }
+
+    /**
+     * Phase A capture (design §1.1): re-runs vanilla's deterministic biome
+     * grid query into a private array — the same call setBlocksInChunk makes
+     * into the generator's shared field (x*4-2, z*4-2, 10x10) — and extracts
+     * the baseHeights/variations pair from it. Returns {baseHeights, variations}.
+     */
+    static float[][] captureBiomeGrid(BiomeProvider provider, int x, int z) {
+        Biome[] biomes = provider.getBiomesForGeneration(
+                new Biome[BIOME_GRID_SIZE], x * 4 - 2, z * 4 - 2, 10, 10);
+        float[] baseHeights = new float[BIOME_GRID_SIZE];
+        float[] variations = new float[BIOME_GRID_SIZE];
+        extractBiomeHeights(biomes, baseHeights, variations);
+        return new float[][]{baseHeights, variations};
+    }
+
+    /**
+     * Batch prefetch session (design §1.1 A+B): captures the biome grid for
+     * every position, dispatches ONE generateBatch for all of them and stores
+     * the per-position slices as precomputed entries for tryGenerate to
+     * consume when the caller walks the positions through generateChunk
+     * (phase C, owned by the mixin wiring under the same genLock hold).
+     * Returns false — storing nothing — when any prerequisite fails, so the
+     * caller falls back to the existing per-position path for every position.
+     * Caller must hold the generator genLock (not BATCH_LOCK).
+     */
+    public static boolean batchPrefetchTerrain(ChunkGeneratorOverworld generator, List<int[]> positions) {
+        if (positions == null || positions.size() < GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS
+                || generator.getClass() != ChunkGeneratorOverworld.class
+                || !SuperChunkMod.config().gpuConfig().enabled()
+                || OpenCLBackend.isFp32()) {
+            return false;
+        }
+        synchronized (BATCH_LOCK) {
+            if (disabled || !OpenCLBackend.isAvailable()) return false;
+            try {
+                if (!ensureBatcherLocked(generator)) return false;
+
+                GpuConfig gpu = SuperChunkMod.config().gpuConfig();
+                int limit = Math.max(GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS,
+                        Math.min(gpu.batchLimit(), 128));
+                int n = Math.min(positions.size(), limit);
+
+                int stoneId = Block.BLOCK_STATE_IDS.get(Blocks.STONE.getDefaultState());
+                IBlockState ocean = (IBlockState) Fields.OCEAN.get(generator);
+                int oceanId = Block.BLOCK_STATE_IDS.get(ocean);
+                if (stoneId <= 0 || stoneId > Character.MAX_VALUE
+                        || oceanId <= 0 || oceanId > Character.MAX_VALUE) {
+                    return false;
+                }
+
+                BiomeProvider provider = world.getBiomeProvider();
+                int[] coords = new int[n * 2];
+                float[] baseHeights = new float[n * BIOME_GRID_SIZE];
+                float[] variations = new float[n * BIOME_GRID_SIZE];
+                for (int c = 0; c < n; c++) {
+                    int[] pos = positions.get(c);
+                    coords[c * 2] = pos[0];
+                    coords[c * 2 + 1] = pos[1];
+                    float[][] captured = captureBiomeGrid(provider, pos[0], pos[1]);
+                    System.arraycopy(captured[0], 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                    System.arraycopy(captured[1], 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                }
+
+                GpuTerrainBatcher.BatchResult result =
+                        dispatchLocked(coords, baseHeights, variations, (char) stoneId, (char) oceanId);
+                if (result == null) return false;
+
+                for (int c = 0; c < n; c++) {
+                    int[] pos = positions.get(c);
+                    double[] heightMap = Arrays.copyOfRange(result.heightMaps(),
+                            c * HEIGHTMAP_SIZE, (c + 1) * HEIGHTMAP_SIZE);
+                    char[] primerSlice = Arrays.copyOfRange(result.primers(),
+                            c * PRIMER_SIZE, (c + 1) * PRIMER_SIZE);
+                    precomputed.put(chunkKey(pos[0], pos[1]),
+                            new Precomputed(generator, heightMap, primerSlice));
+                }
+                if (!dispatched) {
+                    dispatched = true;
+                    OpenCLBackend.LOGGER.info(
+                            "Overworld fp64 OpenCL terrain generation active (batch prefetch, {} chunks)", n);
+                }
+                return true;
+            } catch (ReflectiveOperationException | LinkageError e) {
+                closeLocked();
+                disabled = true;
+                OpenCLBackend.LOGGER.warn("Overworld GPU batch prefetch disabled for this server", e);
+                return false;
+            } catch (RuntimeException e) {
+                OpenCLBackend.LOGGER.warn("Overworld GPU batch prefetch failed; falling back per-position", e);
+                return false;
+            }
+        }
+    }
+
+    /** One generateBatch call with failure folded to null. Caller holds BATCH_LOCK. */
+    private static GpuTerrainBatcher.BatchResult dispatchLocked(int[] coords, float[] baseHeights,
+            float[] variations, char stoneId, char oceanId) {
+        try {
+            return batcher.generateBatch(coords, baseHeights, variations, stoneId, oceanId);
+        } catch (RuntimeException | LinkageError e) {
+            OpenCLBackend.LOGGER.warn("Overworld GPU batch dispatch failed ({} chunks)",
+                    coords.length / 2, e);
+            return null;
+        }
+    }
+
     /** Dispatches every queued chunk as one generateBatch. Caller holds BATCH_LOCK. */
     private static void flushLocked() {
         if (pending.isEmpty() || batcher == null) {
@@ -178,13 +370,8 @@ public final class OverworldGpuTerrain {
             System.arraycopy(p.baseHeights, 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
             System.arraycopy(p.variations, 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
         }
-        GpuTerrainBatcher.BatchResult result = null;
-        try {
-            result = batcher.generateBatch(coords, baseHeights, variations,
-                    batch.get(0).stoneId, batch.get(0).oceanId);
-        } catch (RuntimeException | LinkageError e) {
-            OpenCLBackend.LOGGER.warn("Overworld GPU batch dispatch failed ({} chunks)", n, e);
-        }
+        GpuTerrainBatcher.BatchResult result = dispatchLocked(coords, baseHeights, variations,
+                batch.get(0).stoneId, batch.get(0).oceanId);
         for (int c = 0; c < n; c++) {
             Pending p = batch.get(c);
             if (result != null) {
@@ -279,6 +466,7 @@ public final class OverworldGpuTerrain {
     /** Caller holds BATCH_LOCK. Queued callers fail so vanilla CPU generation proceeds. */
     private static void closeLocked() {
         failPendingLocked();
+        precomputed.clear();
         if (batcher != null) batcher.close();
         batcher = null;
         owner = null;
