@@ -1,8 +1,11 @@
 package dev.superchunk.mixin.server;
 
 import dev.superchunk.SuperChunkMod;
+import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.IChunkLoader;
@@ -19,6 +22,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -40,6 +44,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>Positions that exist on disk are never consumed from the pool (the vanilla
  *       file load wins), and a position generated synchronously invalidates any
  *       in-flight prefetch for it.</li>
+ *   <li>For the exact Overworld generator, newly scheduled positions are generated
+ *       as one batch task under a single genLock hold: one GPU
+ *       {@code generateBatch} dispatch up front, then each position is walked
+ *       through {@code generateChunk} (design SUPERCHUNK-BATCHDESIGN-0035 §1.1).
+ *       Hell/End keep the per-position callback.</li>
  * </ul>
  *
  * <p><b>Generator thread-safety:</b> vanilla generators mutate shared state
@@ -53,6 +62,8 @@ import java.util.concurrent.locks.ReentrantLock;
  */
 @Mixin(ChunkProviderServer.class)
 public abstract class ChunkProviderServerMixin {
+
+    private static final Logger SUPERCHUNK_LOGGER = LogManager.getLogger("SuperChunk-Prefetch");
 
     private static final Map<IChunkGenerator, ReentrantLock> SUPERCHUNK_GEN_LOCKS =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -161,6 +172,49 @@ public abstract class ChunkProviderServerMixin {
             if (pool == null) {
                 ReentrantLock lock = superchunk$genLock();
                 IChunkGenerator generator = this.chunkGenerator;
+                TerrainPrefetchPool.BatchGenerator<Chunk> batch = null;
+                if (generator.getClass() == ChunkGeneratorOverworld.class) {
+                    // Batch wiring (design SUPERCHUNK-BATCHDESIGN-0035 §1.3-C):
+                    // only the exact Overworld generator gets the batch form.
+                    // One genLock hold covers the whole session — the single
+                    // generateBatch dispatch up front, then every position is
+                    // walked through generateChunk under that same hold, where
+                    // tryGenerate consumes the precomputed slices. When
+                    // batchPrefetchTerrain declines (returns false) nothing was
+                    // stored, so the walk naturally falls back to the existing
+                    // per-position path for every position. Leftover slices are
+                    // dropped in finally so an aborted session can never leak
+                    // stale entries into a later one.
+                    ChunkGeneratorOverworld overworld = (ChunkGeneratorOverworld) generator;
+                    batch = positions -> {
+                        lock.lock();
+                        try {
+                            OverworldGpuTerrain.batchPrefetchTerrain(overworld, positions);
+                            Map<Long, Chunk> results = new HashMap<>();
+                            for (int[] pos : positions) {
+                                try {
+                                    Chunk chunk = generator.generateChunk(pos[0], pos[1]);
+                                    if (chunk != null) {
+                                        results.put(TerrainPrefetchPool.key(pos[0], pos[1]), chunk);
+                                    }
+                                } catch (RuntimeException e) {
+                                    // Isolate per position (mirrors the
+                                    // per-position path): the position is
+                                    // simply absent from the result map, so
+                                    // the pool completes it with no result and
+                                    // it stays reschedulable.
+                                    SUPERCHUNK_LOGGER.warn(
+                                            "Prefetch batch generation failed at ({}, {}); position left unscheduled",
+                                            pos[0], pos[1], e);
+                                }
+                            }
+                            return results;
+                        } finally {
+                            OverworldGpuTerrain.clearPrecomputed();
+                            lock.unlock();
+                        }
+                    };
+                }
                 pool = new TerrainPrefetchPool<>(
                         SuperChunkMod.config().worldgenThreads(),
                         256,
@@ -171,7 +225,8 @@ public abstract class ChunkProviderServerMixin {
                             } finally {
                                 lock.unlock();
                             }
-                        });
+                        },
+                        batch);
                 SUPERCHUNK_POOLS.put(self, pool);
             }
             return pool;
