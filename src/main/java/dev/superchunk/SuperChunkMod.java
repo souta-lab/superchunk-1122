@@ -2,6 +2,7 @@ package dev.superchunk;
 
 import dev.superchunk.config.SuperChunkConfig;
 import dev.superchunk.gpu.OpenCLBackend;
+import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
@@ -72,11 +73,13 @@ public final class SuperChunkMod {
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
         OverworldGpuTerrain.unload(event.getWorld());
+        NetherEndGpuTerrain.unload(event.getWorld());
     }
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
         OverworldGpuTerrain.shutdown();
+        NetherEndGpuTerrain.shutdown();
         OpenCLBackend.shutdown();
     }
 }
