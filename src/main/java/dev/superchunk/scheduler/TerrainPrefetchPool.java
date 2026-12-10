@@ -246,8 +246,11 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             }
             if (inFlight.containsKey(key)) {
                 ringInFlight++;
+            } else {
+                // Only true first discovery (q-0083): in-flight positions
+                // re-enter this loop on every provideChunk ring scan.
+                SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
             }
-            SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
             fresh.add(new int[]{x, z});
         }
         // fresh excludes in-flight duplicates registration will drop, so the
