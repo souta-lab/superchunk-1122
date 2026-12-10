@@ -342,6 +342,7 @@ public final class OverworldGpuTerrain {
     /** One generateBatch call with failure folded to null. Caller holds BATCH_LOCK. */
     private static GpuTerrainBatcher.BatchResult dispatchLocked(int[] coords, float[] baseHeights,
             float[] variations, char stoneId, char oceanId) {
+        OpenCLBackend.LOGGER.info("Overworld GPU batch dispatch K={}", coords.length / 2);
         try {
             return batcher.generateBatch(coords, baseHeights, variations, stoneId, oceanId);
         } catch (RuntimeException | LinkageError e) {
