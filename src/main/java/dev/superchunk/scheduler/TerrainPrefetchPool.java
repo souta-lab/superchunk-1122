@@ -1,5 +1,6 @@
 package dev.superchunk.scheduler;
 
+import dev.superchunk.SuperChunkDiag;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -158,19 +159,34 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             return;
         }
         List<int[]> fresh = new ArrayList<>();
+        int ringTotal = 0, ringKnown = 0, ringCached = 0, ringInFlight = 0;
         for (int[] offset : ringOffsets(radius)) {
+            ringTotal++;
             int x = centerX + offset[0];
             int z = centerZ + offset[1];
             long key = key(x, z);
             if (known != null && known.test(key)) {
+                ringKnown++;
                 continue;
             }
             synchronized (cache) {
                 if (cache.containsKey(key)) {
+                    ringCached++;
                     continue;
                 }
             }
+            if (inFlight.containsKey(key)) {
+                ringInFlight++;
+            }
             fresh.add(new int[]{x, z});
+        }
+        if (SuperChunkDiag.ENABLED) {
+            // fresh= excludes in-flight duplicates registration will drop, so
+            // the column is the true newly-discovered histogram (q-0073).
+            SuperChunkDiag.LOGGER.info(
+                    "ring radius={} total={} known={} cached={} inFlight={} fresh={} thread={}",
+                    radius, ringTotal, ringKnown, ringCached, ringInFlight,
+                    fresh.size() - ringInFlight, Thread.currentThread().getName());
         }
         // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator and at
         // least two fresh positions, the whole list goes to the pool as ONE task.

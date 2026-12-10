@@ -1,5 +1,6 @@
 package dev.superchunk.gpu;
 
+import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.gpu.Mc1122OverworldParams.OctaveTables;
 import dev.superchunk.gpu.Mc1122OverworldParams.Settings;
@@ -47,6 +48,28 @@ public final class OverworldGpuTerrain {
     // (2.442 ms vs 1.710 ms/chunk); K=2 first wins and K=32 is optimal, hence
     // GpuConfig batchLimit=32 / batchWindowMicros=500 as the accumulation shape.
     private static final Object BATCH_LOCK = new Object();
+
+    // Set by the mixin wiring while the calling thread holds the generator
+    // genLock. Under that lock no other caller can reach the collector, so a
+    // lone request can never grow past K=1: waiting out the accumulation
+    // window and then dispatching at K=1 (2.442 ms vs vanilla 1.710 ms/chunk,
+    // q-superchunk-port-0012 fixed point) is pure loss. q-superchunk-port-0073
+    // bypasses straight to vanilla CPU in that shape.
+    private static final ThreadLocal<Boolean> GEN_LOCK_HELD = new ThreadLocal<>();
+
+    public static void setGenLockHeld(boolean held) {
+        if (held) GEN_LOCK_HELD.set(Boolean.TRUE);
+        else GEN_LOCK_HELD.remove();
+    }
+
+    static boolean genLockHeld() {
+        return Boolean.TRUE.equals(GEN_LOCK_HELD.get());
+    }
+
+    /** K=1 bypass decision: dispatch only at/above the efficient batch size. */
+    static boolean shouldBypassK1(int pendingSize) {
+        return pendingSize < GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS;
+    }
     private static final ArrayDeque<Pending> pending = new ArrayDeque<>();
     private static long firstQueuedNanos;
 
@@ -161,6 +184,16 @@ public final class OverworldGpuTerrain {
         Pending request;
         synchronized (BATCH_LOCK) {
             if (disabled || !OpenCLBackend.isAvailable()) return false;
+            if (genLockHeld() && pending.isEmpty()) {
+                // Nobody can join under genLock: this would be a K=1 dispatch
+                // after a full window wait. Vanilla CPU wins; skip both.
+                long count = SuperChunkDiag.K1_BYPASS_IMMEDIATE.incrementAndGet();
+                if (SuperChunkDiag.ENABLED) {
+                    SuperChunkDiag.LOGGER.info("k1bypass kind=immediate count={} thread={}",
+                            count, Thread.currentThread().getName());
+                }
+                return false;
+            }
 
             try {
                 if (!ensureBatcherLocked(generator)) return false;
@@ -187,14 +220,16 @@ public final class OverworldGpuTerrain {
                 GpuConfig gpu = SuperChunkMod.config().gpuConfig();
                 int limit = Math.max(GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS,
                         Math.min(gpu.batchLimit(), 128));
-                if (pending.size() >= limit) {
+                if (pending.size() >= limit || (genLockHeld() && !shouldBypassK1(pending.size()))) {
+                    // Under genLock no further caller can join, so a batch that
+                    // already reached K>=2 flushes now instead of at expiry.
                     flushLocked();
                 } else {
                     // Wait out the accumulation window; the last waiter (or a
                     // later caller filling the batch) dispatches for everyone.
-                    // A lone caller still dispatches at K=1 on window expiry:
-                    // correctness of the synchronous primer contract wins over
-                    // the K>=2 efficiency threshold.
+                    // On expiry with K<2 flushLocked bypasses to vanilla CPU
+                    // (q-0073): returning success=false keeps the synchronous
+                    // primer contract, vanilla just generates it instead.
                     long deadline = firstQueuedNanos + Math.max(0, gpu.batchWindowMicros()) * 1_000L;
                     while (!request.done) {
                         long remaining = deadline - System.nanoTime();
@@ -295,6 +330,7 @@ public final class OverworldGpuTerrain {
                     return false;
                 }
 
+                long phaseAStart = System.nanoTime();
                 BiomeProvider provider = world.getBiomeProvider();
                 int[] coords = new int[n * 2];
                 float[] baseHeights = new float[n * BIOME_GRID_SIZE];
@@ -308,8 +344,10 @@ public final class OverworldGpuTerrain {
                     System.arraycopy(captured[1], 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
                 }
 
+                long phaseBStart = System.nanoTime();
                 GpuTerrainBatcher.BatchResult result =
                         dispatchLocked(coords, baseHeights, variations, (char) stoneId, (char) oceanId);
+                long storeStart = System.nanoTime();
                 if (result == null) return false;
 
                 for (int c = 0; c < n; c++) {
@@ -320,6 +358,13 @@ public final class OverworldGpuTerrain {
                             c * PRIMER_SIZE, (c + 1) * PRIMER_SIZE);
                     precomputed.put(chunkKey(pos[0], pos[1]),
                             new Precomputed(generator, heightMap, primerSlice));
+                }
+                if (SuperChunkDiag.ENABLED) {
+                    SuperChunkDiag.LOGGER.info("batchphases K={} A_us={} B_us={} store_us={} thread={}",
+                            n, (phaseBStart - phaseAStart) / 1_000L,
+                            (storeStart - phaseBStart) / 1_000L,
+                            SuperChunkDiag.usSince(storeStart),
+                            Thread.currentThread().getName());
                 }
                 if (!dispatched) {
                     dispatched = true;
@@ -354,7 +399,21 @@ public final class OverworldGpuTerrain {
 
     /** Dispatches every queued chunk as one generateBatch. Caller holds BATCH_LOCK. */
     private static void flushLocked() {
-        if (pending.isEmpty() || batcher == null) {
+        if (shouldBypassK1(pending.size())) {
+            // K=1 (or empty) at flush time: vanilla CPU generates instead of a
+            // K=1 GPU dispatch (q-0073). Covers window expiry and generator
+            // switch; the genLock immediate path never reaches the queue.
+            if (!pending.isEmpty()) {
+                long count = SuperChunkDiag.K1_BYPASS_WINDOW.incrementAndGet();
+                if (SuperChunkDiag.ENABLED) {
+                    SuperChunkDiag.LOGGER.info("k1bypass kind=window count={} thread={}",
+                            count, Thread.currentThread().getName());
+                }
+            }
+            failPendingLocked();
+            return;
+        }
+        if (batcher == null) {
             failPendingLocked();
             return;
         }
@@ -371,8 +430,15 @@ public final class OverworldGpuTerrain {
             System.arraycopy(p.baseHeights, 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
             System.arraycopy(p.variations, 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
         }
+        long queueWaitUs = SuperChunkDiag.usSince(firstQueuedNanos);
+        long phaseBStart = System.nanoTime();
         GpuTerrainBatcher.BatchResult result = dispatchLocked(coords, baseHeights, variations,
                 batch.get(0).stoneId, batch.get(0).oceanId);
+        if (SuperChunkDiag.ENABLED) {
+            SuperChunkDiag.LOGGER.info("collector K={} queueWait_us={} B_us={} thread={}",
+                    n, queueWaitUs, SuperChunkDiag.usSince(phaseBStart),
+                    Thread.currentThread().getName());
+        }
         for (int c = 0; c < n; c++) {
             Pending p = batch.get(c);
             if (result != null) {

@@ -1,5 +1,6 @@
 package dev.superchunk.mixin.server;
 
+import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
@@ -69,6 +70,8 @@ public abstract class ChunkProviderServerMixin {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ChunkProviderServer, TerrainPrefetchPool<Chunk>> SUPERCHUNK_POOLS =
             Collections.synchronizedMap(new WeakHashMap<>());
+    // provideChunk genLock wait/hold stamps (q-0073 diag), HEAD -> RETURN.
+    private static final ThreadLocal<long[]> SUPERCHUNK_PROVIDE_STAMPS = new ThreadLocal<>();
 
     @Shadow
     @Final
@@ -94,7 +97,10 @@ public abstract class ChunkProviderServerMixin {
         if (!superchunk$prefetchActive()) {
             return;
         }
+        long waitStart = System.nanoTime();
         superchunk$genLock().lock();
+        OverworldGpuTerrain.setGenLockHeld(true);
+        SUPERCHUNK_PROVIDE_STAMPS.set(new long[]{waitStart, System.nanoTime()});
         if (this.getLoadedChunk(x, z) != null) {
             return; // vanilla loadChunk inside provideChunk returns it
         }
@@ -115,6 +121,8 @@ public abstract class ChunkProviderServerMixin {
                 chunk.onLoad();
                 chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
             } finally {
+                SUPERCHUNK_PROVIDE_STAMPS.remove();
+                OverworldGpuTerrain.setGenLockHeld(false);
                 superchunk$genLock().unlock();
             }
             cir.setReturnValue(chunk);
@@ -145,7 +153,16 @@ public abstract class ChunkProviderServerMixin {
                 }
             }
         } finally {
+            long[] stamps = SUPERCHUNK_PROVIDE_STAMPS.get();
+            SUPERCHUNK_PROVIDE_STAMPS.remove();
+            OverworldGpuTerrain.setGenLockHeld(false);
             superchunk$genLock().unlock();
+            if (SuperChunkDiag.ENABLED && stamps != null) {
+                SuperChunkDiag.LOGGER.info("genlock site=provide wait_us={} hold_us={} thread={}",
+                        (stamps[1] - stamps[0]) / 1_000L,
+                        SuperChunkDiag.usSince(stamps[1]),
+                        Thread.currentThread().getName());
+            }
         }
     }
 
@@ -187,9 +204,14 @@ public abstract class ChunkProviderServerMixin {
                     // stale entries into a later one.
                     ChunkGeneratorOverworld overworld = (ChunkGeneratorOverworld) generator;
                     batch = positions -> {
+                        long waitStart = System.nanoTime();
                         lock.lock();
+                        long holdStart = System.nanoTime();
+                        OverworldGpuTerrain.setGenLockHeld(true);
                         try {
-                            OverworldGpuTerrain.batchPrefetchTerrain(overworld, positions);
+                            boolean batched =
+                                    OverworldGpuTerrain.batchPrefetchTerrain(overworld, positions);
+                            long phaseCStart = System.nanoTime();
                             Map<Long, Chunk> results = new HashMap<>();
                             for (int[] pos : positions) {
                                 try {
@@ -208,9 +230,19 @@ public abstract class ChunkProviderServerMixin {
                                             pos[0], pos[1], e);
                                 }
                             }
+                            if (SuperChunkDiag.ENABLED) {
+                                SuperChunkDiag.LOGGER.info(
+                                        "genlock site=batch wait_us={} hold_us={} C_us={} n={} batched={} thread={}",
+                                        (holdStart - waitStart) / 1_000L,
+                                        SuperChunkDiag.usSince(holdStart),
+                                        SuperChunkDiag.usSince(phaseCStart),
+                                        positions.size(), batched,
+                                        Thread.currentThread().getName());
+                            }
                             return results;
                         } finally {
                             OverworldGpuTerrain.clearPrecomputed();
+                            OverworldGpuTerrain.setGenLockHeld(false);
                             lock.unlock();
                         }
                     };
@@ -219,11 +251,22 @@ public abstract class ChunkProviderServerMixin {
                         SuperChunkMod.config().worldgenThreads(),
                         256,
                         (gx, gz) -> {
+                            long waitStart = System.nanoTime();
                             lock.lock();
+                            long holdStart = System.nanoTime();
+                            OverworldGpuTerrain.setGenLockHeld(true);
                             try {
                                 return generator.generateChunk(gx, gz);
                             } finally {
+                                OverworldGpuTerrain.setGenLockHeld(false);
                                 lock.unlock();
+                                if (SuperChunkDiag.ENABLED) {
+                                    SuperChunkDiag.LOGGER.info(
+                                            "genlock site=single wait_us={} hold_us={} thread={}",
+                                            (holdStart - waitStart) / 1_000L,
+                                            SuperChunkDiag.usSince(holdStart),
+                                            Thread.currentThread().getName());
+                                }
                             }
                         },
                         batch);
