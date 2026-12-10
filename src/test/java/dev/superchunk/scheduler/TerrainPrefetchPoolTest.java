@@ -37,6 +37,9 @@ class TerrainPrefetchPoolTest {
             assertTrue(d >= prev);
             prev = d;
         }
+        // Cached per radius (q-0084): same instance, unmodifiable.
+        assertSame(ring, TerrainPrefetchPool.ringOffsets(1));
+        assertThrows(UnsupportedOperationException.class, () -> ring.add(new int[]{9, 9}));
     }
 
     @Test

@@ -5,6 +5,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -204,18 +205,28 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
      * ordered nearest-first (by squared distance, then x, then z) so the most likely
      * next chunks are generated first. Radius 0 yields just the centre.
      */
+    /** Cached ring offsets per radius (q-superchunk-port-0084): prefetch runs on
+     *  every provideChunk, so regenerating + sorting per call is pure overhead,
+     *  and radius 2 would pay it on 25 offsets instead of 9. Lists are
+     *  unmodifiable; callers must not mutate the offset arrays (prefetch and
+     *  tests only read them). */
+    private static final ConcurrentHashMap<Integer, List<int[]>> RING_OFFSETS_CACHE =
+            new ConcurrentHashMap<>();
+
     public static List<int[]> ringOffsets(int radius) {
-        List<int[]> offsets = new ArrayList<>();
-        for (int dx = -radius; dx <= radius; dx++) {
-            for (int dz = -radius; dz <= radius; dz++) {
-                offsets.add(new int[]{dx, dz});
+        return RING_OFFSETS_CACHE.computeIfAbsent(radius, r -> {
+            List<int[]> offsets = new ArrayList<>();
+            for (int dx = -r; dx <= r; dx++) {
+                for (int dz = -r; dz <= r; dz++) {
+                    offsets.add(new int[]{dx, dz});
+                }
             }
-        }
-        offsets.sort(Comparator
-                .comparingInt((int[] o) -> o[0] * o[0] + o[1] * o[1])
-                .thenComparingInt(o -> o[0])
-                .thenComparingInt(o -> o[1]));
-        return offsets;
+            offsets.sort(Comparator
+                    .comparingInt((int[] o) -> o[0] * o[0] + o[1] * o[1])
+                    .thenComparingInt(o -> o[0])
+                    .thenComparingInt(o -> o[1]));
+            return Collections.unmodifiableList(offsets);
+        });
     }
 
     /**
