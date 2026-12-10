@@ -206,6 +206,23 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         }
     }
 
+    /**
+     * Per-entry dwell deadline offset (C-lite, q-superchunk-port-0085/0086).
+     * Design fixed from the q-0083 lead distribution at base dwell 1200ms:
+     * corner discoveries (distSq &gt;= 2; lead &gt;3000ms for 704/750) dwell
+     * 2x base = 2400ms, still 600ms short of the measured lead floor, to earn
+     * K; edge/centre discoveries (distSq &lt;= 1; the urgent source, 23/79
+     * with lead &lt;100ms that no dwell can save) dwell base/4 = 300ms so
+     * they cut mixed batches short instead of holding corners hostage.
+     * Disabled (default) returns the uniform base dwell unchanged.
+     */
+    static long dwellNanosFor(long baseDwellNanos, boolean offsetDwell, int distSq) {
+        if (!offsetDwell) {
+            return baseDwellNanos;
+        }
+        return distSq >= 2 ? baseDwellNanos * 2 : baseDwellNanos / 4;
+    }
+
     private boolean coalescingEnabled() {
         return batchGenerator != null && coalesceThreshold >= 2;
     }
@@ -368,11 +385,8 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     continue;
                 }
                 long now = System.nanoTime();
-                long dwell = coalesceDwellNanos;
-                if (offsetDwell) {
-                    int distSq = pos.length > 2 ? pos[2] : 1;
-                    dwell = distSq >= 2 ? coalesceDwellNanos * 2 : coalesceDwellNanos / 4;
-                }
+                int distSq = pos.length > 2 ? pos[2] : 1;
+                long dwell = dwellNanosFor(coalesceDwellNanos, offsetDwell, distSq);
                 pending.put(key, new PendingEntry<>(pos, future, now, now + dwell));
                 SuperChunkDiag.leadEnqueued(key);
             }

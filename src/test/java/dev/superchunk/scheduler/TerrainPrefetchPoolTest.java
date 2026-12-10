@@ -395,4 +395,25 @@ class TerrainPrefetchPoolTest {
             assertEquals(3, pool.pendingCount());
         }
     }
+
+    @Test
+    void offsetDwellScalesByDiscoveryOffset() {
+        long base = TimeUnit.MILLISECONDS.toNanos(1200);
+        // Disabled (default): uniform dwell regardless of offset.
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, false, 2));
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, false, 1));
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, false, 0));
+        // Enabled: corner (distSq>=2) 2x = 2400ms, edge/centre base/4 = 300ms.
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(2400),
+                TerrainPrefetchPool.dwellNanosFor(base, true, 2));
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(2400),
+                TerrainPrefetchPool.dwellNanosFor(base, true, 8));
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(300),
+                TerrainPrefetchPool.dwellNanosFor(base, true, 1));
+        assertEquals(TimeUnit.MILLISECONDS.toNanos(300),
+                TerrainPrefetchPool.dwellNanosFor(base, true, 0));
+        // Zero base stays zero in both modes (dwell flush immediate).
+        assertEquals(0, TerrainPrefetchPool.dwellNanosFor(0, true, 2));
+        assertEquals(0, TerrainPrefetchPool.dwellNanosFor(0, true, 1));
+    }
 }
