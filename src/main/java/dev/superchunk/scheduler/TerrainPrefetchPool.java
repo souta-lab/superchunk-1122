@@ -82,8 +82,13 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     // of dispatching immediately. A dispatcher flushes pending as ONE batch
     // when it reaches coalesceThreshold or the oldest entry has waited
     // coalesceDwellMs; a synchronous server request for a pending position
-    // flushes urgently on the requesting thread (flushPendingFor), so
-    // accumulation never delays demand. Admission is capped: once
+    // pulls out ONLY that position and generates it immediately on the
+    // requesting thread (flushPendingFor, q-0075) — the rest of pending
+    // keeps accumulating, so urgent demand never slices the queue into
+    // small-K batches (q-0075 measured K median 2, K2x189 dominant, from
+    // whole-pending urgent flushes). Only when pending has already
+    // reached the threshold does an urgent request flush it as a batch.
+    // Admission is capped: once
     // inFlight (which includes pending) reaches coalesceCap, new positions
     // are not scheduled and stay reschedulable by a later prefetch call.
     private final int coalesceThreshold;
@@ -424,28 +429,50 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     }
 
     /**
-     * Priority pull-out for a synchronous server request (q-0074): if
-     * {@code (x, z)} is accumulated in pending, flush pending (up to the
-     * batch limit, always including the requested position) as one batch
-     * <em>on the calling thread</em> and return true. The caller is expected
-     * to hold whatever generation lock the batch generator needs (the mixin
-     * wiring holds the per-generator genLock, which is reentrant), so the
-     * requested chunk is in the cache when this returns. Returns false when
-     * the position is not pending (already dispatched, cached, or unknown).
+     * Priority pull-out for a synchronous server request (q-0074, narrowed
+     * by q-0075): if {@code (x, z)} is accumulated in pending, generate
+     * <em>only that position</em> immediately on the calling thread (the
+     * per-position generator path — the same synchronous cost vanilla
+     * would pay for this chunk anyway) and leave the rest of pending
+     * accumulating toward the threshold. Flushing the whole queue here
+     * sliced batches to K median 2 (q-0075 radius1 leg), so the fixed
+     * batch cost B never amortised. The one exception: when pending has
+     * already reached {@code coalesceThreshold} (e.g. a remainder above
+     * the batch limit), flush it as one batch including the requested
+     * position — that batch is already full-size, so nothing is lost.
+     * The caller is expected to hold whatever generation lock the
+     * generators need (the mixin wiring holds the per-generator genLock,
+     * which is reentrant), so the requested chunk is in the cache when
+     * this returns. Returns false when the position is not pending
+     * (already dispatched, cached, or unknown).
      */
     public boolean flushPendingFor(int x, int z) {
         if (!coalescingEnabled() || closed) {
             return false;
         }
         long key = key(x, z);
-        List<Map.Entry<Long, PendingEntry<T>>> drained;
+        List<Map.Entry<Long, PendingEntry<T>>> drained = null;
+        PendingEntry<T> single = null;
         synchronized (pending) {
             if (!pending.containsKey(key)) {
                 return false;
             }
-            drained = drainPendingLocked(key);
+            if (pending.size() >= coalesceThreshold) {
+                drained = drainPendingLocked(key);
+            } else {
+                single = pending.remove(key);
+            }
         }
-        runCoalesced(drained, "urgent");
+        if (drained != null) {
+            runCoalesced(drained, "urgent");
+        } else {
+            if (SuperChunkDiag.ENABLED) {
+                SuperChunkDiag.LOGGER.info(
+                        "coalesce trigger=urgent-single K=1 pendingAfter={} thread={}",
+                        pendingCount(), Thread.currentThread().getName());
+            }
+            runSingle(x, z, key, single.future);
+        }
         return true;
     }
 

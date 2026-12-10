@@ -115,11 +115,13 @@ public abstract class ChunkProviderServerMixin {
             pool.invalidate(x, z);
             return;
         }
-        // Priority pull-out (q-0074): a synchronous request for a position
-        // still accumulated in the coalescing pending queue flushes pending
-        // as one batch on this thread (genLock already held, reentrant in
-        // the batch wiring), so demand never waits out the dwell and the
-        // requested chunk lands in the pool cache for the poll below.
+        // Priority pull-out (q-0074, narrowed q-0075): a synchronous request
+        // for a position still accumulated in the coalescing pending queue
+        // generates only that position on this thread (genLock already held,
+        // reentrant in the generator wiring) and leaves the rest of pending
+        // accumulating toward the threshold, so demand never waits out the
+        // dwell, batches stay full-size, and the requested chunk lands in
+        // the pool cache for the poll below.
         pool.flushPendingFor(x, z);
         Optional<Chunk> prefetched = pool.poll(x, z);
         if (prefetched.isPresent()) {

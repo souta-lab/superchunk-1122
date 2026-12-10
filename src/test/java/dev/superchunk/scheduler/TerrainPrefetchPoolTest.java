@@ -346,17 +346,31 @@ class TerrainPrefetchPoolTest {
 
     @Test
     void coalescingUrgentFlushPullsRequestedPositionSynchronously() throws Exception {
+        // q-0075: urgent demand below threshold extracts ONLY the requested
+        // position (single generator path); the rest keep accumulating so
+        // batches are not sliced to small K.
         java.util.List<Integer> batchSizes = new java.util.ArrayList<>();
         try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
-                (x, z) -> "single", recordingBatch(batchSizes), 8, 60_000, 64, 32)) {
+                (x, z) -> "single-" + x + "," + z, recordingBatch(batchSizes),
+                8, 60_000, 64, 32)) {
             pool.prefetch(0, 0, 0, null);
             pool.prefetch(1, 0, 0, null);
             pool.prefetch(2, 0, 0, null);
             assertFalse(pool.flushPendingFor(9, 9)); // not pending
             assertTrue(pool.flushPendingFor(1, 0)); // server sync demand
             // Synchronous: requested chunk is cached before the call returns.
-            assertEquals("chunk-1,0", pool.poll(1, 0).orElseThrow());
-            assertEquals(java.util.List.of(3), batchSizes);
+            assertEquals("single-1,0", pool.poll(1, 0).orElseThrow());
+            assertEquals(java.util.List.of(), batchSizes); // no batch sliced
+            assertEquals(2, pool.pendingCount()); // remainder still accumulating
+            // Accumulation continues to a full-size threshold batch.
+            for (int i = 3; i < 9; i++) {
+                pool.prefetch(i, 0, 0, null);
+            }
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (batchSizes.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(5);
+            }
+            assertEquals(java.util.List.of(8), batchSizes);
             assertEquals(0, pool.pendingCount());
         }
     }
@@ -372,9 +386,10 @@ class TerrainPrefetchPoolTest {
             assertEquals(3, pool.pendingCount()); // cap = 3
             assertEquals(3, pool.coalesceDroppedCap());
             assertFalse(pool.isInFlightOrCached(5, 0)); // dropped, reschedulable
-            assertTrue(pool.flushPendingFor(0, 0));
-            pool.prefetch(5, 0, 0, null); // room again after flush
-            assertEquals(1, pool.pendingCount());
+            assertTrue(pool.flushPendingFor(0, 0)); // extracts only (0,0)
+            assertEquals(2, pool.pendingCount());
+            pool.prefetch(5, 0, 0, null); // room again after extraction
+            assertEquals(3, pool.pendingCount());
         }
     }
 }
