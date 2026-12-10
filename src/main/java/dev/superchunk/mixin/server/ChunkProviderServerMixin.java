@@ -115,6 +115,12 @@ public abstract class ChunkProviderServerMixin {
             pool.invalidate(x, z);
             return;
         }
+        // Priority pull-out (q-0074): a synchronous request for a position
+        // still accumulated in the coalescing pending queue flushes pending
+        // as one batch on this thread (genLock already held, reentrant in
+        // the batch wiring), so demand never waits out the dwell and the
+        // requested chunk lands in the pool cache for the poll below.
+        pool.flushPendingFor(x, z);
         Optional<Chunk> prefetched = pool.poll(x, z);
         if (prefetched.isPresent()) {
             Chunk chunk = prefetched.get();
@@ -269,7 +275,14 @@ public abstract class ChunkProviderServerMixin {
                                 }
                             }
                         },
-                        batch);
+                        batch,
+                        // Coalescing only pays when the GPU batch path is on;
+                        // with GPU off it would be pure prefetch delay.
+                        SuperChunkMod.config().gpuConfig().enabled()
+                                ? SuperChunkMod.config().gpuConfig().coalesceThreshold() : 0,
+                        SuperChunkMod.config().gpuConfig().coalesceDwellMs(),
+                        SuperChunkMod.config().gpuConfig().coalesceCap(),
+                        Math.max(1, Math.min(SuperChunkMod.config().gpuConfig().batchLimit(), 128)));
                 SUPERCHUNK_POOLS.put(self, pool);
             }
             return pool;

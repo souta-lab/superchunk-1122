@@ -88,8 +88,12 @@ public record SuperChunkConfig(
         String deviceFilter = props.getProperty("gpu.deviceFilter", def.gpuConfig().deviceFilter()).trim();
         int batchLimit = parseInt(props, "gpu.batchLimit", def.gpuConfig().batchLimit(), 1, 128);
         int batchWindowMicros = parseInt(props, "gpu.batchWindowMicros", def.gpuConfig().batchWindowMicros(), 0, 50_000);
+        int coalesceThreshold = parseInt(props, "gpu.coalesceThreshold", def.gpuConfig().coalesceThreshold(), 0, 128);
+        int coalesceDwellMs = parseInt(props, "gpu.coalesceDwellMs", def.gpuConfig().coalesceDwellMs(), 0, 10_000);
+        int coalesceCap = parseInt(props, "gpu.coalesceCap", def.gpuConfig().coalesceCap(), 1, 1024);
 
-        GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros);
+        GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
+                coalesceThreshold, coalesceDwellMs, coalesceCap);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius, gpu);
     }
@@ -117,6 +121,9 @@ public record SuperChunkConfig(
                 gpu.deviceFilter=%s
                 gpu.batchLimit=%d
                 gpu.batchWindowMicros=%d
+                gpu.coalesceThreshold=%d
+                gpu.coalesceDwellMs=%d
+                gpu.coalesceCap=%d
                 """.formatted(
                 cfg.loggingVerbose(),
                 cfg.worldgenThreads(),
@@ -130,7 +137,10 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),
                 cfg.gpuConfig().batchLimit(),
-                cfg.gpuConfig().batchWindowMicros()
+                cfg.gpuConfig().batchWindowMicros(),
+                cfg.gpuConfig().coalesceThreshold(),
+                cfg.gpuConfig().coalesceDwellMs(),
+                cfg.gpuConfig().coalesceCap()
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);

@@ -14,6 +14,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -74,6 +75,41 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     private final ExecutorService pool;
     private final int capacity;
 
+    // Accumulating coalescing (q-superchunk-port-0074): when enabled
+    // (batchGenerator present and coalesceThreshold >= 2), every fresh
+    // position — including lone fresh1 arrivals, which q-0073 measured at
+    // 790 vs 82 fresh>=2 events at radius1 — accumulates in pending instead
+    // of dispatching immediately. A dispatcher flushes pending as ONE batch
+    // when it reaches coalesceThreshold or the oldest entry has waited
+    // coalesceDwellMs; a synchronous server request for a pending position
+    // flushes urgently on the requesting thread (flushPendingFor), so
+    // accumulation never delays demand. Admission is capped: once
+    // inFlight (which includes pending) reaches coalesceCap, new positions
+    // are not scheduled and stay reschedulable by a later prefetch call.
+    private final int coalesceThreshold;
+    private final long coalesceDwellNanos;
+    private final int coalesceCap;
+    private final int coalesceBatchLimit;
+    private final ScheduledExecutorService dispatcher;
+
+    private static final class PendingEntry<T> {
+        final int[] pos;
+        final CompletableFuture<T> future;
+        final long enqueuedNanos;
+
+        PendingEntry(int[] pos, CompletableFuture<T> future, long enqueuedNanos) {
+            this.pos = pos;
+            this.future = future;
+            this.enqueuedNanos = enqueuedNanos;
+        }
+    }
+
+    /** Accumulated positions awaiting a coalesced flush. Guarded by itself. */
+    private final LinkedHashMap<Long, PendingEntry<T>> pending = new LinkedHashMap<>();
+    private final AtomicLong coalesceFlushes = new AtomicLong();
+    private final AtomicLong coalesceChunks = new AtomicLong();
+    private final AtomicLong coalesceDroppedCap = new AtomicLong();
+
     /** Finished chunks awaiting consumption, eldest-first eviction. Guarded by itself. */
     private final LinkedHashMap<Long, T> cache;
     /** In-flight generations, for de-duplication. */
@@ -92,6 +128,13 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
 
     public TerrainPrefetchPool(int threads, int capacity, Generator<T> generator,
                                BatchGenerator<T> batchGenerator) {
+        this(threads, capacity, generator, batchGenerator, 0, 0, Integer.MAX_VALUE, 32);
+    }
+
+    public TerrainPrefetchPool(int threads, int capacity, Generator<T> generator,
+                               BatchGenerator<T> batchGenerator,
+                               int coalesceThreshold, int coalesceDwellMs,
+                               int coalesceCap, int coalesceBatchLimit) {
         if (threads < 1) {
             throw new IllegalArgumentException("threads must be >= 1");
         }
@@ -101,6 +144,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.generator = generator;
         this.batchGenerator = batchGenerator;
         this.capacity = capacity;
+        this.coalesceThreshold = coalesceThreshold;
+        this.coalesceDwellNanos = Math.max(0, coalesceDwellMs) * 1_000_000L;
+        this.coalesceCap = Math.max(1, coalesceCap);
+        this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
         ThreadFactory factory = new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
 
@@ -123,6 +170,22 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 return false;
             }
         };
+        if (coalescingEnabled()) {
+            dispatcher = Executors.newSingleThreadScheduledExecutor(r -> {
+                Thread t = new Thread(r, "SuperChunk-Coalesce-Dispatcher");
+                t.setDaemon(true);
+                t.setPriority(Thread.NORM_PRIORITY - 1);
+                return t;
+            });
+            dispatcher.scheduleWithFixedDelay(this::dispatchDwellExpired,
+                    5, 5, TimeUnit.MILLISECONDS);
+        } else {
+            dispatcher = null;
+        }
+    }
+
+    private boolean coalescingEnabled() {
+        return batchGenerator != null && coalesceThreshold >= 2;
     }
 
     /** Chunk key compatible with {@code ChunkPos.asLong(x, z)}. */
@@ -184,6 +247,12 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         // histogram is the true newly-discovered distribution (q-0073).
         SuperChunkDiag.recordRing(ringTotal, ringKnown, ringCached, ringInFlight,
                 fresh.size() - ringInFlight);
+        // Coalescing form (q-0074): accumulate every fresh position,
+        // including a lone one, until threshold/dwell/urgent flush.
+        if (coalescingEnabled()) {
+            enqueueCoalesced(fresh);
+            return;
+        }
         // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator and at
         // least two fresh positions, the whole list goes to the pool as ONE task.
         // A single fresh position falls back to the per-position path.
@@ -239,6 +308,163 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             future.completeExceptionally(t);
             LOGGER.error("Prefetch generation failed for chunk {},{}", x, z, t);
         }
+    }
+
+    /** Registers fresh positions into pending; flushes at threshold. */
+    private void enqueueCoalesced(List<int[]> fresh) {
+        boolean shouldFlush;
+        synchronized (pending) {
+            for (int[] pos : fresh) {
+                long key = key(pos[0], pos[1]);
+                if (inFlight.containsKey(key)) {
+                    continue;
+                }
+                if (inFlight.size() >= coalesceCap) {
+                    // inFlight includes pending: admission cap reached.
+                    // Leave the position unscheduled; a later prefetch
+                    // (next provideChunk ring) can reschedule it.
+                    coalesceDroppedCap.incrementAndGet();
+                    continue;
+                }
+                CompletableFuture<T> future = register(key);
+                if (future == null) {
+                    continue;
+                }
+                pending.put(key, new PendingEntry<>(pos, future, System.nanoTime()));
+            }
+            shouldFlush = pending.size() >= coalesceThreshold;
+        }
+        if (shouldFlush) {
+            flushCoalescedAsync("threshold");
+        }
+    }
+
+    private void dispatchDwellExpired() {
+        if (closed) {
+            return;
+        }
+        synchronized (pending) {
+            if (pending.isEmpty()) {
+                return;
+            }
+            long oldest = pending.values().iterator().next().enqueuedNanos;
+            if (System.nanoTime() - oldest < coalesceDwellNanos) {
+                return;
+            }
+        }
+        flushCoalescedAsync("dwell");
+    }
+
+    /** Drains up to coalesceBatchLimit oldest pending entries. Caller syncs on pending. */
+    private List<Map.Entry<Long, PendingEntry<T>>> drainPendingLocked(Long mustInclude) {
+        List<Map.Entry<Long, PendingEntry<T>>> drained = new ArrayList<>();
+        java.util.Iterator<Map.Entry<Long, PendingEntry<T>>> it = pending.entrySet().iterator();
+        while (it.hasNext() && drained.size() < coalesceBatchLimit) {
+            drained.add(it.next());
+            it.remove();
+        }
+        if (mustInclude != null
+                && drained.stream().noneMatch(e -> e.getKey().equals(mustInclude))) {
+            PendingEntry<T> entry = pending.remove(mustInclude);
+            if (entry != null) {
+                if (drained.size() >= coalesceBatchLimit) {
+                    Map.Entry<Long, PendingEntry<T>> last = drained.remove(drained.size() - 1);
+                    // Restore the evicted entry at the head: rebuild order.
+                    LinkedHashMap<Long, PendingEntry<T>> restored = new LinkedHashMap<>();
+                    restored.put(last.getKey(), last.getValue());
+                    restored.putAll(pending);
+                    pending.clear();
+                    pending.putAll(restored);
+                }
+                drained.add(new java.util.AbstractMap.SimpleEntry<>(mustInclude, entry));
+            }
+        }
+        return drained;
+    }
+
+    private void runCoalesced(List<Map.Entry<Long, PendingEntry<T>>> drained, String trigger) {
+        if (drained.isEmpty()) {
+            return;
+        }
+        coalesceFlushes.incrementAndGet();
+        coalesceChunks.addAndGet(drained.size());
+        if (SuperChunkDiag.ENABLED) {
+            long oldestWaitMs = (System.nanoTime() - drained.get(0).getValue().enqueuedNanos) / 1_000_000L;
+            SuperChunkDiag.LOGGER.info("coalesce trigger={} K={} oldestWait_ms={} pendingAfter={} thread={}",
+                    trigger, drained.size(), oldestWaitMs, pendingCount(),
+                    Thread.currentThread().getName());
+        }
+        List<int[]> positions = new ArrayList<>(drained.size());
+        List<Long> keys = new ArrayList<>(drained.size());
+        List<CompletableFuture<T>> futures = new ArrayList<>(drained.size());
+        for (Map.Entry<Long, PendingEntry<T>> e : drained) {
+            positions.add(e.getValue().pos);
+            keys.add(e.getKey());
+            futures.add(e.getValue().future);
+        }
+        runBatch(positions, keys, futures);
+    }
+
+    private void flushCoalescedAsync(String trigger) {
+        List<Map.Entry<Long, PendingEntry<T>>> drained;
+        synchronized (pending) {
+            drained = drainPendingLocked(null);
+        }
+        if (drained.isEmpty()) {
+            return;
+        }
+        try {
+            pool.execute(() -> runCoalesced(drained, trigger));
+        } catch (RuntimeException rejected) {
+            for (Map.Entry<Long, PendingEntry<T>> e : drained) {
+                inFlight.remove(e.getKey(), e.getValue().future);
+                e.getValue().future.completeExceptionally(rejected);
+            }
+        }
+    }
+
+    /**
+     * Priority pull-out for a synchronous server request (q-0074): if
+     * {@code (x, z)} is accumulated in pending, flush pending (up to the
+     * batch limit, always including the requested position) as one batch
+     * <em>on the calling thread</em> and return true. The caller is expected
+     * to hold whatever generation lock the batch generator needs (the mixin
+     * wiring holds the per-generator genLock, which is reentrant), so the
+     * requested chunk is in the cache when this returns. Returns false when
+     * the position is not pending (already dispatched, cached, or unknown).
+     */
+    public boolean flushPendingFor(int x, int z) {
+        if (!coalescingEnabled() || closed) {
+            return false;
+        }
+        long key = key(x, z);
+        List<Map.Entry<Long, PendingEntry<T>>> drained;
+        synchronized (pending) {
+            if (!pending.containsKey(key)) {
+                return false;
+            }
+            drained = drainPendingLocked(key);
+        }
+        runCoalesced(drained, "urgent");
+        return true;
+    }
+
+    public int pendingCount() {
+        synchronized (pending) {
+            return pending.size();
+        }
+    }
+
+    public long coalesceFlushes() {
+        return coalesceFlushes.get();
+    }
+
+    public long coalesceChunks() {
+        return coalesceChunks.get();
+    }
+
+    public long coalesceDroppedCap() {
+        return coalesceDroppedCap.get();
     }
 
     /**
@@ -340,6 +566,9 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         synchronized (cache) {
             cache.remove(key);
         }
+        synchronized (pending) {
+            pending.remove(key);
+        }
         inFlight.remove(key);
     }
 
@@ -382,6 +611,12 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     @Override
     public void close() {
         closed = true;
+        if (dispatcher != null) {
+            dispatcher.shutdownNow();
+        }
+        synchronized (pending) {
+            pending.clear();
+        }
         pool.shutdown();
         try {
             if (!pool.awaitTermination(5, TimeUnit.SECONDS)) {

@@ -51,7 +51,7 @@ class NetherEndGpuTerrainLiveTest {
     void initOpenCL() throws Exception {
         CLProgramCache.setCacheDir(cache);
         OpenCLBackend.init(new GpuConfig(true, FpMode.FP64,
-                System.getProperty("superchunk.test.deviceFilter", ""), 32, 0));
+                System.getProperty("superchunk.test.deviceFilter", ""), 32, 0, 8, 250, 64));
         if (Boolean.getBoolean("superchunk.test.requireOpenCL")) {
             assertTrue(OpenCLBackend.isAvailable(), "required fp64 OpenCL device unavailable");
         }

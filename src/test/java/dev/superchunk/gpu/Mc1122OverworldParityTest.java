@@ -138,7 +138,7 @@ class Mc1122OverworldParityTest {
 
     @Test
     void liveOpenCLParityIfDevicePresent() {
-        OpenCLBackend.init(new GpuConfig(true, FpMode.FP64, "", 32, 500));
+        OpenCLBackend.init(new GpuConfig(true, FpMode.FP64, "", 32, 500, 8, 250, 64));
         try {
             if (!OpenCLBackend.isAvailable()) {
                 System.out.println("[OpenCL] No OpenCL ICD/device present on this host; live GPU parity skipped (HostC exact-.cl parity passed).");
