@@ -94,6 +94,17 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     // are not scheduled and stay reschedulable by a later prefetch call.
     private final int coalesceThreshold;
     private final long coalesceDwellNanos;
+    // Offset dwell (C-lite, q-superchunk-port-0086): opt-in experiment,
+    // default OFF (uniform dwell, no flip). When enabled via
+    // -Dsuperchunk.coalesce.offsetDwell=true, each pending entry gets its
+    // own deadline from its discovery offset: corner discoveries
+    // (distSq >= 2, lead >3000ms for 704/750 in q-0083) dwell 2x the base
+    // dwell to earn K, edge/centre discoveries (distSq <= 1, the urgent
+    // source) dwell base/4. The dispatcher flushes the whole pending
+    // batch when the earliest deadline expires (EDF): in mixed batches
+    // the edge deadline dominates (short cut), corner extension applies
+    // to corner-only batches. Base threshold/dwell defaults unchanged.
+    private final boolean offsetDwell;
     private final int coalesceCap;
     private final int coalesceBatchLimit;
     private final ScheduledExecutorService dispatcher;
@@ -102,11 +113,14 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         final int[] pos;
         final CompletableFuture<T> future;
         final long enqueuedNanos;
+        final long deadlineNanos;
 
-        PendingEntry(int[] pos, CompletableFuture<T> future, long enqueuedNanos) {
+        PendingEntry(int[] pos, CompletableFuture<T> future, long enqueuedNanos,
+                     long deadlineNanos) {
             this.pos = pos;
             this.future = future;
             this.enqueuedNanos = enqueuedNanos;
+            this.deadlineNanos = deadlineNanos;
         }
     }
 
@@ -152,6 +166,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.capacity = capacity;
         this.coalesceThreshold = coalesceThreshold;
         this.coalesceDwellNanos = Math.max(0, coalesceDwellMs) * 1_000_000L;
+        this.offsetDwell = Boolean.getBoolean("superchunk.coalesce.offsetDwell");
         this.coalesceCap = Math.max(1, coalesceCap);
         this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
         ThreadFactory factory = new ThreadFactory() {
@@ -262,7 +277,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 // re-enter this loop on every provideChunk ring scan.
                 SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
             }
-            fresh.add(new int[]{x, z});
+            fresh.add(new int[]{x, z, offset[0] * offset[0] + offset[1] * offset[1]});
         }
         // fresh excludes in-flight duplicates registration will drop, so the
         // histogram is the true newly-discovered distribution (q-0073).
@@ -352,7 +367,13 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 if (future == null) {
                     continue;
                 }
-                pending.put(key, new PendingEntry<>(pos, future, System.nanoTime()));
+                long now = System.nanoTime();
+                long dwell = coalesceDwellNanos;
+                if (offsetDwell) {
+                    int distSq = pos.length > 2 ? pos[2] : 1;
+                    dwell = distSq >= 2 ? coalesceDwellNanos * 2 : coalesceDwellNanos / 4;
+                }
+                pending.put(key, new PendingEntry<>(pos, future, now, now + dwell));
                 SuperChunkDiag.leadEnqueued(key);
             }
             shouldFlush = pending.size() >= coalesceThreshold;
@@ -370,8 +391,15 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             if (pending.isEmpty()) {
                 return;
             }
-            long oldest = pending.values().iterator().next().enqueuedNanos;
-            if (System.nanoTime() - oldest < coalesceDwellNanos) {
+            long now = System.nanoTime();
+            boolean expired = false;
+            for (PendingEntry<T> e : pending.values()) {
+                if (now >= e.deadlineNanos) {
+                    expired = true;
+                    break;
+                }
+            }
+            if (!expired) {
                 return;
             }
         }
