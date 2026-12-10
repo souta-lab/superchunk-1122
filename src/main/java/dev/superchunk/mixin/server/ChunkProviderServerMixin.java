@@ -112,6 +112,7 @@ public abstract class ChunkProviderServerMixin {
         }
         // A chunk that exists on disk must come from the file, never from prefetch.
         if (this.chunkLoader.isChunkGeneratedAt(x, z)) {
+            SuperChunkDiag.leadForget(TerrainPrefetchPool.key(x, z));
             pool.invalidate(x, z);
             return;
         }
@@ -122,8 +123,14 @@ public abstract class ChunkProviderServerMixin {
         // accumulating toward the threshold, so demand never waits out the
         // dwell, batches stay full-size, and the requested chunk lands in
         // the pool cache for the poll below.
-        pool.flushPendingFor(x, z);
+        boolean urgent = pool.flushPendingFor(x, z);
         Optional<Chunk> prefetched = pool.poll(x, z);
+        if (!urgent) {
+            // Demand classification (q-0083 diag): cache-hit vs poll-miss
+            // (dispatched but unfinished) vs undiscovered vanilla.
+            SuperChunkDiag.leadDemand(TerrainPrefetchPool.key(x, z),
+                    prefetched.isPresent() ? 0 : pool.isInFlightOrCached(x, z) ? 3 : 4, -1, 0);
+        }
         if (prefetched.isPresent()) {
             Chunk chunk = prefetched.get();
             try {

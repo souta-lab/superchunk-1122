@@ -3,6 +3,7 @@ package dev.superchunk;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
 
@@ -96,6 +97,131 @@ public final class SuperChunkDiag {
                     calls, PROVIDE_WAIT_SUM_US.get(), PROVIDE_HOLD_SUM_US.get(),
                     PROVIDE_WAIT_MAX_US.get(), PROVIDE_HOLD_MAX_US.get());
         }
+    }
+
+    // ---- Lead-time instrument (q-superchunk-port-0083, diag only) ----
+    // Per discovered position: discovery offset (distSq), enqueue, flush
+    // (+trigger) and demand timestamps, reduced to histograms so no
+    // per-event lines are emitted. Outcomes: 0 cache-hit, 1 urgent-single,
+    // 2 urgent-batch, 3 poll-miss (in-flight at demand), 4 undiscovered
+    // vanilla (no entry), 5 waste-evict (generated, evicted undemanded).
+    // Time buckets (ms): 0-100,100-300,300-600,600-1200,1200-1800,
+    // 1800-2400,2400-3000,3000+. Lead = demand-enqueue; dwell = flush-
+    // enqueue by trigger (0 threshold,1 dwell,2 urgent-single,3 urgent);
+    // margin = demand-flush (cache-hit only). Offset lead by distSq 0/1/2+.
+    private static final long[] LEAD_BUCKET_MS = {100, 300, 600, 1200, 1800, 2400, 3000};
+    static int leadBucket(long ms) {
+        for (int i = 0; i < LEAD_BUCKET_MS.length; i++) {
+            if (ms < LEAD_BUCKET_MS[i]) return i;
+        }
+        return LEAD_BUCKET_MS.length;
+    }
+    private static final class LeadEntry {
+        final int distSq;
+        volatile long enqueuedNanos;
+        volatile long flushedNanos;
+        LeadEntry(int distSq) { this.distSq = distSq; }
+    }
+    private static final ConcurrentHashMap<Long, LeadEntry> LEAD = new ConcurrentHashMap<>();
+    private static final AtomicLongArray LEAD_HIST = new AtomicLongArray(6 * 8);
+    private static final AtomicLongArray DWELL_HIST = new AtomicLongArray(4 * 8);
+    private static final AtomicLongArray MARGIN_HIST = new AtomicLongArray(8);
+    private static final AtomicLongArray OFFSET_LEAD_HIST = new AtomicLongArray(3 * 8);
+    private static final AtomicLongArray PENDING_AT_URGENT = new AtomicLongArray(18);
+    private static final AtomicLongArray OLDEST_AGE_AT_URGENT = new AtomicLongArray(8);
+    private static final AtomicLong LEAD_ENQUEUED = new AtomicLong();
+    private static final AtomicLong LEAD_CAP_DROPPED = new AtomicLong();
+    private static final AtomicLong LEAD_DEMANDS = new AtomicLong();
+    private static final AtomicLong LEAD_FLUSHES = new AtomicLong();
+
+    public static void leadDiscovered(long key, int distSq) {
+        if (!ENABLED) return;
+        LEAD.putIfAbsent(key, new LeadEntry(distSq));
+    }
+    public static void leadEnqueued(long key) {
+        if (!ENABLED) return;
+        LeadEntry e = LEAD.get(key);
+        if (e != null && e.enqueuedNanos == 0) {
+            e.enqueuedNanos = System.nanoTime();
+            LEAD_ENQUEUED.incrementAndGet();
+        }
+    }
+    public static void leadCapDropped() {
+        if (ENABLED) LEAD_CAP_DROPPED.incrementAndGet();
+    }
+    public static void leadFlushed(long key, int trigger) {
+        if (!ENABLED) return;
+        LeadEntry e = LEAD.get(key);
+        if (e == null) return;
+        long now = System.nanoTime();
+        e.flushedNanos = now;
+        if (e.enqueuedNanos != 0) {
+            DWELL_HIST.incrementAndGet(trigger * 8 + leadBucket((now - e.enqueuedNanos) / 1_000_000L));
+        }
+        if (LEAD_FLUSHES.incrementAndGet() % 256 == 0) leadSummary();
+    }
+    /** pendingSize/oldestAgeMs only meaningful for urgent outcomes (1,2). */
+    public static void leadForget(long key) {
+        if (ENABLED) LEAD.remove(key);
+    }
+    public static void leadDemand(long key, int outcome, int pendingSize, long oldestAgeMs) {
+        leadDemandAt(key, outcome, pendingSize, oldestAgeMs, System.nanoTime());
+    }
+    public static void leadDemandAt(long key, int outcome, int pendingSize, long oldestAgeMs,
+                                    long now) {
+        if (!ENABLED) return;
+        LeadEntry e = LEAD.remove(key);
+        if (e == null) {
+            LEAD_HIST.incrementAndGet(4 * 8); // undiscovered: no lead measurable
+        } else if (e.enqueuedNanos != 0) {
+            int b = leadBucket((now - e.enqueuedNanos) / 1_000_000L);
+            LEAD_HIST.incrementAndGet(outcome * 8 + b);
+            OFFSET_LEAD_HIST.incrementAndGet(Math.min(e.distSq, 2) * 8 + b);
+            if (outcome == 0 && e.flushedNanos != 0) {
+                MARGIN_HIST.incrementAndGet(leadBucket((now - e.flushedNanos) / 1_000_000L));
+            }
+        } else {
+            LEAD_HIST.incrementAndGet(outcome * 8); // discovered, never enqueued (cap)
+        }
+        if (outcome == 1 || outcome == 2) {
+            PENDING_AT_URGENT.incrementAndGet(Math.min(Math.max(pendingSize, 0), 17));
+            OLDEST_AGE_AT_URGENT.incrementAndGet(leadBucket(Math.max(oldestAgeMs, 0)));
+        }
+        if (LEAD_DEMANDS.incrementAndGet() % 16 == 0) leadSummary();
+    }
+    public static void leadEvicted(long key) {
+        if (!ENABLED) return;
+        LeadEntry e = LEAD.remove(key);
+        if (e != null && e.enqueuedNanos != 0) {
+            LEAD_HIST.incrementAndGet(5 * 8
+                    + leadBucket((System.nanoTime() - e.enqueuedNanos) / 1_000_000L));
+        }
+    }
+    private static String hist(AtomicLongArray a, int off, int n) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i > 0) sb.append(',');
+            sb.append(a.get(off + i));
+        }
+        return sb.toString();
+    }
+    public static void leadSummary() {
+        if (!ENABLED) return;
+        LOGGER.info("leadsummary enqueued={} capDropped={} demands={} flushes={} resident={}"
+                        + " leadHit={} leadUrgentSingle={} leadUrgentBatch={} leadPollMiss={}"
+                        + " leadUndiscovered={} wasteEvict={} dwellThreshold={} dwellDwell={}"
+                        + " dwellUrgentSingle={} dwellUrgent={} marginHit={}"
+                        + " offsetLead0={} offsetLead1={} offsetLead2={}"
+                        + " pendingAtUrgent={} oldestAgeAtUrgent={}",
+                LEAD_ENQUEUED.get(), LEAD_CAP_DROPPED.get(), LEAD_DEMANDS.get(),
+                LEAD_FLUSHES.get(), LEAD.size(),
+                hist(LEAD_HIST, 0, 8), hist(LEAD_HIST, 8, 8), hist(LEAD_HIST, 16, 8),
+                hist(LEAD_HIST, 24, 8), hist(LEAD_HIST, 32, 8), hist(LEAD_HIST, 40, 8),
+                hist(DWELL_HIST, 0, 8), hist(DWELL_HIST, 8, 8), hist(DWELL_HIST, 16, 8),
+                hist(DWELL_HIST, 24, 8), hist(MARGIN_HIST, 0, 8),
+                hist(OFFSET_LEAD_HIST, 0, 8), hist(OFFSET_LEAD_HIST, 8, 8),
+                hist(OFFSET_LEAD_HIST, 16, 8),
+                hist(PENDING_AT_URGENT, 0, 18), hist(OLDEST_AGE_AT_URGENT, 0, 8));
     }
 
     public static long usSince(long startNanos) {

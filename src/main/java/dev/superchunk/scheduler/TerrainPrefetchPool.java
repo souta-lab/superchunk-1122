@@ -170,6 +170,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             protected boolean removeEldestEntry(Map.Entry<Long, T> eldest) {
                 if (size() > TerrainPrefetchPool.this.capacity) {
                     evicted.incrementAndGet();
+                    SuperChunkDiag.leadEvicted(eldest.getKey());
                     return true;
                 }
                 return false;
@@ -246,6 +247,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             if (inFlight.containsKey(key)) {
                 ringInFlight++;
             }
+            SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
             fresh.add(new int[]{x, z});
         }
         // fresh excludes in-flight duplicates registration will drop, so the
@@ -329,6 +331,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     // Leave the position unscheduled; a later prefetch
                     // (next provideChunk ring) can reschedule it.
                     coalesceDroppedCap.incrementAndGet();
+                    SuperChunkDiag.leadCapDropped();
                     continue;
                 }
                 CompletableFuture<T> future = register(key);
@@ -336,6 +339,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     continue;
                 }
                 pending.put(key, new PendingEntry<>(pos, future, System.nanoTime()));
+                SuperChunkDiag.leadEnqueued(key);
             }
             shouldFlush = pending.size() >= coalesceThreshold;
         }
@@ -399,6 +403,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     trigger, drained.size(), oldestWaitMs, pendingCount(),
                     Thread.currentThread().getName());
         }
+        int triggerCode = "threshold".equals(trigger) ? 0 : "dwell".equals(trigger) ? 1 : 3;
+        for (Map.Entry<Long, PendingEntry<T>> e : drained) {
+            SuperChunkDiag.leadFlushed(e.getKey(), triggerCode);
+        }
         List<int[]> positions = new ArrayList<>(drained.size());
         List<Long> keys = new ArrayList<>(drained.size());
         List<CompletableFuture<T>> futures = new ArrayList<>(drained.size());
@@ -453,10 +461,16 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         long key = key(x, z);
         List<Map.Entry<Long, PendingEntry<T>>> drained = null;
         PendingEntry<T> single = null;
+        long demandNanos = System.nanoTime();
+        int pendingAtUrgent;
+        long oldestAgeMs;
         synchronized (pending) {
             if (!pending.containsKey(key)) {
                 return false;
             }
+            pendingAtUrgent = pending.size();
+            oldestAgeMs = (demandNanos
+                    - pending.values().iterator().next().enqueuedNanos) / 1_000_000L;
             if (pending.size() >= coalesceThreshold) {
                 drained = drainPendingLocked(key);
             } else {
@@ -465,7 +479,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         }
         if (drained != null) {
             runCoalesced(drained, "urgent");
+            SuperChunkDiag.leadDemandAt(key, 2, pendingAtUrgent, oldestAgeMs, demandNanos);
         } else {
+            SuperChunkDiag.leadFlushed(key, 2);
+            SuperChunkDiag.leadDemandAt(key, 1, pendingAtUrgent, oldestAgeMs, demandNanos);
             if (SuperChunkDiag.ENABLED) {
                 SuperChunkDiag.LOGGER.info(
                         "coalesce trigger=urgent-single K=1 pendingAfter={} thread={}",
