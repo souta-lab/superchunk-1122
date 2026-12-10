@@ -187,9 +187,20 @@ class TerrainPrefetchPoolTest {
             assertFalse(pool.isInFlightOrCached(0, 0)); // free to be rescheduled
             // Reschedule: the centre is now the only fresh position, so it goes
             // through the per-position path and lands in the cache.
+            // awaitCached cannot be used here: its condition is satisfied as
+            // soon as the centre is merely in flight because cachedCount()
+            // already counts the 8 batch neighbours, so poll() would race the
+            // asynchronous per-position generation. Poll until it lands.
             pool.prefetch(0, 0, 0, null);
-            awaitCached(pool, 0, 0);
-            assertEquals("single-0,0", pool.poll(0, 0).orElseThrow());
+            Optional<String> centre = Optional.empty();
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (centre.isEmpty() && System.nanoTime() < deadline) {
+                centre = pool.poll(0, 0);
+                if (centre.isEmpty()) {
+                    Thread.sleep(5);
+                }
+            }
+            assertEquals("single-0,0", centre.orElseThrow());
         }
     }
 
