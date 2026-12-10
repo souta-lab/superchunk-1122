@@ -18,6 +18,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  */
 class OverworldGpuTerrainCaptureTest {
 
+    /** Concrete Biome stub: Biome itself is abstract in 1.12.2, so tests
+     *  instantiate this minimal subclass carrying the stub properties. */
+    private static final class StubBiome extends Biome {
+        StubBiome(String name, float baseHeight, float variation) {
+            super(new Biome.BiomeProperties(name)
+                    .setBaseHeight(baseHeight)
+                    .setHeightVariation(variation));
+        }
+    }
+
     /** Deterministic provider: grid cell i of chunk (x, z) gets a distinct biome. */
     private static final class StubBiomeProvider extends BiomeProvider {
         int lastX;
@@ -39,9 +49,8 @@ class OverworldGpuTerrainCaptureTest {
                 biomes = new Biome[width * height];
             }
             for (int i = 0; i < width * height; i++) {
-                biomes[i] = new Biome(new Biome.BiomeProperties("stub" + i)
-                        .setBaseHeight(baseHeight(x, z, i))
-                        .setHeightVariation(variation(x, z, i)));
+                biomes[i] = new StubBiome("stub" + i,
+                        baseHeight(x, z, i), variation(x, z, i));
             }
             return biomes;
         }
