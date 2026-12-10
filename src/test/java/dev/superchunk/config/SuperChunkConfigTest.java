@@ -22,6 +22,9 @@ class SuperChunkConfigTest {
         assertEquals(created, reloaded);
         assertFalse(reloaded.gpuConfig().enabled());
         assertEquals(FpMode.FP64, reloaded.gpuConfig().desiredFp());
+        // q-superchunk-port-0077: dwell default 250 -> 1200 (measured).
+        assertEquals(8, reloaded.gpuConfig().coalesceThreshold());
+        assertEquals(1200, reloaded.gpuConfig().coalesceDwellMs());
     }
 
     @Test

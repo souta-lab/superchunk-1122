@@ -24,13 +24,19 @@ public record GpuConfig(
         // the measured optimum GpuTerrainBatcher.OPTIMAL_BATCH_CHUNKS (32).
         // Accumulating coalescing (q-superchunk-port-0074): fresh prefetch
         // positions accumulate in TerrainPrefetchPool pending until
-        // coalesceThreshold (8) or coalesceDwellMs (250) oldest-wait, then
+        // coalesceThreshold (8) or coalesceDwellMs (1200) oldest-wait, then
         // one generateBatch; a synchronous server request flushes pending
         // urgently. q-0073 measured fresh1=790 vs fresh>=2=82 at radius1,
         // K median 3, B=1.323ms/chunk vs C saving 0.445ms/chunk: only
         // accumulation across provideChunk calls can reach K high-single
         // digits. coalesceCap bounds inFlight+pending admission.
         // coalesceThreshold < 2 disables coalescing (legacy immediate path).
-        return new GpuConfig(false, FpMode.FP64, "", 32, 500, 8, 250, 64);
+        // Dwell default 250 -> 1200 (q-superchunk-port-0077, measured
+        // q-0076/q-0077 radius1 pairs, UHD 630): dwell 250 gave K median 2
+        // (dwell-trigger dominated, 380/403) and B=1.306ms/chunk; dwell 1200
+        // gave K median 8 (threshold-trigger dominated, 82/147),
+        // B=0.676ms/chunk, GEN 32.823s vs CPU 34.676s (-1.853s, third
+        // consecutive GEN<CPU pair), urgent-single 15 -> 18 only.
+        return new GpuConfig(false, FpMode.FP64, "", 32, 500, 8, 1200, 64);
     }
 }
