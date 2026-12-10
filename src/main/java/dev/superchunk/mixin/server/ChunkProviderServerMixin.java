@@ -157,11 +157,9 @@ public abstract class ChunkProviderServerMixin {
             SUPERCHUNK_PROVIDE_STAMPS.remove();
             OverworldGpuTerrain.setGenLockHeld(false);
             superchunk$genLock().unlock();
-            if (SuperChunkDiag.ENABLED && stamps != null) {
-                SuperChunkDiag.LOGGER.info("genlock site=provide wait_us={} hold_us={} thread={}",
-                        (stamps[1] - stamps[0]) / 1_000L,
-                        SuperChunkDiag.usSince(stamps[1]),
-                        Thread.currentThread().getName());
+            if (stamps != null) {
+                SuperChunkDiag.recordProvide((stamps[1] - stamps[0]) / 1_000L,
+                        SuperChunkDiag.usSince(stamps[1]));
             }
         }
     }

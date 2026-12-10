@@ -180,14 +180,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             }
             fresh.add(new int[]{x, z});
         }
-        if (SuperChunkDiag.ENABLED) {
-            // fresh= excludes in-flight duplicates registration will drop, so
-            // the column is the true newly-discovered histogram (q-0073).
-            SuperChunkDiag.LOGGER.info(
-                    "ring radius={} total={} known={} cached={} inFlight={} fresh={} thread={}",
-                    radius, ringTotal, ringKnown, ringCached, ringInFlight,
-                    fresh.size() - ringInFlight, Thread.currentThread().getName());
-        }
+        // fresh excludes in-flight duplicates registration will drop, so the
+        // histogram is the true newly-discovered distribution (q-0073).
+        SuperChunkDiag.recordRing(ringTotal, ringKnown, ringCached, ringInFlight,
+                fresh.size() - ringInFlight);
         // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator and at
         // least two fresh positions, the whole list goes to the pool as ONE task.
         // A single fresh position falls back to the per-position path.
