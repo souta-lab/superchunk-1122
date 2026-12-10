@@ -1,7 +1,9 @@
 package dev.superchunk.gpu;
 
+import net.minecraft.init.Bootstrap;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeProvider;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static dev.superchunk.gpu.Mc1122OverworldParams.BIOME_GRID_SIZE;
@@ -17,6 +19,17 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * for the same provider and the same chunk position.
  */
 class OverworldGpuTerrainCaptureTest {
+
+    /** BiomeProvider's static initializer reads Biomes.*, whose own
+     *  initializer refuses to run before Bootstrap ("Accessed Biomes
+     *  before Bootstrap!"). Other suites in this repo register it in
+     *  their own setup, which masked this when the full suite ran in a
+     *  favourable order; register it here so this class is self-contained
+     *  regardless of execution order. Bootstrap.register() is idempotent. */
+    @BeforeAll
+    static void bootstrap() {
+        Bootstrap.register();
+    }
 
     /** Concrete Biome stub: Biome itself is abstract in 1.12.2, so tests
      *  instantiate this minimal subclass carrying the stub properties. */
