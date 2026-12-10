@@ -97,10 +97,12 @@ public abstract class ChunkProviderServerMixin {
         if (!superchunk$prefetchActive()) {
             return;
         }
-        long waitStart = System.nanoTime();
+        long waitStart = SuperChunkDiag.ENABLED ? System.nanoTime() : 0L;
         superchunk$genLock().lock();
         OverworldGpuTerrain.setGenLockHeld(true);
-        SUPERCHUNK_PROVIDE_STAMPS.set(new long[]{waitStart, System.nanoTime()});
+        if (SuperChunkDiag.ENABLED) {
+            SUPERCHUNK_PROVIDE_STAMPS.set(new long[]{waitStart, System.nanoTime()});
+        }
         if (this.getLoadedChunk(x, z) != null) {
             return; // vanilla loadChunk inside provideChunk returns it
         }

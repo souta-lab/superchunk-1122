@@ -60,6 +60,9 @@ public final class SuperChunkDiag {
     }
 
     public static void recordRing(int total, int known, int cached, int inFlight, int fresh) {
+        // provideChunk fires ~10^8 times per gen run (q-0073 leg): when diag
+        // is off this must be a single boolean check, not atomic increments.
+        if (!ENABLED) return;
         RING_TOTAL.addAndGet(total);
         RING_KNOWN.addAndGet(known);
         RING_CACHED.addAndGet(cached);
@@ -82,6 +85,7 @@ public final class SuperChunkDiag {
     }
 
     public static void recordProvide(long waitUs, long holdUs) {
+        if (!ENABLED) return;
         PROVIDE_WAIT_SUM_US.addAndGet(waitUs);
         PROVIDE_HOLD_SUM_US.addAndGet(holdUs);
         PROVIDE_WAIT_MAX_US.accumulateAndGet(waitUs, Math::max);
