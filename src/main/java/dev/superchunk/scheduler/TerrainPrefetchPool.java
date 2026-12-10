@@ -105,6 +105,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     // the edge deadline dominates (short cut), corner extension applies
     // to corner-only batches. Base threshold/dwell defaults unchanged.
     private final boolean offsetDwell;
+    // Separation modes (q-superchunk-port-0088): offsetDwellMode=edge applies
+    // only the edge/centre shortening, =corner only the corner extension.
+    // Empty/other = both when offsetDwell is on. Default remains OFF.
+    private final String offsetDwellMode;
     private final int coalesceCap;
     private final int coalesceBatchLimit;
     private final ScheduledExecutorService dispatcher;
@@ -166,7 +170,9 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.capacity = capacity;
         this.coalesceThreshold = coalesceThreshold;
         this.coalesceDwellNanos = Math.max(0, coalesceDwellMs) * 1_000_000L;
-        this.offsetDwell = Boolean.getBoolean("superchunk.coalesce.offsetDwell");
+        this.offsetDwellMode = System.getProperty("superchunk.coalesce.offsetDwellMode", "");
+        this.offsetDwell = Boolean.getBoolean("superchunk.coalesce.offsetDwell")
+                || "edge".equals(offsetDwellMode) || "corner".equals(offsetDwellMode);
         this.coalesceCap = Math.max(1, coalesceCap);
         this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
         ThreadFactory factory = new ThreadFactory() {
@@ -217,10 +223,18 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
      * Disabled (default) returns the uniform base dwell unchanged.
      */
     static long dwellNanosFor(long baseDwellNanos, boolean offsetDwell, int distSq) {
+        return dwellNanosFor(baseDwellNanos, offsetDwell, "", distSq);
+    }
+
+    static long dwellNanosFor(long baseDwellNanos, boolean offsetDwell,
+                              String offsetDwellMode, int distSq) {
         if (!offsetDwell) {
             return baseDwellNanos;
         }
-        return distSq >= 2 ? baseDwellNanos * 2 : baseDwellNanos / 4;
+        if (distSq >= 2) {
+            return "edge".equals(offsetDwellMode) ? baseDwellNanos : baseDwellNanos * 2;
+        }
+        return "corner".equals(offsetDwellMode) ? baseDwellNanos : baseDwellNanos / 4;
     }
 
     private boolean coalescingEnabled() {
@@ -386,7 +400,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 }
                 long now = System.nanoTime();
                 int distSq = pos.length > 2 ? pos[2] : 1;
-                long dwell = dwellNanosFor(coalesceDwellNanos, offsetDwell, distSq);
+                long dwell = dwellNanosFor(coalesceDwellNanos, offsetDwell, offsetDwellMode, distSq);
                 pending.put(key, new PendingEntry<>(pos, future, now, now + dwell));
                 SuperChunkDiag.leadEnqueued(key);
             }

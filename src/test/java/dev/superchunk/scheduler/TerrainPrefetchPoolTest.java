@@ -415,5 +415,12 @@ class TerrainPrefetchPoolTest {
         // Zero base stays zero in both modes (dwell flush immediate).
         assertEquals(0, TerrainPrefetchPool.dwellNanosFor(0, true, 2));
         assertEquals(0, TerrainPrefetchPool.dwellNanosFor(0, true, 1));
+        // Separation modes (q-0088): edge-only shortens edge, corner stays base;
+        // corner-only extends corner, edge stays base.
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, true, "edge", 2));
+        assertEquals(base / 4, TerrainPrefetchPool.dwellNanosFor(base, true, "edge", 1));
+        assertEquals(base * 2, TerrainPrefetchPool.dwellNanosFor(base, true, "corner", 2));
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, true, "corner", 1));
+        assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, false, "edge", 1));
     }
 }
