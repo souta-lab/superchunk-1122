@@ -7,7 +7,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   54 tests / 0 failures / 0 errors / 5 skipped
+#   54 tests / 0 failures / 0 errors / 5 skipped / 16 suites
 # と一致しなければ exit 1 で落ちる。
 set -euo pipefail
 
@@ -43,9 +43,10 @@ for f in files:
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
 expected = {"tests": 54, "failures": 0, "errors": 0, "skipped": 5}
+expected_suites = 16
 print(f"[gate] total: {tot} (suites={len(files)})")
-if tot != expected:
-    print(f"[gate] FAIL: expected {expected}", file=sys.stderr)
+if tot != expected or len(files) != expected_suites:
+    print(f"[gate] FAIL: expected {expected} suites={expected_suites}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 54 tests / 0 failures / 0 errors / 5 skipped reproduced")
+print("[gate] PASS: 54 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF
