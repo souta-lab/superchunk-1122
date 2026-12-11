@@ -41,9 +41,17 @@ public record SuperChunkConfig(
      * {@code worldgen.prefetchRadius=1} (the pre-q-0104 default) cannot be told
      * apart from an explicit user choice. On first load such a file is migrated
      * 1 -&gt; 2 exactly once and stamped; afterwards an explicit 1 is respected.
+     * Version 2 (q-superchunk-port-0107) adds the same one-time step for
+     * {@code gpu.coalesceDwellMs}: files generated between q-0074 (key added,
+     * default 250) and q-0077 (default flipped to 1200) carry an explicit 250
+     * that is indistinguishable from a user choice, including files already
+     * stamped version 1 with the 250 kept. Version &lt; 2 files with an
+     * effective dwell of exactly 250 are migrated to 1200 once; the radius
+     * step still applies only to version &lt; 1 files. Afterwards explicit
+     * radius=1 / dwell=250 are respected.
      * Future default flips bump this version and add their own migration step.
      */
-    static final int CURRENT_CONFIG_VERSION = 1;
+    static final int CURRENT_CONFIG_VERSION = 2;
 
     // One properties line for a plain (unescaped) key: leading blanks, key, a
     // separator (whitespace and/or ':'/'='), then the value token and any rest.
@@ -98,7 +106,7 @@ public record SuperChunkConfig(
             if (version == CURRENT_CONFIG_VERSION) {
                 return fromProperties(props);
             }
-            return migrateLegacyConfig(path, raw, props);
+            return migrateLegacyConfig(path, raw, props, version);
         }
 
         SuperChunkConfig cfg = defaults();
@@ -127,22 +135,27 @@ public record SuperChunkConfig(
     }
 
     /**
-     * One-time migration of a pre-version config file (q-superchunk-port-0106).
-     * If the effective {@code worldgen.prefetchRadius} is exactly the old
-     * default 1 it is rewritten to the current default 2; any other value
-     * (0/2/3, missing, unparsable, out of range) is left alone. Either way the
-     * file is stamped {@code config.version=1} so this never runs again and a
-     * later explicit 1 sticks. Editing is line-based over the ISO-8859-1
+     * One-time migration of a pre-current-version config file
+     * (q-superchunk-port-0106/0107). For version &lt; 1 files, an effective
+     * {@code worldgen.prefetchRadius} of exactly the old default 1 is
+     * rewritten to the current default 2. For version &lt; 2 files, an
+     * effective {@code gpu.coalesceDwellMs} of exactly the old default 250 is
+     * rewritten to the current default 1200. Any other value (missing,
+     * unparsable, out of range, or simply not the old default) is left alone.
+     * Either way the file is stamped with the current version so this never
+     * runs again and later explicit old-default values stick. Editing is line-based over the ISO-8859-1
      * decoding {@link Properties#load} uses (byte-preserving), so comments,
      * unknown keys, line endings and non-ASCII bytes survive untouched. The
      * rewrite is a single temp-file-plus-move; on failure the file is left
      * unstamped (migration retries next launch) and the unmigrated values are
      * returned so runtime state never disagrees with the file on disk.
      */
-    private static SuperChunkConfig migrateLegacyConfig(Path path, byte[] raw, Properties props) {
-        boolean migrateRadius = Integer.valueOf(1).equals(parseRawInt(props, "worldgen.prefetchRadius"));
+    private static SuperChunkConfig migrateLegacyConfig(Path path, byte[] raw, Properties props, int version) {
+        boolean migrateRadius = version < 1
+                && Integer.valueOf(1).equals(parseRawInt(props, "worldgen.prefetchRadius"));
+        boolean migrateDwell = Integer.valueOf(250).equals(parseRawInt(props, "gpu.coalesceDwellMs"));
         String content = new String(raw, StandardCharsets.ISO_8859_1);
-        String migrated = stampConfigVersion(content, migrateRadius);
+        String migrated = stampConfigVersion(content, migrateRadius, migrateDwell);
         try {
             writeAtomically(path, migrated.getBytes(StandardCharsets.ISO_8859_1));
         } catch (IOException e) {
@@ -150,8 +163,9 @@ public record SuperChunkConfig(
                     path, e.getMessage());
             return fromProperties(props);
         }
-        LOGGER.info("Migrated legacy config {} to config.version={}{}", path, CURRENT_CONFIG_VERSION,
-                migrateRadius ? " (worldgen.prefetchRadius 1 -> 2, old default)" : "");
+        LOGGER.info("Migrated legacy config {} to config.version={}{}{}", path, CURRENT_CONFIG_VERSION,
+                migrateRadius ? " (worldgen.prefetchRadius 1 -> 2, old default)" : "",
+                migrateDwell ? " (gpu.coalesceDwellMs 250 -> 1200, old default)" : "");
         Properties migratedProps = new Properties();
         try {
             migratedProps.load(new ByteArrayInputStream(migrated.getBytes(StandardCharsets.ISO_8859_1)));
@@ -162,12 +176,13 @@ public record SuperChunkConfig(
         return fromProperties(migratedProps);
     }
 
-    private static String stampConfigVersion(String content, boolean migrateRadius) {
+    private static String stampConfigVersion(String content, boolean migrateRadius, boolean migrateDwell) {
         Pattern versionLine = keyLinePattern("config.version");
         // Bare key with no separator: Properties gives it an empty value and
         // last-wins would override a prepended stamp, so rewrite it too.
         Pattern bareVersionLine = Pattern.compile("^[ \\t\\f]*" + Pattern.quote("config.version") + "[ \\t\\f]*$");
         Pattern radiusLine = keyLinePattern("worldgen.prefetchRadius");
+        Pattern dwellLine = keyLinePattern("gpu.coalesceDwellMs");
         StringBuilder out = new StringBuilder(content.length() + 32);
         boolean sawVersion = false;
         int start = 0;
@@ -191,6 +206,7 @@ public record SuperChunkConfig(
             }
             Matcher versionMatcher = versionLine.matcher(line);
             Matcher radiusMatcher = migrateRadius ? radiusLine.matcher(line) : null;
+            Matcher dwellMatcher = migrateDwell ? dwellLine.matcher(line) : null;
             if (versionMatcher.matches() || bareVersionLine.matcher(line).matches()) {
                 sawVersion = true;
                 // Canonical rewrite: Properties has no inline comments, so any
@@ -200,6 +216,8 @@ public record SuperChunkConfig(
                 // All occurrences: Properties is last-wins, and rewriting every
                 // 1 keeps the effective value 2 regardless of duplicate order.
                 line = replaceValueToken(radiusMatcher, "2");
+            } else if (dwellMatcher != null && dwellMatcher.matches()) {
+                line = replaceValueToken(dwellMatcher, "1200");
             }
             out.append(line).append(terminator);
         }
@@ -244,8 +262,9 @@ public record SuperChunkConfig(
     }
 
     /**
-     * Pure parse with no migration: a legacy {@code prefetchRadius=1} stays 1
-     * here. Migration happens only on the file path in {@link #loadOrCreate}.
+     * Pure parse with no migration: legacy {@code prefetchRadius=1} /
+     * {@code coalesceDwellMs=250} stay as written here. Migration happens only
+     * on the file path in {@link #loadOrCreate}.
      */
     public static SuperChunkConfig fromProperties(Properties props) {
         SuperChunkConfig def = defaults();
@@ -292,7 +311,7 @@ public record SuperChunkConfig(
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
-                # (q-superchunk-port-0106); with config.version present, 1 is kept.
+                # (q-superchunk-port-0106); once stamped, an explicit 1 is kept.
                 worldgen.prefetchRadius=%d
 
                 # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)
@@ -302,6 +321,9 @@ public record SuperChunkConfig(
                 gpu.batchLimit=%d
                 gpu.batchWindowMicros=%d
                 gpu.coalesceThreshold=%d
+                # Coalesce dwell (ms). Default 1200 since q-superchunk-port-0077;
+                # pre-version-2 files with the old default 250 are migrated once
+                # (q-superchunk-port-0107); once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
                 """.formatted(

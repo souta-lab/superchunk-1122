@@ -28,7 +28,7 @@ class SuperChunkConfigTest {
         // q-superchunk-port-0104: prefetchRadius default 1 -> 2 (q-0102 pair).
         assertEquals(2, reloaded.prefetchRadius());
         // q-superchunk-port-0106: generated files carry the version stamp.
-        assertTrue(Files.readString(cfgFile).contains("config.version=1\n"));
+        assertTrue(Files.readString(cfgFile).contains("config.version=2\n"));
     }
 
     @Test
@@ -52,7 +52,8 @@ class SuperChunkConfigTest {
 
     // q-superchunk-port-0106: pre-version files cannot distinguish the old
     // auto-generated default radius=1 from an explicit choice, so they are
-    // migrated 1 -> 2 exactly once and stamped with config.version=1.
+    // migrated 1 -> 2 exactly once and stamped (config.version=2 since
+    // q-superchunk-port-0107 added the dwell step below).
 
     @Test
     void migratesLegacyRadiusOnePreservingOtherLines(@TempDir Path tempDir) throws Exception {
@@ -65,7 +66,7 @@ class SuperChunkConfigTest {
         assertEquals(2, cfg.prefetchRadius());
         assertEquals(3, cfg.worldgenThreads());
         String migrated = Files.readString(cfgFile);
-        assertTrue(migrated.contains("config.version=1\n"));
+        assertTrue(migrated.contains("config.version=2\n"));
         assertTrue(migrated.contains("# my config\n"));
         assertTrue(migrated.contains("unknown.key=keepme\n"));
         assertTrue(migrated.contains("worldgen.prefetchRadius=2\n"));
@@ -100,7 +101,7 @@ class SuperChunkConfigTest {
             SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
             assertEquals(Integer.parseInt(cases[i][1]), cfg.prefetchRadius(), cases[i][0]);
             String content = Files.readString(cfgFile);
-            assertTrue(content.contains("config.version=1"), content);
+            assertTrue(content.contains("config.version=2"), content);
             if (!cases[i][0].isEmpty()) {
                 assertTrue(content.contains(cases[i][0]), content);
             }
@@ -110,7 +111,7 @@ class SuperChunkConfigTest {
     @Test
     void versionedExplicitRadiusOneIsUntouched(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
-        String content = "config.version=1\nworldgen.prefetchRadius=1\n";
+        String content = "config.version=2\nworldgen.prefetchRadius=1\n";
         Files.writeString(cfgFile, content);
         assertEquals(1, SuperChunkConfig.loadOrCreate(cfgFile).prefetchRadius());
         assertEquals(content, Files.readString(cfgFile));
@@ -142,13 +143,13 @@ class SuperChunkConfigTest {
         String migrated = Files.readString(cfgFile);
         assertTrue(migrated.contains("worldgen.threads=3\r\n"), migrated);
         assertTrue(migrated.endsWith("worldgen.prefetchRadius=2"), migrated);
-        assertTrue(migrated.contains("config.version=1\n"), migrated);
+        assertTrue(migrated.contains("config.version=2\n"), migrated);
     }
 
     @Test
     void futureAndInvalidConfigVersionHandling(@TempDir Path tempDir) throws Exception {
         Path future = tempDir.resolve("future.properties");
-        String futureContent = "config.version=2\nworldgen.prefetchRadius=1\n";
+        String futureContent = "config.version=3\nworldgen.prefetchRadius=1\ngpu.coalesceDwellMs=250\n";
         Files.writeString(future, futureContent);
         assertEquals(1, SuperChunkConfig.loadOrCreate(future).prefetchRadius());
         assertEquals(futureContent, Files.readString(future));
@@ -157,18 +158,88 @@ class SuperChunkConfigTest {
         Files.writeString(invalid, "config.version=abc\nworldgen.prefetchRadius=1\n");
         assertEquals(2, SuperChunkConfig.loadOrCreate(invalid).prefetchRadius());
         String migrated = Files.readString(invalid);
-        assertTrue(migrated.contains("config.version=1\n"), migrated);
+        assertTrue(migrated.contains("config.version=2\n"), migrated);
         assertFalse(migrated.contains("abc"), migrated);
         // Stamp is effective: next load is a no-op.
         assertEquals(2, SuperChunkConfig.loadOrCreate(invalid).prefetchRadius());
         assertEquals(migrated, Files.readString(invalid));
     }
 
+    // q-superchunk-port-0107: dwell default flipped 250 -> 1200 (q-0077)
+    // before versioning existed, so files generated in that window (including
+    // ones already stamped version 1 with 250 kept) get a one-time v2 step.
+
+    @Test
+    void migratesLegacyRadiusAndDwellTogether(@TempDir Path tempDir) throws Exception {
+        Path cfgFile = tempDir.resolve("superchunk.properties");
+        Files.writeString(cfgFile, "#gpu.coalesceDwellMs=250\n"
+                + "worldgen.prefetchRadius=1\ngpu.coalesceDwellMs=250\n");
+        SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
+        assertEquals(2, cfg.prefetchRadius());
+        assertEquals(1200, cfg.gpuConfig().coalesceDwellMs());
+        String migrated = Files.readString(cfgFile);
+        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("#gpu.coalesceDwellMs=250\n"), migrated);
+        assertTrue(migrated.contains("gpu.coalesceDwellMs=1200\n"), migrated);
+
+        // After migration an explicit 250 sticks (version stamp protects it).
+        Files.writeString(cfgFile, migrated.replace("gpu.coalesceDwellMs=1200",
+                "gpu.coalesceDwellMs=250"));
+        assertEquals(250, SuperChunkConfig.loadOrCreate(cfgFile).gpuConfig().coalesceDwellMs());
+    }
+
+    @Test
+    void version1DwellMigratesButRadiusUntouched(@TempDir Path tempDir) throws Exception {
+        Path cfgFile = tempDir.resolve("superchunk.properties");
+        Files.writeString(cfgFile, "config.version=1\nworldgen.prefetchRadius=1\n"
+                + "gpu.coalesceDwellMs : 0250\ngpu.coalesceDwellMs=250\n");
+        SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
+        // Radius step already ran at v1: explicit 1 is respected now.
+        assertEquals(1, cfg.prefetchRadius());
+        assertEquals(1200, cfg.gpuConfig().coalesceDwellMs());
+        String migrated = Files.readString(cfgFile);
+        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("worldgen.prefetchRadius=1\n"), migrated);
+        assertFalse(migrated.contains("250"), migrated);
+    }
+
+    @Test
+    void version1NonOldDwellValuesOnlyGetStamped(@TempDir Path tempDir) throws Exception {
+        String[][] cases = {
+                {"gpu.coalesceDwellMs=0\n", "0"},
+                {"gpu.coalesceDwellMs=1200\n", "1200"},
+                {"gpu.coalesceDwellMs=99999\n", "10000"},
+                {"gpu.coalesceDwellMs=abc\n", "1200"},
+                {"worldgen.threads=2\n", "1200"},
+        };
+        for (int i = 0; i < cases.length; i++) {
+            Path cfgFile = tempDir.resolve("cfg" + i + ".properties");
+            Files.writeString(cfgFile, "config.version=1\n" + cases[i][0]);
+            SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
+            assertEquals(Integer.parseInt(cases[i][1]), cfg.gpuConfig().coalesceDwellMs(), cases[i][0]);
+            String content = Files.readString(cfgFile);
+            assertTrue(content.contains("config.version=2\n"), content);
+            assertTrue(content.contains(cases[i][0]), content);
+        }
+    }
+
+    @Test
+    void version2ExplicitDwell250IsUntouched(@TempDir Path tempDir) throws Exception {
+        Path cfgFile = tempDir.resolve("superchunk.properties");
+        String content = "config.version=2\ngpu.coalesceDwellMs=250\n";
+        Files.writeString(cfgFile, content);
+        assertEquals(250, SuperChunkConfig.loadOrCreate(cfgFile).gpuConfig().coalesceDwellMs());
+        assertEquals(content, Files.readString(cfgFile));
+    }
+
     @Test
     void fromPropertiesDoesNotMigrate() {
         Properties props = new Properties();
         props.setProperty("worldgen.prefetchRadius", "1");
-        assertEquals(1, SuperChunkConfig.fromProperties(props).prefetchRadius());
+        props.setProperty("gpu.coalesceDwellMs", "250");
+        SuperChunkConfig cfg = SuperChunkConfig.fromProperties(props);
+        assertEquals(1, cfg.prefetchRadius());
+        assertEquals(250, cfg.gpuConfig().coalesceDwellMs());
     }
 
     @Test
