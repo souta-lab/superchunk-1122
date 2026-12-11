@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # run-test-gate.sh — superchunk-1122 test ゲート恒常化スクリプト (q-superchunk-port-0059)
 #
+# ★ VM 専用ゲート ★ 前提は fp64 OpenCL device 不在 (現行 VM)。live 系 5 件は
+# OpenCLBackend.isAvailable() (fp64 device 有無) で skip され skipped=5 になる。
+# PC 等で fp64 device が見えれば 5 件が実行されて skipped=0 となり固定点不一致で
+# FAIL するが、それは製品欠陥ではなく固定点の環境依存である。PC の合否判定に
+# このスクリプトを使うな (PC 判定には別固定点が要る) (q-superchunk-port-0101)。
+#
 # gate46 完走形を 1 コマンドへ固定したもの:
 #   JDK 25 + GRADLE_USER_HOME=guh46 + IPv4 優先 (GRADLE_OPTS / JAVA_TOOL_OPTIONS 両方)
 #   + プロキシ env unset + ./gradlew test --offline --no-build-cache -x downloadFernflower
@@ -13,6 +19,9 @@
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
 # skipped 総数だけでは suite 間の skipped 入れ替えを検出できないため、
 # suite 別 skipped 分布も (tests, skipped) 対で固定する (q-superchunk-port-0100)。
+# さらに同一 suite 内の実行<->skipped 入れ替え・テスト改名は件数不変で
+# 上記では未検出のため、suite 別 (testcase名, skipped有無) 集合も固定する
+# (q-superchunk-port-0101)。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,6 +50,7 @@ if not files:
 
 tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
 actual_suites = {}
+actual_cases = {}
 for f in files:
     r = ET.parse(f).getroot()
     for k in tot:
@@ -53,6 +63,28 @@ for f in files:
         print(f"[gate] FAIL: duplicate suite name {name}", file=sys.stderr)
         sys.exit(1)
     actual_suites[name] = (int(r.get("tests", 0)), int(r.get("skipped", 0)))
+    case_list = []
+    for tc in r.findall("testcase"):
+        tc_name = tc.get("name")
+        if not tc_name:
+            print(f"[gate] FAIL: missing testcase name in suite {name} ({f})", file=sys.stderr)
+            sys.exit(1)
+        if tc.get("classname") != name:
+            print(f"[gate] FAIL: suite {name}: testcase {tc_name} classname={tc.get('classname')}", file=sys.stderr)
+            sys.exit(1)
+        case_list.append((tc_name, tc.find("skipped") is not None))
+    if len(case_list) != int(r.get("tests", 0)):
+        print(f"[gate] FAIL: suite {name}: testcase elements={len(case_list)} != tests attr={r.get('tests')}", file=sys.stderr)
+        sys.exit(1)
+    if len(set(case_list)) != len(case_list):
+        print(f"[gate] FAIL: suite {name}: duplicate testcase entries {sorted(case_list)}", file=sys.stderr)
+        sys.exit(1)
+    actual_cases[name] = set(case_list)
+    for attr, child in (("skipped", "skipped"), ("failures", "failure"), ("errors", "error")):
+        child_count = sum(1 for tc in r.findall("testcase") if tc.find(child) is not None)
+        if child_count != int(r.get(attr, 0)):
+            print(f"[gate] FAIL: suite {name}: {child} elements={child_count} != {attr} attr={r.get(attr)}", file=sys.stderr)
+            sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
 expected = {"tests": 55, "failures": 0, "errors": 0, "skipped": 5}
@@ -75,12 +107,109 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 55 件、skipped True は 5 件)
+# 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
+expected_cases = {
+    "dev.superchunk.SuperChunkDiagLeadTest": {
+        ("leadBucketsMatchRegisteredBoundaries()", False),
+    },
+    "dev.superchunk.chunkio.AsyncAnvilIoTest": {
+        ("differentStripesRunInParallel()", False),
+        ("failedStripedTaskDoesNotJamStripe()", False),
+        ("stripedTasksRunInOrderPerStripe()", False),
+        ("submitReturnsValuesAndCountsCompletions()", False),
+    },
+    "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": {
+        ("matchesJdkBufferedOutputStreamChunkingAndBytes()", False),
+    },
+    "dev.superchunk.config.SuperChunkConfigTest": {
+        ("parsesOverridesAndClampsBounds()", False),
+        ("writesDefaultFileAndReloadsIdentically(Path)", False),
+    },
+    "dev.superchunk.gpu.CLProgramCacheTest": {
+        ("cacheKeyDependsOnDeviceOptionsAndSource()", False),
+        ("effectiveOptionsIsIdempotent()", False),
+        ("gracefulNullWhenOpenCLUnavailable(Path)", False),
+    },
+    "dev.superchunk.gpu.K1BypassTest": {
+        ("bypassBelowEfficientBatchSize()", False),
+        ("diagOffByDefault()", False),
+        ("genLockFlagIsThreadLocalAndClearable()", False),
+    },
+    "dev.superchunk.gpu.Mc1122BatchBenchTest": {
+        ("batchSweep()", True),
+    },
+    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": {
+        ("netherAndEndKernelsMatchVanillaDensityAndPrimer()", True),
+        ("overworldBridgeMatchesVanillaPrimerAndHeightMap()", True),
+    },
+    "dev.superchunk.gpu.Mc1122OverworldParityTest": {
+        ("batcherCpuFallbackMatchesReferenceBitForBit()", False),
+        ("cpuReferenceMatchesRealVanillaNoiseGeneratorOctavesBitForBit()", False),
+        ("fp64BitExactParityAmplifiedOverworld128Chunks()", False),
+        ("fp64BitExactParityDefaultOverworld256Chunks()", False),
+        ("kernelResourcesLoadAndContainRequiredDirectives()", False),
+        ("liveOpenCLParityIfDevicePresent()", False),
+    },
+    "dev.superchunk.gpu.NetherEndCpuReferenceTest": {
+        ("applyPrimerPreservesUpperHalf()", False),
+        ("endCpuReferenceMatchesVanilla()", False),
+        ("netherCpuReferenceMatchesVanilla()", False),
+    },
+    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": {
+        ("endBridgeMatchesVanillaPrimerAndBuffer()", True),
+        ("hellBridgeMatchesVanillaPrimerAndBuffer()", True),
+    },
+    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": {
+        ("captureMatchesSharedFieldExtraction()", False),
+        ("captureUsesVanillaGridCoordinates()", False),
+        ("chunkKeyIsPositionUnique()", False),
+    },
+    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": {
+        ("batchFailureCountsPerPositionAndDoesNotPoisonPool()", False),
+        ("batchPartialResultLeavesMissingPositionsReschedulable()", False),
+        ("batchPrefetchSubmitsWholeRingAsOneTask()", False),
+        ("cacheEvictsEldestBeyondCapacity()", False),
+        ("capDropNegativeCacheSuppressesReRegistrationUntilTtlExpiry()", False),
+        ("coalescingAccumulatesLoneArrivalsUntilThreshold()", False),
+        ("coalescingAdmissionCapBoundsInFlightPlusPending()", False),
+        ("coalescingDwellExpiryFlushesBelowThreshold()", False),
+        ("coalescingUrgentFlushPullsRequestedPositionSynchronously()", False),
+        ("generatorFailureIsCountedAndDoesNotPoisonPool()", False),
+        ("invalidateDuringBatchDropsOnlyThatPosition()", False),
+        ("keyMatchesChunkPosAsLongLayout()", False),
+        ("knownPredicateSkipsGeneration()", False),
+        ("offsetDwellScalesByDiscoveryOffset()", False),
+        ("prefetchGeneratesOnceAndPollConsumes()", False),
+        ("ringOffsetsAreNearestFirstAndComplete()", False),
+        ("singleFreshPositionFallsBackToPerPositionPath()", False),
+    },
+    "dev.superchunk.worldgen.EndIslandCacheTest": {
+        ("cacheIsBounded()", False),
+        ("missReturnsNullAndPutRoundTrips()", False),
+    },
+    "dev.superchunk.worldgen.FastRandomTest": {
+        ("bitExactParityWithJavaUtilRandom()", False),
+    },
+    "dev.superchunk.worldgen.ThreadLocalIntCacheTest": {
+        ("cacheSizesReportVanillaFormat()", False),
+        ("largeArraysGrowToRequestedSize()", False),
+        ("poolsAreIsolatedPerThread()", False),
+        ("smallArraysAre256AndReusedAfterReset()", False),
+    },
+}
 print(f"[gate] total: {tot} (suites={len(files)})")
-if tot != expected or actual_suites != expected_suites:
+if tot != expected or actual_suites != expected_suites or actual_cases != expected_cases:
     print(f"[gate] FAIL: expected {expected} suites={len(expected_suites)}", file=sys.stderr)
+    print("[gate] note: 本ゲートは fp64 OpenCL device 不在環境 (VM) 前提。PC 等での不一致は想定内であり製品欠陥ではない", file=sys.stderr)
     for name in sorted(set(expected_suites) | set(actual_suites)):
         if actual_suites.get(name) != expected_suites.get(name):
             print(f"[gate]   suite {name}: expected (tests,skipped)={expected_suites.get(name)} actual (tests,skipped)={actual_suites.get(name)}", file=sys.stderr)
+    for name in sorted(set(expected_cases) | set(actual_cases)):
+        exp_c = expected_cases.get(name, set())
+        act_c = actual_cases.get(name, set())
+        if exp_c != act_c:
+            print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
 print("[gate] PASS: 55 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF
