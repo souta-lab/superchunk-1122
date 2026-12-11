@@ -5,13 +5,17 @@ import dev.superchunk.gpu.GpuConfig;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.Properties;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Unified configuration for SuperChunk 1.12.2 ({@code config/superchunk.properties}).
@@ -28,6 +32,26 @@ public record SuperChunkConfig(
         GpuConfig gpuConfig
 ) {
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
+
+    /**
+     * Config file format/migration version written as {@code config.version}.
+     * Version 1 (q-superchunk-port-0106) marks files that have been through the
+     * one-time prefetchRadius old-default migration: pre-version files were
+     * generated with every key written explicitly, so a written
+     * {@code worldgen.prefetchRadius=1} (the pre-q-0104 default) cannot be told
+     * apart from an explicit user choice. On first load such a file is migrated
+     * 1 -&gt; 2 exactly once and stamped; afterwards an explicit 1 is respected.
+     * Future default flips bump this version and add their own migration step.
+     */
+    static final int CURRENT_CONFIG_VERSION = 1;
+
+    // One properties line for a plain (unescaped) key: leading blanks, key, a
+    // separator (whitespace and/or ':'/'='), then the value token and any rest.
+    // Comment lines never match because the key must be the first token.
+    private static Pattern keyLinePattern(String key) {
+        return Pattern.compile("^([ \\t\\f]*)(" + Pattern.quote(key) + ")"
+                + "([ \\t\\f]*[:=][ \\t\\f]*|[ \\t\\f]+)([^ \\t\\f]*)(.*)$");
+    }
 
     public static SuperChunkConfig defaults() {
         return new SuperChunkConfig(
@@ -52,15 +76,29 @@ public record SuperChunkConfig(
     }
 
     public static SuperChunkConfig loadOrCreate(Path path) {
-        Properties props = new Properties();
         if (Files.exists(path)) {
-            try (InputStream in = Files.newInputStream(path)) {
-                props.load(in);
-            } catch (IOException e) {
+            byte[] raw;
+            Properties props = new Properties();
+            try {
+                raw = Files.readAllBytes(path);
+                // Properties.load(InputStream) decodes ISO-8859-1 and throws
+                // IllegalArgumentException (not IOException) on malformed
+                // unicode escapes; both mean "unreadable, use defaults".
+                props.load(new ByteArrayInputStream(raw));
+            } catch (IOException | IllegalArgumentException e) {
                 LOGGER.warn("Failed to read {}; using defaults: {}", path, e.getMessage());
                 return defaults();
             }
-            return fromProperties(props);
+            int version = parseConfigVersion(props);
+            if (version > CURRENT_CONFIG_VERSION) {
+                LOGGER.warn("Config {} has config.version={} newer than supported {}; loading as-is",
+                        path, version, CURRENT_CONFIG_VERSION);
+                return fromProperties(props);
+            }
+            if (version == CURRENT_CONFIG_VERSION) {
+                return fromProperties(props);
+            }
+            return migrateLegacyConfig(path, raw, props);
         }
 
         SuperChunkConfig cfg = defaults();
@@ -75,6 +113,140 @@ public record SuperChunkConfig(
         return cfg;
     }
 
+    /** Missing or unparsable {@code config.version} counts as version 0 (legacy). */
+    private static int parseConfigVersion(Properties props) {
+        String raw = props.getProperty("config.version");
+        if (raw == null || raw.isBlank()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return 0;
+        }
+    }
+
+    /**
+     * One-time migration of a pre-version config file (q-superchunk-port-0106).
+     * If the effective {@code worldgen.prefetchRadius} is exactly the old
+     * default 1 it is rewritten to the current default 2; any other value
+     * (0/2/3, missing, unparsable, out of range) is left alone. Either way the
+     * file is stamped {@code config.version=1} so this never runs again and a
+     * later explicit 1 sticks. Editing is line-based over the ISO-8859-1
+     * decoding {@link Properties#load} uses (byte-preserving), so comments,
+     * unknown keys, line endings and non-ASCII bytes survive untouched. The
+     * rewrite is a single temp-file-plus-move; on failure the file is left
+     * unstamped (migration retries next launch) and the unmigrated values are
+     * returned so runtime state never disagrees with the file on disk.
+     */
+    private static SuperChunkConfig migrateLegacyConfig(Path path, byte[] raw, Properties props) {
+        boolean migrateRadius = Integer.valueOf(1).equals(parseRawInt(props, "worldgen.prefetchRadius"));
+        String content = new String(raw, StandardCharsets.ISO_8859_1);
+        String migrated = stampConfigVersion(content, migrateRadius);
+        try {
+            writeAtomically(path, migrated.getBytes(StandardCharsets.ISO_8859_1));
+        } catch (IOException e) {
+            LOGGER.warn("Failed to migrate legacy config {}; will retry next launch: {}",
+                    path, e.getMessage());
+            return fromProperties(props);
+        }
+        LOGGER.info("Migrated legacy config {} to config.version={}{}", path, CURRENT_CONFIG_VERSION,
+                migrateRadius ? " (worldgen.prefetchRadius 1 -> 2, old default)" : "");
+        Properties migratedProps = new Properties();
+        try {
+            migratedProps.load(new ByteArrayInputStream(migrated.getBytes(StandardCharsets.ISO_8859_1)));
+        } catch (IOException | IllegalArgumentException e) {
+            // Cannot happen: the original parsed and only value tokens changed.
+            return fromProperties(props);
+        }
+        return fromProperties(migratedProps);
+    }
+
+    private static String stampConfigVersion(String content, boolean migrateRadius) {
+        Pattern versionLine = keyLinePattern("config.version");
+        // Bare key with no separator: Properties gives it an empty value and
+        // last-wins would override a prepended stamp, so rewrite it too.
+        Pattern bareVersionLine = Pattern.compile("^[ \\t\\f]*" + Pattern.quote("config.version") + "[ \\t\\f]*$");
+        Pattern radiusLine = keyLinePattern("worldgen.prefetchRadius");
+        StringBuilder out = new StringBuilder(content.length() + 32);
+        boolean sawVersion = false;
+        int start = 0;
+        while (start < content.length()) {
+            int end = start;
+            while (end < content.length() && content.charAt(end) != '\n' && content.charAt(end) != '\r') {
+                end++;
+            }
+            String line = content.substring(start, end);
+            String terminator;
+            if (end < content.length() && content.charAt(end) == '\r'
+                    && end + 1 < content.length() && content.charAt(end + 1) == '\n') {
+                terminator = "\r\n";
+                start = end + 2;
+            } else if (end < content.length()) {
+                terminator = content.substring(end, end + 1);
+                start = end + 1;
+            } else {
+                terminator = "";
+                start = end;
+            }
+            Matcher versionMatcher = versionLine.matcher(line);
+            Matcher radiusMatcher = migrateRadius ? radiusLine.matcher(line) : null;
+            if (versionMatcher.matches() || bareVersionLine.matcher(line).matches()) {
+                sawVersion = true;
+                // Canonical rewrite: Properties has no inline comments, so any
+                // trailing junk would keep the stamp unparsable forever.
+                line = "config.version=" + CURRENT_CONFIG_VERSION;
+            } else if (radiusMatcher != null && radiusMatcher.matches()) {
+                // All occurrences: Properties is last-wins, and rewriting every
+                // 1 keeps the effective value 2 regardless of duplicate order.
+                line = replaceValueToken(radiusMatcher, "2");
+            }
+            out.append(line).append(terminator);
+        }
+        if (!sawVersion) {
+            // Prepend rather than append: a trailing continuation backslash on
+            // the last line would swallow an appended line into its value.
+            out.insert(0, "config.version=" + CURRENT_CONFIG_VERSION + "\n");
+        }
+        return out.toString();
+    }
+
+    private static String replaceValueToken(Matcher matcher, String newValue) {
+        return matcher.group(1) + matcher.group(2) + matcher.group(3) + newValue + matcher.group(5);
+    }
+
+    private static void writeAtomically(Path path, byte[] bytes) throws IOException {
+        Path dir = path.toAbsolutePath().getParent();
+        Path tmp = Files.createTempFile(dir, "superchunk", ".properties.tmp");
+        try {
+            Files.write(tmp, bytes);
+            try {
+                Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tmp);
+        }
+    }
+
+    /** Exact written integer value, or null if missing/unparsable (no clamping). */
+    private static Integer parseRawInt(Properties props, String key) {
+        String raw = props.getProperty(key);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Pure parse with no migration: a legacy {@code prefetchRadius=1} stays 1
+     * here. Migration happens only on the file path in {@link #loadOrCreate}.
+     */
     public static SuperChunkConfig fromProperties(Properties props) {
         SuperChunkConfig def = defaults();
         boolean verbose = parseBool(props, "logging.verbose", def.loggingVerbose());
@@ -105,6 +277,8 @@ public record SuperChunkConfig(
         String content = """
                 # SuperChunk 1.12.2 (Cleanroom) configuration
                 # Delete this file to regenerate defaults.
+                # config.version marks applied default migrations; do not remove it.
+                config.version=%d
 
                 # Logging
                 logging.verbose=%s
@@ -116,8 +290,9 @@ public record SuperChunkConfig(
                 worldgen.threadLocalIntCache=%s
                 chunkio.async=%s
                 worldgen.prefetch=%s
-                # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104;
-                # existing config files keep their written value.
+                # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
+                # Pre-version files with the old default 1 are migrated to 2 once
+                # (q-superchunk-port-0106); with config.version present, 1 is kept.
                 worldgen.prefetchRadius=%d
 
                 # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)
@@ -130,6 +305,7 @@ public record SuperChunkConfig(
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
                 """.formatted(
+                CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
                 cfg.worldgenThreads(),
                 cfg.fastChunkBuilder(),
