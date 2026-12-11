@@ -8,7 +8,9 @@
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
 #   54 tests / 0 failures / 0 errors / 5 skipped / 16 suites
-# と一致しなければ exit 1 で落ちる。
+# と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
+# suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
+# suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -36,17 +38,44 @@ if not files:
     sys.exit(1)
 
 tot = {"tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+actual_suites = {}
 for f in files:
     r = ET.parse(f).getroot()
     for k in tot:
         tot[k] += int(r.get(k, 0))
+    name = r.get("name")
+    if name in actual_suites:
+        print(f"[gate] FAIL: duplicate suite name {name}", file=sys.stderr)
+        sys.exit(1)
+    actual_suites[name] = int(r.get("tests", 0))
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
 expected = {"tests": 54, "failures": 0, "errors": 0, "skipped": 5}
-expected_suites = 16
+# suite 名集合 + suite 別 tests 件数の固定点 (合計 54 / 16 suites)
+expected_suites = {
+    "dev.superchunk.SuperChunkDiagLeadTest": 1,
+    "dev.superchunk.chunkio.AsyncAnvilIoTest": 4,
+    "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": 1,
+    "dev.superchunk.config.SuperChunkConfigTest": 2,
+    "dev.superchunk.gpu.CLProgramCacheTest": 3,
+    "dev.superchunk.gpu.K1BypassTest": 3,
+    "dev.superchunk.gpu.Mc1122BatchBenchTest": 1,
+    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": 2,
+    "dev.superchunk.gpu.Mc1122OverworldParityTest": 6,
+    "dev.superchunk.gpu.NetherEndCpuReferenceTest": 3,
+    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": 2,
+    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": 3,
+    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": 16,
+    "dev.superchunk.worldgen.EndIslandCacheTest": 2,
+    "dev.superchunk.worldgen.FastRandomTest": 1,
+    "dev.superchunk.worldgen.ThreadLocalIntCacheTest": 4,
+}
 print(f"[gate] total: {tot} (suites={len(files)})")
-if tot != expected or len(files) != expected_suites:
-    print(f"[gate] FAIL: expected {expected} suites={expected_suites}", file=sys.stderr)
+if tot != expected or actual_suites != expected_suites:
+    print(f"[gate] FAIL: expected {expected} suites={len(expected_suites)}", file=sys.stderr)
+    for name in sorted(set(expected_suites) | set(actual_suites)):
+        if actual_suites.get(name) != expected_suites.get(name):
+            print(f"[gate]   suite {name}: expected tests={expected_suites.get(name)} actual tests={actual_suites.get(name)}", file=sys.stderr)
     sys.exit(1)
 print("[gate] PASS: 54 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF
