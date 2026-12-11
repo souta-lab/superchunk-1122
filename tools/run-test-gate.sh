@@ -13,7 +13,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   68 tests / 0 failures / 0 errors / 5 skipped / 16 suites
+#   71 tests / 0 failures / 0 errors / 5 skipped / 16 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -87,13 +87,13 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 68, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 68 / skipped 5 / 16 suites)
+expected = {"tests": 71, "failures": 0, "errors": 0, "skipped": 5}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 71 / skipped 5 / 16 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
-    "dev.superchunk.config.SuperChunkConfigTest": (14, 0),
+    "dev.superchunk.config.SuperChunkConfigTest": (17, 0),
     "dev.superchunk.gpu.CLProgramCacheTest": (3, 0),
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
     "dev.superchunk.gpu.Mc1122BatchBenchTest": (1, 1),
@@ -107,7 +107,7 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 68 件、skipped True は 5 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 71 件、skipped True は 5 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.SuperChunkDiagLeadTest": {
@@ -134,7 +134,10 @@ expected_cases = {
         ("parsesOverridesAndClampsBounds()", False),
         ("version1DwellMigratesButRadiusUntouched(Path)", False),
         ("version1NonOldDwellValuesOnlyGetStamped(Path)", False),
-        ("version2ExplicitDwell250IsUntouched(Path)", False),
+        ("version3ExplicitDwell250IsUntouched(Path)", False),
+        ("threadsAutoParsesToDynamicDefault()", False),
+        ("version2ThreadsEqualToDefaultMigratesToAuto(Path)", False),
+        ("version2ThreadsNotDefaultOnlyGetsStampedAndNonDefaultCfgWritesPin(Path)", False),
         ("versionedExplicitRadiusOneIsUntouched(Path)", False),
         ("writesDefaultFileAndReloadsIdentically(Path)", False),
     },
@@ -224,5 +227,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 68 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
+print("[gate] PASS: 71 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF

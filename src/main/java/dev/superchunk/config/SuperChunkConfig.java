@@ -49,9 +49,21 @@ public record SuperChunkConfig(
      * effective dwell of exactly 250 are migrated to 1200 once; the radius
      * step still applies only to version &lt; 1 files. Afterwards explicit
      * radius=1 / dwell=250 are respected.
+     * Version 3 (q-superchunk-port-0108) covers {@code worldgen.threads},
+     * whose default is dynamic ({@link #defaultWorkerCount()}). Generated
+     * files used to write that value out as a plain number, freezing the
+     * generating machine's CPU count into the file. Generated files now
+     * write {@code worldgen.threads=auto}, resolved against the current
+     * machine on every load. For version &lt; 3 files, a written number equal
+     * to the current dynamic default is rewritten to {@code auto} once: that
+     * is effect-preserving today and unfreezes the common same-machine case,
+     * while any other number (an explicit pin, or a value frozen on a
+     * different machine, which cannot be told apart from a pin) is left
+     * alone. Afterwards an explicit number equal to the default is respected
+     * as a pin.
      * Future default flips bump this version and add their own migration step.
      */
-    static final int CURRENT_CONFIG_VERSION = 2;
+    static final int CURRENT_CONFIG_VERSION = 3;
 
     // One properties line for a plain (unescaped) key: leading blanks, key, a
     // separator (whitespace and/or ':'/'='), then the value token and any rest.
@@ -136,11 +148,13 @@ public record SuperChunkConfig(
 
     /**
      * One-time migration of a pre-current-version config file
-     * (q-superchunk-port-0106/0107). For version &lt; 1 files, an effective
+     * (q-superchunk-port-0106/0107/0108). For version &lt; 1 files, an effective
      * {@code worldgen.prefetchRadius} of exactly the old default 1 is
      * rewritten to the current default 2. For version &lt; 2 files, an
      * effective {@code gpu.coalesceDwellMs} of exactly the old default 250 is
-     * rewritten to the current default 1200. Any other value (missing,
+     * rewritten to the current default 1200. For version &lt; 3 files, an
+     * effective {@code worldgen.threads} equal to the current dynamic
+     * default is rewritten to {@code auto}. Any other value (missing,
      * unparsable, out of range, or simply not the old default) is left alone.
      * Either way the file is stamped with the current version so this never
      * runs again and later explicit old-default values stick. Editing is line-based over the ISO-8859-1
@@ -153,9 +167,12 @@ public record SuperChunkConfig(
     private static SuperChunkConfig migrateLegacyConfig(Path path, byte[] raw, Properties props, int version) {
         boolean migrateRadius = version < 1
                 && Integer.valueOf(1).equals(parseRawInt(props, "worldgen.prefetchRadius"));
-        boolean migrateDwell = Integer.valueOf(250).equals(parseRawInt(props, "gpu.coalesceDwellMs"));
+        boolean migrateDwell = version < 2
+                && Integer.valueOf(250).equals(parseRawInt(props, "gpu.coalesceDwellMs"));
+        boolean migrateThreads = Integer.valueOf(defaultWorkerCount())
+                .equals(parseRawInt(props, "worldgen.threads"));
         String content = new String(raw, StandardCharsets.ISO_8859_1);
-        String migrated = stampConfigVersion(content, migrateRadius, migrateDwell);
+        String migrated = stampConfigVersion(content, migrateRadius, migrateDwell, migrateThreads);
         try {
             writeAtomically(path, migrated.getBytes(StandardCharsets.ISO_8859_1));
         } catch (IOException e) {
@@ -163,9 +180,10 @@ public record SuperChunkConfig(
                     path, e.getMessage());
             return fromProperties(props);
         }
-        LOGGER.info("Migrated legacy config {} to config.version={}{}{}", path, CURRENT_CONFIG_VERSION,
+        LOGGER.info("Migrated legacy config {} to config.version={}{}{}{}", path, CURRENT_CONFIG_VERSION,
                 migrateRadius ? " (worldgen.prefetchRadius 1 -> 2, old default)" : "",
-                migrateDwell ? " (gpu.coalesceDwellMs 250 -> 1200, old default)" : "");
+                migrateDwell ? " (gpu.coalesceDwellMs 250 -> 1200, old default)" : "",
+                migrateThreads ? " (worldgen.threads " + defaultWorkerCount() + " -> auto, dynamic default)" : "");
         Properties migratedProps = new Properties();
         try {
             migratedProps.load(new ByteArrayInputStream(migrated.getBytes(StandardCharsets.ISO_8859_1)));
@@ -176,13 +194,15 @@ public record SuperChunkConfig(
         return fromProperties(migratedProps);
     }
 
-    private static String stampConfigVersion(String content, boolean migrateRadius, boolean migrateDwell) {
+    private static String stampConfigVersion(String content, boolean migrateRadius, boolean migrateDwell,
+                                             boolean migrateThreads) {
         Pattern versionLine = keyLinePattern("config.version");
         // Bare key with no separator: Properties gives it an empty value and
         // last-wins would override a prepended stamp, so rewrite it too.
         Pattern bareVersionLine = Pattern.compile("^[ \\t\\f]*" + Pattern.quote("config.version") + "[ \\t\\f]*$");
         Pattern radiusLine = keyLinePattern("worldgen.prefetchRadius");
         Pattern dwellLine = keyLinePattern("gpu.coalesceDwellMs");
+        Pattern threadsLine = keyLinePattern("worldgen.threads");
         StringBuilder out = new StringBuilder(content.length() + 32);
         boolean sawVersion = false;
         int start = 0;
@@ -207,6 +227,7 @@ public record SuperChunkConfig(
             Matcher versionMatcher = versionLine.matcher(line);
             Matcher radiusMatcher = migrateRadius ? radiusLine.matcher(line) : null;
             Matcher dwellMatcher = migrateDwell ? dwellLine.matcher(line) : null;
+            Matcher threadsMatcher = migrateThreads ? threadsLine.matcher(line) : null;
             if (versionMatcher.matches() || bareVersionLine.matcher(line).matches()) {
                 sawVersion = true;
                 // Canonical rewrite: Properties has no inline comments, so any
@@ -218,6 +239,8 @@ public record SuperChunkConfig(
                 line = replaceValueToken(radiusMatcher, "2");
             } else if (dwellMatcher != null && dwellMatcher.matches()) {
                 line = replaceValueToken(dwellMatcher, "1200");
+            } else if (threadsMatcher != null && threadsMatcher.matches()) {
+                line = replaceValueToken(threadsMatcher, "auto");
             }
             out.append(line).append(terminator);
         }
@@ -264,12 +287,14 @@ public record SuperChunkConfig(
     /**
      * Pure parse with no migration: legacy {@code prefetchRadius=1} /
      * {@code coalesceDwellMs=250} stay as written here. Migration happens only
-     * on the file path in {@link #loadOrCreate}.
+     * on the file path in {@link #loadOrCreate}. {@code worldgen.threads=auto}
+     * (q-superchunk-port-0108) resolves to the dynamic default; a plain
+     * number is an explicit pin.
      */
     public static SuperChunkConfig fromProperties(Properties props) {
         SuperChunkConfig def = defaults();
         boolean verbose = parseBool(props, "logging.verbose", def.loggingVerbose());
-        int threads = parseInt(props, "worldgen.threads", def.worldgenThreads(), 1, 64);
+        int threads = parseThreads(props, def.worldgenThreads());
         boolean fastChunkBuilder = parseBool(props, "worldgen.fastChunkBuilder", def.fastChunkBuilder());
         boolean fastNoise = parseBool(props, "worldgen.fastNoise", def.fastNoise());
         boolean tlIntCache = parseBool(props, "worldgen.threadLocalIntCache", def.threadLocalIntCache());
@@ -292,7 +317,20 @@ public record SuperChunkConfig(
                 prefetchEnabled, prefetchRadius, gpu);
     }
 
+    private static int parseThreads(Properties props, int def) {
+        String raw = props.getProperty("worldgen.threads");
+        if (raw != null && raw.trim().equalsIgnoreCase("auto")) {
+            return def;
+        }
+        return parseInt(props, "worldgen.threads", def, 1, 64);
+    }
+
     public static void writeDefaultFile(Path path, SuperChunkConfig cfg) throws IOException {
+        // q-superchunk-port-0108: a cfg carrying the dynamic default is
+        // written as "auto" so the value tracks the machine instead of
+        // freezing; a non-default cfg keeps its explicit pin.
+        String threadsToken = cfg.worldgenThreads() == defaultWorkerCount()
+                ? "auto" : Integer.toString(cfg.worldgenThreads());
         String content = """
                 # SuperChunk 1.12.2 (Cleanroom) configuration
                 # Delete this file to regenerate defaults.
@@ -303,7 +341,9 @@ public record SuperChunkConfig(
                 logging.verbose=%s
 
                 # CPU worldgen & async IO
-                worldgen.threads=%d
+                # Worker threads: "auto" = min(8, cpus-1), resolved on every
+                # launch (q-superchunk-port-0108); a plain number pins it.
+                worldgen.threads=%s
                 worldgen.fastChunkBuilder=%s
                 worldgen.fastNoise=%s
                 worldgen.threadLocalIntCache=%s
@@ -329,7 +369,7 @@ public record SuperChunkConfig(
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
-                cfg.worldgenThreads(),
+                threadsToken,
                 cfg.fastChunkBuilder(),
                 cfg.fastNoise(),
                 cfg.threadLocalIntCache(),

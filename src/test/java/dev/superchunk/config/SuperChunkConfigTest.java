@@ -1,6 +1,7 @@
 package dev.superchunk.config;
 
 import dev.superchunk.gpu.FpMode;
+import dev.superchunk.gpu.GpuConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,7 +29,9 @@ class SuperChunkConfigTest {
         // q-superchunk-port-0104: prefetchRadius default 1 -> 2 (q-0102 pair).
         assertEquals(2, reloaded.prefetchRadius());
         // q-superchunk-port-0106: generated files carry the version stamp.
-        assertTrue(Files.readString(cfgFile).contains("config.version=2\n"));
+        // q-superchunk-port-0108: threads is written as auto, not a frozen number.
+        assertTrue(Files.readString(cfgFile).contains("worldgen.threads=auto\n"));
+        assertTrue(Files.readString(cfgFile).contains("config.version=3\n"));
     }
 
     @Test
@@ -52,21 +55,21 @@ class SuperChunkConfigTest {
 
     // q-superchunk-port-0106: pre-version files cannot distinguish the old
     // auto-generated default radius=1 from an explicit choice, so they are
-    // migrated 1 -> 2 exactly once and stamped (config.version=2 since
-    // q-superchunk-port-0107 added the dwell step below).
+    // migrated 1 -> 2 exactly once and stamped (config.version=3 since
+    // q-superchunk-port-0108 added the threads step below).
 
     @Test
     void migratesLegacyRadiusOnePreservingOtherLines(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
-        String legacy = "# my config\nworldgen.threads=3\nunknown.key=keepme\n"
+        String legacy = "# my config\nworldgen.threads=64\nunknown.key=keepme\n"
                 + "worldgen.prefetchRadius=1\ngpu.enabled=true\n";
         Files.writeString(cfgFile, legacy);
 
         SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
         assertEquals(2, cfg.prefetchRadius());
-        assertEquals(3, cfg.worldgenThreads());
+        assertEquals(64, cfg.worldgenThreads());
         String migrated = Files.readString(cfgFile);
-        assertTrue(migrated.contains("config.version=2\n"));
+        assertTrue(migrated.contains("config.version=3\n"));
         assertTrue(migrated.contains("# my config\n"));
         assertTrue(migrated.contains("unknown.key=keepme\n"));
         assertTrue(migrated.contains("worldgen.prefetchRadius=2\n"));
@@ -92,7 +95,7 @@ class SuperChunkConfigTest {
                 {"worldgen.prefetchRadius=3\n", "3"},
                 {"worldgen.prefetchRadius=999\n", "3"},
                 {"worldgen.prefetchRadius=abc\n", "2"},
-                {"worldgen.threads=2\n", "2"},
+                {"worldgen.threads=64\n", "2"},
                 {"", "2"},
         };
         for (int i = 0; i < cases.length; i++) {
@@ -101,7 +104,7 @@ class SuperChunkConfigTest {
             SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
             assertEquals(Integer.parseInt(cases[i][1]), cfg.prefetchRadius(), cases[i][0]);
             String content = Files.readString(cfgFile);
-            assertTrue(content.contains("config.version=2"), content);
+            assertTrue(content.contains("config.version=3"), content);
             if (!cases[i][0].isEmpty()) {
                 assertTrue(content.contains(cases[i][0]), content);
             }
@@ -111,7 +114,7 @@ class SuperChunkConfigTest {
     @Test
     void versionedExplicitRadiusOneIsUntouched(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
-        String content = "config.version=2\nworldgen.prefetchRadius=1\n";
+        String content = "config.version=3\nworldgen.prefetchRadius=1\n";
         Files.writeString(cfgFile, content);
         assertEquals(1, SuperChunkConfig.loadOrCreate(cfgFile).prefetchRadius());
         assertEquals(content, Files.readString(cfgFile));
@@ -138,18 +141,18 @@ class SuperChunkConfigTest {
     @Test
     void migrationPreservesCrlfAndMissingTrailingNewline(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
-        Files.writeString(cfgFile, "worldgen.threads=3\r\nworldgen.prefetchRadius=1");
+        Files.writeString(cfgFile, "worldgen.threads=64\r\nworldgen.prefetchRadius=1");
         assertEquals(2, SuperChunkConfig.loadOrCreate(cfgFile).prefetchRadius());
         String migrated = Files.readString(cfgFile);
-        assertTrue(migrated.contains("worldgen.threads=3\r\n"), migrated);
+        assertTrue(migrated.contains("worldgen.threads=64\r\n"), migrated);
         assertTrue(migrated.endsWith("worldgen.prefetchRadius=2"), migrated);
-        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
     }
 
     @Test
     void futureAndInvalidConfigVersionHandling(@TempDir Path tempDir) throws Exception {
         Path future = tempDir.resolve("future.properties");
-        String futureContent = "config.version=3\nworldgen.prefetchRadius=1\ngpu.coalesceDwellMs=250\n";
+        String futureContent = "config.version=4\nworldgen.prefetchRadius=1\ngpu.coalesceDwellMs=250\n";
         Files.writeString(future, futureContent);
         assertEquals(1, SuperChunkConfig.loadOrCreate(future).prefetchRadius());
         assertEquals(futureContent, Files.readString(future));
@@ -158,7 +161,7 @@ class SuperChunkConfigTest {
         Files.writeString(invalid, "config.version=abc\nworldgen.prefetchRadius=1\n");
         assertEquals(2, SuperChunkConfig.loadOrCreate(invalid).prefetchRadius());
         String migrated = Files.readString(invalid);
-        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
         assertFalse(migrated.contains("abc"), migrated);
         // Stamp is effective: next load is a no-op.
         assertEquals(2, SuperChunkConfig.loadOrCreate(invalid).prefetchRadius());
@@ -178,7 +181,7 @@ class SuperChunkConfigTest {
         assertEquals(2, cfg.prefetchRadius());
         assertEquals(1200, cfg.gpuConfig().coalesceDwellMs());
         String migrated = Files.readString(cfgFile);
-        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
         assertTrue(migrated.contains("#gpu.coalesceDwellMs=250\n"), migrated);
         assertTrue(migrated.contains("gpu.coalesceDwellMs=1200\n"), migrated);
 
@@ -198,7 +201,7 @@ class SuperChunkConfigTest {
         assertEquals(1, cfg.prefetchRadius());
         assertEquals(1200, cfg.gpuConfig().coalesceDwellMs());
         String migrated = Files.readString(cfgFile);
-        assertTrue(migrated.contains("config.version=2\n"), migrated);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
         assertTrue(migrated.contains("worldgen.prefetchRadius=1\n"), migrated);
         assertFalse(migrated.contains("250"), migrated);
     }
@@ -210,7 +213,7 @@ class SuperChunkConfigTest {
                 {"gpu.coalesceDwellMs=1200\n", "1200"},
                 {"gpu.coalesceDwellMs=99999\n", "10000"},
                 {"gpu.coalesceDwellMs=abc\n", "1200"},
-                {"worldgen.threads=2\n", "1200"},
+                {"worldgen.threads=64\n", "1200"},
         };
         for (int i = 0; i < cases.length; i++) {
             Path cfgFile = tempDir.resolve("cfg" + i + ".properties");
@@ -218,18 +221,82 @@ class SuperChunkConfigTest {
             SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
             assertEquals(Integer.parseInt(cases[i][1]), cfg.gpuConfig().coalesceDwellMs(), cases[i][0]);
             String content = Files.readString(cfgFile);
-            assertTrue(content.contains("config.version=2\n"), content);
+            assertTrue(content.contains("config.version=3\n"), content);
             assertTrue(content.contains(cases[i][0]), content);
         }
     }
 
     @Test
-    void version2ExplicitDwell250IsUntouched(@TempDir Path tempDir) throws Exception {
+    void version3ExplicitDwell250IsUntouched(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
-        String content = "config.version=2\ngpu.coalesceDwellMs=250\n";
+        String content = "config.version=3\ngpu.coalesceDwellMs=250\n";
         Files.writeString(cfgFile, content);
         assertEquals(250, SuperChunkConfig.loadOrCreate(cfgFile).gpuConfig().coalesceDwellMs());
         assertEquals(content, Files.readString(cfgFile));
+    }
+
+    // q-superchunk-port-0108: worldgen.threads default is dynamic, so it is
+    // written as "auto" instead of freezing the generating machine's CPU
+    // count; version < 3 files whose written number equals the current
+    // dynamic default are converted to auto once (effect-preserving).
+
+    @Test
+    void threadsAutoParsesToDynamicDefault() {
+        for (String token : new String[]{"auto", "AUTO", " Auto "}) {
+            Properties props = new Properties();
+            props.setProperty("worldgen.threads", token);
+            assertEquals(SuperChunkConfig.defaultWorkerCount(),
+                    SuperChunkConfig.fromProperties(props).worldgenThreads(), token);
+        }
+        Properties pinned = new Properties();
+        pinned.setProperty("worldgen.threads", "64");
+        assertEquals(64, SuperChunkConfig.fromProperties(pinned).worldgenThreads());
+    }
+
+    @Test
+    void version2ThreadsEqualToDefaultMigratesToAuto(@TempDir Path tempDir) throws Exception {
+        int def = SuperChunkConfig.defaultWorkerCount();
+        Path cfgFile = tempDir.resolve("superchunk.properties");
+        // Radius/dwell steps already ran by v2: 1 / 250 must not re-migrate.
+        Files.writeString(cfgFile, "config.version=2\nworldgen.prefetchRadius=1\n"
+                + "gpu.coalesceDwellMs=250\n#worldgen.threads=" + def + "\n"
+                + "worldgen.threads=64\n  worldgen.threads : 0" + def + "\n");
+        SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(cfgFile);
+        assertEquals(def, cfg.worldgenThreads());
+        assertEquals(1, cfg.prefetchRadius());
+        assertEquals(250, cfg.gpuConfig().coalesceDwellMs());
+        String migrated = Files.readString(cfgFile);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
+        assertTrue(migrated.contains("#worldgen.threads=" + def + "\n"), migrated);
+        assertTrue(migrated.contains("worldgen.threads=auto\n"), migrated);
+        assertTrue(migrated.contains("  worldgen.threads : auto\n"), migrated);
+        assertFalse(migrated.contains("worldgen.threads=64"), migrated);
+
+        // After migration an explicit number equal to the default is a pin.
+        String pinned = migrated.replace("worldgen.threads=auto", "worldgen.threads=" + def);
+        Files.writeString(cfgFile, pinned);
+        assertEquals(def, SuperChunkConfig.loadOrCreate(cfgFile).worldgenThreads());
+        assertEquals(pinned, Files.readString(cfgFile));
+    }
+
+    @Test
+    void version2ThreadsNotDefaultOnlyGetsStampedAndNonDefaultCfgWritesPin(@TempDir Path tempDir)
+            throws Exception {
+        Path cfgFile = tempDir.resolve("superchunk.properties");
+        Files.writeString(cfgFile, "config.version=2\nworldgen.threads=64\n");
+        assertEquals(64, SuperChunkConfig.loadOrCreate(cfgFile).worldgenThreads());
+        String migrated = Files.readString(cfgFile);
+        assertTrue(migrated.contains("config.version=3\n"), migrated);
+        assertTrue(migrated.contains("worldgen.threads=64\n"), migrated);
+
+        // writeDefaultFile with a non-default cfg keeps the explicit pin.
+        Path pinFile = tempDir.resolve("pin.properties");
+        SuperChunkConfig pinCfg = new SuperChunkConfig(false, 64, true, true, true, true, true, 2,
+                GpuConfig.defaults());
+        SuperChunkConfig.writeDefaultFile(pinFile, pinCfg);
+        String written = Files.readString(pinFile);
+        assertTrue(written.contains("worldgen.threads=64\n"), written);
+        assertEquals(64, SuperChunkConfig.loadOrCreate(pinFile).worldgenThreads());
     }
 
     @Test
