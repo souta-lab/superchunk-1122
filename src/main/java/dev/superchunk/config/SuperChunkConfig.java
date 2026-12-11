@@ -341,8 +341,9 @@ public record SuperChunkConfig(
                 logging.verbose=%s
 
                 # CPU worldgen & async IO
-                # Worker threads: "auto" = min(8, cpus-1), resolved on every
-                # launch (q-superchunk-port-0108); a plain number pins it.
+                # Worker threads: "auto" = max(1, min(8, cpus-1)), resolved on
+                # every launch (q-superchunk-port-0108); a plain number pins
+                # it (clamped to 1-64). "auto" matching ignores case/space.
                 worldgen.threads=%s
                 worldgen.fastChunkBuilder=%s
                 worldgen.fastNoise=%s
@@ -356,14 +357,19 @@ public record SuperChunkConfig(
 
                 # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
+                # fp64 / fp32 / auto (true=fp64, false=auto); unknown -> fp64.
                 gpu.desiredFp=%s
                 gpu.deviceFilter=%s
+                # Ranges (out-of-range numbers are clamped): batchLimit 1-128,
+                # batchWindowMicros 0-50000, coalesceThreshold 0-128
+                # (below 2 disables coalescing), coalesceCap 1-1024.
                 gpu.batchLimit=%d
                 gpu.batchWindowMicros=%d
                 gpu.coalesceThreshold=%d
-                # Coalesce dwell (ms). Default 1200 since q-superchunk-port-0077;
-                # pre-version-2 files with the old default 250 are migrated once
-                # (q-superchunk-port-0107); once stamped, an explicit 250 is kept.
+                # Coalesce dwell (ms, 0-10000). Default 1200 since
+                # q-superchunk-port-0077; pre-version-2 files with the old
+                # default 250 are migrated once (q-superchunk-port-0107);
+                # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
                 """.formatted(
