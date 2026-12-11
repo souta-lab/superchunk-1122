@@ -32,6 +32,7 @@ import java.nio.DoubleBuffer;
 import java.nio.ShortBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -97,6 +98,11 @@ class Mc1122LiveOpenCLTest {
         // batchPrefetchTerrain dispatches one generateBatch per group and
         // tryGenerate consumes each precomputed slice. Coordinates are
         // duplicate-free (fixed seed), so precomputed keys cannot collide.
+        java.util.Set<Long> unique = new HashSet<>();
+        for (int i = 0; i < CHUNKS; i++) {
+            assertTrue(unique.add(OverworldGpuTerrain.chunkKey(coordinates[i * 2], coordinates[i * 2 + 1])),
+                    "duplicate coordinate would collide in the precomputed map");
+        }
         int batchSize = 32;
         long openclNanos = 0;
         for (int base = 0; base < CHUNKS; base += batchSize) {
@@ -116,17 +122,26 @@ class Mc1122LiveOpenCLTest {
                 expectedDensity[i] = heightMap.clone();
             }
             long start = System.nanoTime();
-            assertTrue(OverworldGpuTerrain.batchPrefetchTerrain(generator, positions),
-                    "Overworld batch prefetch fell back to CPU");
-            for (int i = 0; i < n; i++) {
-                int x = positions.get(i)[0], z = positions.get(i)[1];
-                ChunkPrimer actual = new ChunkPrimer();
-                actual.setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
-                assertTrue(OverworldGpuTerrain.tryGenerate(generator, x, z, actual),
-                        "Overworld precomputed slice missing at " + x + "," + z);
-                compareDensity(expectedDensity[i], heightMap, type + " " + x + "," + z);
-                assertArrayEquals(FastChunkBuilder.primerData(expected[i]), FastChunkBuilder.primerData(actual),
-                        type + " primer at " + x + "," + z);
+            // Production shape: prefetch + consume under the generator genLock.
+            OverworldGpuTerrain.setGenLockHeld(true);
+            try {
+                assertTrue(OverworldGpuTerrain.batchPrefetchTerrain(generator, positions),
+                        "Overworld batch prefetch fell back to CPU");
+                assertEquals(n, OverworldGpuTerrain.precomputedSize(),
+                        "batchLimit must not silently store a partial batch");
+                for (int i = 0; i < n; i++) {
+                    int x = positions.get(i)[0], z = positions.get(i)[1];
+                    ChunkPrimer actual = new ChunkPrimer();
+                    actual.setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
+                    assertTrue(OverworldGpuTerrain.tryGenerate(generator, x, z, actual),
+                            "Overworld precomputed slice missing at " + x + "," + z);
+                    compareDensity(expectedDensity[i], heightMap, type + " " + x + "," + z);
+                    assertArrayEquals(FastChunkBuilder.primerData(expected[i]), FastChunkBuilder.primerData(actual),
+                            type + " primer at " + x + "," + z);
+                }
+            } finally {
+                OverworldGpuTerrain.setGenLockHeld(false);
+                OverworldGpuTerrain.clearPrecomputed();
             }
             openclNanos += System.nanoTime() - start;
         }
