@@ -335,6 +335,35 @@ class SuperChunkConfigTest {
     }
 
     @Test
+    void escapedKeysMigrateAndStampEffectively(@TempDir Path tempDir) throws Exception {
+        // q-superchunk-port-0124: Properties decodes escapes in keys, so
+        // config\.version and \\u0063onfig.version name config.version. The
+        // stamp must rewrite those lines instead of prepending a stamp the
+        // escaped line then overrides last-wins (re-migrating forever).
+        Path escapedVersion = tempDir.resolve("escaped-version.properties");
+        Files.writeString(escapedVersion, "config\\.version=0\nworldgen.prefetchRadius=1\n");
+        assertEquals(2, SuperChunkConfig.loadOrCreate(escapedVersion).prefetchRadius());
+        String migrated = Files.readString(escapedVersion);
+        assertEquals("config.version=3\nworldgen.prefetchRadius=2\n", migrated);
+        Files.writeString(escapedVersion, migrated.replace("worldgen.prefetchRadius=2",
+                "worldgen.prefetchRadius=1"));
+        assertEquals(1, SuperChunkConfig.loadOrCreate(escapedVersion).prefetchRadius());
+
+        // Escaped migration-target keys migrate with their spelling kept;
+        // an escaped separator is part of the key and names nothing.
+        Path escapedTargets = tempDir.resolve("escaped-targets.properties");
+        Files.writeString(escapedTargets, "\\u0063onfig.version=0\n"
+                + "worldgen\\.prefetchRadius=1\ngpu\\.coalesceDwellMs=250\n"
+                + "config.version\\=0\n");
+        SuperChunkConfig cfg = SuperChunkConfig.loadOrCreate(escapedTargets);
+        assertEquals(2, cfg.prefetchRadius());
+        assertEquals(1200, cfg.gpuConfig().coalesceDwellMs());
+        assertEquals("config.version=3\nworldgen\\.prefetchRadius=2\n"
+                + "gpu\\.coalesceDwellMs=1200\nconfig.version\\=0\n",
+                Files.readString(escapedTargets));
+    }
+
+    @Test
     void malformedUnicodeEscapeFallsBackToDefaults(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
         Files.writeString(cfgFile, "gpu.deviceFilter=\\u12\n");

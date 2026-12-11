@@ -14,8 +14,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Properties;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Unified configuration for SuperChunk 1.12.2 ({@code config/superchunk.properties}).
@@ -65,12 +63,95 @@ public record SuperChunkConfig(
      */
     static final int CURRENT_CONFIG_VERSION = 3;
 
-    // One properties line for a plain (unescaped) key: leading blanks, key, a
-    // separator (whitespace and/or ':'/'='), then the value token and any rest.
-    // Comment lines never match because the key must be the first token.
-    private static Pattern keyLinePattern(String key) {
-        return Pattern.compile("^([ \\t\\f]*)(" + Pattern.quote(key) + ")"
-                + "([ \\t\\f]*[:=][ \\t\\f]*|[ \\t\\f]+)([^ \\t\\f]*)(.*)$");
+    // One logical line decoded the way Properties decodes it: the key with
+    // escapes resolved (config\.version, \\u0063onfig.version and friends
+    // all name config.version, q-superchunk-port-0124), plus the span of the
+    // first value token so a rewrite can swap just that token and keep the
+    // original key spelling, separator and any trailing rest byte-for-byte.
+    // hasSeparator is false only for a bare key with no separator at all.
+    // Comment and blank lines parse to null.
+    private record KeyLine(String key, boolean hasSeparator, int valueStart, int valueEnd) {
+    }
+
+    private static KeyLine parseKeyLine(String line) {
+        int i = 0;
+        while (i < line.length() && " \t\f".indexOf(line.charAt(i)) >= 0) {
+            i++;
+        }
+        if (i >= line.length() || line.charAt(i) == '#' || line.charAt(i) == '!') {
+            return null;
+        }
+        StringBuilder key = new StringBuilder();
+        while (i < line.length()) {
+            char c = line.charAt(i);
+            if (c == '\\') {
+                i = appendEscape(line, i, key);
+            } else if (c == '=' || c == ':' || c == ' ' || c == '\t' || c == '\f') {
+                break;
+            } else {
+                key.append(c);
+                i++;
+            }
+        }
+        int j = i;
+        while (j < line.length() && " \t\f".indexOf(line.charAt(j)) >= 0) {
+            j++;
+        }
+        boolean hasSeparator = j > i;
+        if (j < line.length() && (line.charAt(j) == '=' || line.charAt(j) == ':')) {
+            hasSeparator = true;
+            j++;
+            while (j < line.length() && " \t\f".indexOf(line.charAt(j)) >= 0) {
+                j++;
+            }
+        }
+        int valueEnd = j;
+        while (valueEnd < line.length() && " \t\f".indexOf(line.charAt(valueEnd)) < 0) {
+            valueEnd++;
+        }
+        return new KeyLine(key.toString(), hasSeparator, j, valueEnd);
+    }
+
+    // Decode one Properties escape at line[i] == '\', append the decoded
+    // char and return the index just past the escape. \\uXXXX is exactly
+    // four hex digits; a malformed one cannot reach here because
+    // Properties.load has already rejected the whole file, so it just
+    // decodes to a char matching no target key. \t \n \r \f are the
+    // control chars; any other escaped char stands for itself (\. \= \:
+    // \<space> \\ ...), which is also why an escaped separator stays part
+    // of the key. A trailing backslash at end of line decodes to nothing,
+    // matching Properties at EOF.
+    private static int appendEscape(String line, int i, StringBuilder out) {
+        if (i + 1 >= line.length()) {
+            return line.length();
+        }
+        char c = line.charAt(i + 1);
+        switch (c) {
+            case 't' -> out.append('\t');
+            case 'n' -> out.append('\n');
+            case 'r' -> out.append('\r');
+            case 'f' -> out.append('\f');
+            case 'u' -> {
+                // Tolerate extra u's: runtimes that reject them never reach
+                // here (load already failed), runtimes that accept them get
+                // the same decoding Properties applied.
+                int j = i + 1;
+                while (j < line.length() && line.charAt(j) == 'u') {
+                    j++;
+                }
+                if (j + 4 <= line.length()) {
+                    try {
+                        out.append((char) Integer.parseInt(line.substring(j, j + 4), 16));
+                        return j + 4;
+                    } catch (NumberFormatException ignored) {
+                        // Unreachable, see above.
+                    }
+                }
+                out.append('u');
+            }
+            default -> out.append(c);
+        }
+        return i + 2;
     }
 
     public static SuperChunkConfig defaults() {
@@ -157,7 +238,10 @@ public record SuperChunkConfig(
      * default is rewritten to {@code auto}. Any other value (missing,
      * unparsable, out of range, or simply not the old default) is left alone.
      * Either way the file is stamped with the current version so this never
-     * runs again and later explicit old-default values stick. Editing is logical-line-based (continuation-aware, q-superchunk-port-0123) over the ISO-8859-1
+     * runs again and later explicit old-default values stick. Editing is
+     * logical-line-based (continuation-aware, q-superchunk-port-0123; keys
+     * compared after Properties escape decoding, q-superchunk-port-0124)
+     * over the ISO-8859-1
      * decoding {@link Properties#load} uses (byte-preserving), so comments,
      * unknown keys, line endings and non-ASCII bytes survive untouched. The
      * rewrite is a single temp-file-plus-move; on failure the file is left
@@ -196,13 +280,6 @@ public record SuperChunkConfig(
 
     private static String stampConfigVersion(String content, boolean migrateRadius, boolean migrateDwell,
                                              boolean migrateThreads) {
-        Pattern versionLine = keyLinePattern("config.version");
-        // Bare key with no separator: Properties gives it an empty value and
-        // last-wins would override a prepended stamp, so rewrite it too.
-        Pattern bareVersionLine = Pattern.compile("^[ \\t\\f]*" + Pattern.quote("config.version") + "[ \\t\\f]*$");
-        Pattern radiusLine = keyLinePattern("worldgen.prefetchRadius");
-        Pattern dwellLine = keyLinePattern("gpu.coalesceDwellMs");
-        Pattern threadsLine = keyLinePattern("worldgen.threads");
         StringBuilder out = new StringBuilder(content.length() + 32);
         boolean sawVersion = false;
         // Edit logical lines, not physical ones (q-superchunk-port-0123):
@@ -256,24 +333,27 @@ public record SuperChunkConfig(
                 logical.append(segment);
             }
             String line = logical.toString();
-            Matcher versionMatcher = versionLine.matcher(line);
-            Matcher radiusMatcher = migrateRadius ? radiusLine.matcher(line) : null;
-            Matcher dwellMatcher = migrateDwell ? dwellLine.matcher(line) : null;
-            Matcher threadsMatcher = migrateThreads ? threadsLine.matcher(line) : null;
+            KeyLine keyLine = parseKeyLine(line);
             String rewritten = null;
-            if (versionMatcher.matches() || bareVersionLine.matcher(line).matches()) {
+            if (keyLine != null && keyLine.key().equals("config.version")) {
+                // Every occurrence, bare ones included: Properties gives a
+                // bare key an empty value and last-wins would override a
+                // prepended stamp, so rewrite it too. Canonical rewrite:
+                // Properties has no inline comments, so any trailing junk
+                // would keep the stamp unparsable forever.
                 sawVersion = true;
-                // Canonical rewrite: Properties has no inline comments, so any
-                // trailing junk would keep the stamp unparsable forever.
                 rewritten = "config.version=" + CURRENT_CONFIG_VERSION;
-            } else if (radiusMatcher != null && radiusMatcher.matches()) {
+            } else if (keyLine != null && keyLine.hasSeparator() && migrateRadius
+                    && keyLine.key().equals("worldgen.prefetchRadius")) {
                 // All occurrences: Properties is last-wins, and rewriting every
                 // 1 keeps the effective value 2 regardless of duplicate order.
-                rewritten = replaceValueToken(radiusMatcher, "2");
-            } else if (dwellMatcher != null && dwellMatcher.matches()) {
-                rewritten = replaceValueToken(dwellMatcher, "1200");
-            } else if (threadsMatcher != null && threadsMatcher.matches()) {
-                rewritten = replaceValueToken(threadsMatcher, "auto");
+                rewritten = replaceValueToken(line, keyLine, "2");
+            } else if (keyLine != null && keyLine.hasSeparator() && migrateDwell
+                    && keyLine.key().equals("gpu.coalesceDwellMs")) {
+                rewritten = replaceValueToken(line, keyLine, "1200");
+            } else if (keyLine != null && keyLine.hasSeparator() && migrateThreads
+                    && keyLine.key().equals("worldgen.threads")) {
+                rewritten = replaceValueToken(line, keyLine, "auto");
             }
             if (rewritten != null) {
                 out.append(rewritten).append(group.get(group.size() - 1)[1]);
@@ -316,8 +396,8 @@ public record SuperChunkConfig(
         return false;
     }
 
-    private static String replaceValueToken(Matcher matcher, String newValue) {
-        return matcher.group(1) + matcher.group(2) + matcher.group(3) + newValue + matcher.group(5);
+    private static String replaceValueToken(String line, KeyLine keyLine, String newValue) {
+        return line.substring(0, keyLine.valueStart()) + newValue + line.substring(keyLine.valueEnd());
     }
 
     private static void writeAtomically(Path path, byte[] bytes) throws IOException {
