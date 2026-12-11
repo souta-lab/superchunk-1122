@@ -146,7 +146,8 @@ class SuperChunkConfigTest {
         String migrated = Files.readString(cfgFile);
         assertTrue(migrated.contains("worldgen.threads=64\r\n"), migrated);
         assertTrue(migrated.endsWith("worldgen.prefetchRadius=2"), migrated);
-        assertTrue(migrated.contains("config.version=3\n"), migrated);
+        // Prepended stamp matches the file's CRLF terminator (q-superchunk-port-0122).
+        assertTrue(migrated.startsWith("config.version=3\r\n"), migrated);
     }
 
     @Test
@@ -307,6 +308,30 @@ class SuperChunkConfigTest {
         SuperChunkConfig cfg = SuperChunkConfig.fromProperties(props);
         assertEquals(1, cfg.prefetchRadius());
         assertEquals(250, cfg.gpuConfig().coalesceDwellMs());
+    }
+
+    @Test
+    void continuationLogicalLinesMigrateAndStampEffectively(@TempDir Path tempDir) throws Exception {
+        // q-superchunk-port-0123: a version line swallowed by a continuation
+        // is not a stamp; the prepended stamp must take effect so a later
+        // explicit radius=1 sticks instead of re-migrating forever.
+        Path swallowed = tempDir.resolve("swallowed.properties");
+        Files.writeString(swallowed, "unknown.key=foo\\\nconfig.version=0\n"
+                + "worldgen.prefetchRadius=1\n");
+        assertEquals(2, SuperChunkConfig.loadOrCreate(swallowed).prefetchRadius());
+        String migrated = Files.readString(swallowed);
+        assertTrue(migrated.startsWith("config.version=3\n"), migrated);
+        assertTrue(migrated.contains("unknown.key=foo\\\nconfig.version=0\n"), migrated);
+        Files.writeString(swallowed, migrated.replace("worldgen.prefetchRadius=2",
+                "worldgen.prefetchRadius=1"));
+        assertEquals(1, SuperChunkConfig.loadOrCreate(swallowed).prefetchRadius());
+
+        // Value and key split across a continuation collapse with no orphan
+        // fragment line left behind.
+        Path split = tempDir.resolve("split.properties");
+        Files.writeString(split, "config.ver\\\nsion=0\nworldgen.prefetchRadius=\\\n1\n");
+        assertEquals(2, SuperChunkConfig.loadOrCreate(split).prefetchRadius());
+        assertEquals("config.version=3\nworldgen.prefetchRadius=2\n", Files.readString(split));
     }
 
     @Test

@@ -157,7 +157,7 @@ public record SuperChunkConfig(
      * default is rewritten to {@code auto}. Any other value (missing,
      * unparsable, out of range, or simply not the old default) is left alone.
      * Either way the file is stamped with the current version so this never
-     * runs again and later explicit old-default values stick. Editing is line-based over the ISO-8859-1
+     * runs again and later explicit old-default values stick. Editing is logical-line-based (continuation-aware, q-superchunk-port-0123) over the ISO-8859-1
      * decoding {@link Properties#load} uses (byte-preserving), so comments,
      * unknown keys, line endings and non-ASCII bytes survive untouched. The
      * rewrite is a single temp-file-plus-move; on failure the file is left
@@ -205,44 +205,83 @@ public record SuperChunkConfig(
         Pattern threadsLine = keyLinePattern("worldgen.threads");
         StringBuilder out = new StringBuilder(content.length() + 32);
         boolean sawVersion = false;
+        // Edit logical lines, not physical ones (q-superchunk-port-0123):
+        // Properties joins a line ending in an odd number of backslashes
+        // with the next (leading blanks stripped; comment lines never
+        // continue). Matching physical lines alone let a continuation
+        // swallow the version stamp (re-migrating forever), left orphan
+        // fragments of split values, and missed keys split across lines.
+        // Non-target logical lines are emitted byte-for-byte; a rewritten
+        // one collapses to a single line with the group's last terminator.
         int start = 0;
         while (start < content.length()) {
-            int end = start;
-            while (end < content.length() && content.charAt(end) != '\n' && content.charAt(end) != '\r') {
-                end++;
+            java.util.List<String[]> group = new java.util.ArrayList<>();
+            boolean continues;
+            do {
+                int end = start;
+                while (end < content.length() && content.charAt(end) != '\n' && content.charAt(end) != '\r') {
+                    end++;
+                }
+                String line = content.substring(start, end);
+                String terminator;
+                if (end < content.length() && content.charAt(end) == '\r'
+                        && end + 1 < content.length() && content.charAt(end + 1) == '\n') {
+                    terminator = "\r\n";
+                    start = end + 2;
+                } else if (end < content.length()) {
+                    terminator = content.substring(end, end + 1);
+                    start = end + 1;
+                } else {
+                    terminator = "";
+                    start = end;
+                }
+                group.add(new String[]{line, terminator});
+                continues = !terminator.isEmpty() && start < content.length()
+                        && endsWithOddBackslashes(line)
+                        && !(group.size() == 1 && isCommentLine(line));
+            } while (continues);
+            StringBuilder logical = new StringBuilder();
+            for (int i = 0; i < group.size(); i++) {
+                String segment = group.get(i)[0];
+                if (i > 0) {
+                    int first = 0;
+                    while (first < segment.length() && " \t\f".indexOf(segment.charAt(first)) >= 0) {
+                        first++;
+                    }
+                    segment = segment.substring(first);
+                }
+                if (i < group.size() - 1) {
+                    segment = segment.substring(0, segment.length() - 1);
+                }
+                logical.append(segment);
             }
-            String line = content.substring(start, end);
-            String terminator;
-            if (end < content.length() && content.charAt(end) == '\r'
-                    && end + 1 < content.length() && content.charAt(end + 1) == '\n') {
-                terminator = "\r\n";
-                start = end + 2;
-            } else if (end < content.length()) {
-                terminator = content.substring(end, end + 1);
-                start = end + 1;
-            } else {
-                terminator = "";
-                start = end;
-            }
+            String line = logical.toString();
             Matcher versionMatcher = versionLine.matcher(line);
             Matcher radiusMatcher = migrateRadius ? radiusLine.matcher(line) : null;
             Matcher dwellMatcher = migrateDwell ? dwellLine.matcher(line) : null;
             Matcher threadsMatcher = migrateThreads ? threadsLine.matcher(line) : null;
+            String rewritten = null;
             if (versionMatcher.matches() || bareVersionLine.matcher(line).matches()) {
                 sawVersion = true;
                 // Canonical rewrite: Properties has no inline comments, so any
                 // trailing junk would keep the stamp unparsable forever.
-                line = "config.version=" + CURRENT_CONFIG_VERSION;
+                rewritten = "config.version=" + CURRENT_CONFIG_VERSION;
             } else if (radiusMatcher != null && radiusMatcher.matches()) {
                 // All occurrences: Properties is last-wins, and rewriting every
                 // 1 keeps the effective value 2 regardless of duplicate order.
-                line = replaceValueToken(radiusMatcher, "2");
+                rewritten = replaceValueToken(radiusMatcher, "2");
             } else if (dwellMatcher != null && dwellMatcher.matches()) {
-                line = replaceValueToken(dwellMatcher, "1200");
+                rewritten = replaceValueToken(dwellMatcher, "1200");
             } else if (threadsMatcher != null && threadsMatcher.matches()) {
-                line = replaceValueToken(threadsMatcher, "auto");
+                rewritten = replaceValueToken(threadsMatcher, "auto");
             }
-            out.append(line).append(terminator);
+            if (rewritten != null) {
+                out.append(rewritten).append(group.get(group.size() - 1)[1]);
+            } else {
+                for (String[] segment : group) {
+                    out.append(segment[0]).append(segment[1]);
+                }
+            }
         }
         if (!sawVersion) {
             // Prepend rather than append: a trailing continuation backslash on
@@ -254,6 +293,27 @@ public record SuperChunkConfig(
             out.insert(0, "config.version=" + CURRENT_CONFIG_VERSION + terminator);
         }
         return out.toString();
+    }
+
+    private static boolean endsWithOddBackslashes(String line) {
+        int count = 0;
+        for (int i = line.length() - 1; i >= 0 && line.charAt(i) == '\\'; i--) {
+            count++;
+        }
+        return count % 2 == 1;
+    }
+
+    private static boolean isCommentLine(String line) {
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (c == '#' || c == '!') {
+                return true;
+            }
+            if (c != ' ' && c != '\t' && c != '\f') {
+                return false;
+            }
+        }
+        return false;
     }
 
     private static String replaceValueToken(Matcher matcher, String newValue) {
