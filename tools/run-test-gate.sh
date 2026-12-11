@@ -11,6 +11,8 @@
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
+# skipped 総数だけでは suite 間の skipped 入れ替えを検出できないため、
+# suite 別 skipped 分布も (tests, skipped) 対で固定する (q-superchunk-port-0100)。
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -47,35 +49,35 @@ for f in files:
     if name in actual_suites:
         print(f"[gate] FAIL: duplicate suite name {name}", file=sys.stderr)
         sys.exit(1)
-    actual_suites[name] = int(r.get("tests", 0))
+    actual_suites[name] = (int(r.get("tests", 0)), int(r.get("skipped", 0)))
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
 expected = {"tests": 54, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 tests 件数の固定点 (合計 54 / 16 suites)
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 54 / skipped 5 / 16 suites)
 expected_suites = {
-    "dev.superchunk.SuperChunkDiagLeadTest": 1,
-    "dev.superchunk.chunkio.AsyncAnvilIoTest": 4,
-    "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": 1,
-    "dev.superchunk.config.SuperChunkConfigTest": 2,
-    "dev.superchunk.gpu.CLProgramCacheTest": 3,
-    "dev.superchunk.gpu.K1BypassTest": 3,
-    "dev.superchunk.gpu.Mc1122BatchBenchTest": 1,
-    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": 2,
-    "dev.superchunk.gpu.Mc1122OverworldParityTest": 6,
-    "dev.superchunk.gpu.NetherEndCpuReferenceTest": 3,
-    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": 2,
-    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": 3,
-    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": 16,
-    "dev.superchunk.worldgen.EndIslandCacheTest": 2,
-    "dev.superchunk.worldgen.FastRandomTest": 1,
-    "dev.superchunk.worldgen.ThreadLocalIntCacheTest": 4,
+    "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
+    "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
+    "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
+    "dev.superchunk.config.SuperChunkConfigTest": (2, 0),
+    "dev.superchunk.gpu.CLProgramCacheTest": (3, 0),
+    "dev.superchunk.gpu.K1BypassTest": (3, 0),
+    "dev.superchunk.gpu.Mc1122BatchBenchTest": (1, 1),
+    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": (2, 2),
+    "dev.superchunk.gpu.Mc1122OverworldParityTest": (6, 0),
+    "dev.superchunk.gpu.NetherEndCpuReferenceTest": (3, 0),
+    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": (2, 2),
+    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": (3, 0),
+    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (16, 0),
+    "dev.superchunk.worldgen.EndIslandCacheTest": (2, 0),
+    "dev.superchunk.worldgen.FastRandomTest": (1, 0),
+    "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
 print(f"[gate] total: {tot} (suites={len(files)})")
 if tot != expected or actual_suites != expected_suites:
     print(f"[gate] FAIL: expected {expected} suites={len(expected_suites)}", file=sys.stderr)
     for name in sorted(set(expected_suites) | set(actual_suites)):
         if actual_suites.get(name) != expected_suites.get(name):
-            print(f"[gate]   suite {name}: expected tests={expected_suites.get(name)} actual tests={actual_suites.get(name)}", file=sys.stderr)
+            print(f"[gate]   suite {name}: expected (tests,skipped)={expected_suites.get(name)} actual (tests,skipped)={actual_suites.get(name)}", file=sys.stderr)
     sys.exit(1)
 print("[gate] PASS: 54 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF
