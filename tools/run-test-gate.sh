@@ -46,6 +46,9 @@ for f in files:
     for k in tot:
         tot[k] += int(r.get(k, 0))
     name = r.get("name")
+    if not name:
+        print(f"[gate] FAIL: missing suite name in {f}", file=sys.stderr)
+        sys.exit(1)
     if name in actual_suites:
         print(f"[gate] FAIL: duplicate suite name {name}", file=sys.stderr)
         sys.exit(1)
