@@ -39,8 +39,17 @@ Settings live in `config/superchunk.properties`, generated with defaults on firs
 ## Building & Testing
 ```bash
 ./gradlew compileJava test
-./gradlew shadowJar
+./gradlew jar reobfJar
 ```
+
+The deployable artifact is `build/libs/superchunk-1122-<version>.jar` (no classifier), produced by `jar` + `reobfJar`: the reobfuscation step rewrites MCP names to SRG names, and skipping it ships a jar that crashes at runtime with `NoSuchFieldError`/`NoSuchMethodError`. Do **not** deploy the other jars Gradle leaves in `build/libs/`:
+
+- `superchunk-1122-<version>-all.jar` (from `./gradlew shadowJar`) is **not reobfuscated** — it still carries MCP names. Never use `shadowJar` alone as the build procedure.
+- `superchunk-1122-<version>-dev.jar` is the pre-reobf (MCP-named) copy that the same `jar reobfJar` run leaves behind, for dev runs only.
+
+Do not use `./gradlew assemble` for now: it currently fails on an unregistered `reobfShadowJar` task reference (fix tracked separately). Use the explicit `jar reobfJar` procedure above.
+
+When staging a jar into a test instance, pin the exact file name **and** its sha256 — computed on the source copy right after the build, before any transfer — in the staging record, then verify the staged copy on the target matches that sha256 before launching. Recording the hash only after transfer proves nothing. Selecting by glob, by newest mtime, or by "the jar in `build/libs/`" is forbidden: stale `-all`/`-dev` jars sit next to the deployable one, and a silent mis-pick invalidates the run.
 
 ## Architecture & Roadmap
 See `../PLAN.md` for the full upstream audit, 1.12.2 portability matrix, and phased implementation plan (Phase 0–3).
