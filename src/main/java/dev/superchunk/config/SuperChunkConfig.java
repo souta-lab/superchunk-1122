@@ -247,7 +247,11 @@ public record SuperChunkConfig(
         if (!sawVersion) {
             // Prepend rather than append: a trailing continuation backslash on
             // the last line would swallow an appended line into its value.
-            out.insert(0, "config.version=" + CURRENT_CONFIG_VERSION + "\n");
+            // Match the file's first line terminator so a CRLF file does not
+            // gain a lone LF stamp line (q-superchunk-port-0122).
+            int firstLf = content.indexOf('\n');
+            String terminator = firstLf > 0 && content.charAt(firstLf - 1) == '\r' ? "\r\n" : "\n";
+            out.insert(0, "config.version=" + CURRENT_CONFIG_VERSION + terminator);
         }
         return out.toString();
     }
