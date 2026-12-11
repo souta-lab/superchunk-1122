@@ -107,7 +107,12 @@ public record SuperChunkConfig(
         }
         int valueEnd = j;
         while (valueEnd < line.length() && " \t\f".indexOf(line.charAt(valueEnd)) < 0) {
-            valueEnd++;
+            // Escape-aware (q-superchunk-port-0125): an escaped blank is
+            // part of the value (radius=\ 1 decodes to " 1", which trims
+            // to the old default), so the token must span the escape and
+            // what follows it instead of stopping at the blank and
+            // leaving a " 1" residue behind the replacement.
+            valueEnd += line.charAt(valueEnd) == '\\' && valueEnd + 1 < line.length() ? 2 : 1;
         }
         return new KeyLine(key.toString(), hasSeparator, j, valueEnd);
     }
@@ -181,7 +186,7 @@ public record SuperChunkConfig(
             byte[] raw;
             Properties props = new Properties();
             try {
-                raw = Files.readAllBytes(path);
+                raw = stripUtf8Bom(Files.readAllBytes(path));
                 // Properties.load(InputStream) decodes ISO-8859-1 and throws
                 // IllegalArgumentException (not IOException) on malformed
                 // unicode escapes; both mean "unreadable, use defaults".
@@ -212,6 +217,25 @@ public record SuperChunkConfig(
             LOGGER.warn("Failed to write default config {}: {}", path, e.getMessage());
         }
         return cfg;
+    }
+
+    /**
+     * Drop a leading UTF-8 BOM (q-superchunk-port-0125). Properties.load
+     * (ISO-8859-1) does not strip it, so an editor-saved BOM turned the
+     * first key into a different key: a stamped version-3 file read as
+     * version 0 and its explicit old-default values were migrated away.
+     * Stripping before the parse (and before migration, which rewrites
+     * from the same bytes) makes the first line count as written; a
+     * current-version file is left on disk untouched, BOM included.
+     */
+    private static byte[] stripUtf8Bom(byte[] raw) {
+        if (raw.length >= 3
+                && raw[0] == (byte) 0xEF && raw[1] == (byte) 0xBB && raw[2] == (byte) 0xBF) {
+            byte[] stripped = new byte[raw.length - 3];
+            System.arraycopy(raw, 3, stripped, 0, stripped.length);
+            return stripped;
+        }
+        return raw;
     }
 
     /** Missing or unparsable {@code config.version} counts as version 0 (legacy). */

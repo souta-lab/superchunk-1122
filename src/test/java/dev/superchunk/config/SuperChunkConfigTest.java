@@ -364,6 +364,48 @@ class SuperChunkConfigTest {
     }
 
     @Test
+    void bomAndEscapedWhitespaceValuesAreRespected(@TempDir Path tempDir) throws Exception {
+        // q-superchunk-port-0125: an editor-saved UTF-8 BOM must not turn
+        // the first key into a different key. A stamped file keeps its
+        // explicit old-default values and is left byte-identical.
+        Path bomStamped = tempDir.resolve("bom-stamped.properties");
+        byte[] bomBody = "config.version=3\nworldgen.prefetchRadius=1\ngpu.coalesceDwellMs=250\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] bomFile = new byte[bomBody.length + 3];
+        bomFile[0] = (byte) 0xEF;
+        bomFile[1] = (byte) 0xBB;
+        bomFile[2] = (byte) 0xBF;
+        System.arraycopy(bomBody, 0, bomFile, 3, bomBody.length);
+        Files.write(bomStamped, bomFile);
+        SuperChunkConfig stamped = SuperChunkConfig.loadOrCreate(bomStamped);
+        assertEquals(1, stamped.prefetchRadius());
+        assertEquals(250, stamped.gpuConfig().coalesceDwellMs());
+        assertArrayEquals(bomFile, Files.readAllBytes(bomStamped));
+
+        // A BOM legacy file migrates its first line like any other line;
+        // the rewrite drops the BOM.
+        Path bomLegacy = tempDir.resolve("bom-legacy.properties");
+        byte[] legacyBody = "worldgen.prefetchRadius=1\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] legacyFile = new byte[legacyBody.length + 3];
+        System.arraycopy(bomFile, 0, legacyFile, 0, 3);
+        System.arraycopy(legacyBody, 0, legacyFile, 3, legacyBody.length);
+        Files.write(bomLegacy, legacyFile);
+        assertEquals(2, SuperChunkConfig.loadOrCreate(bomLegacy).prefetchRadius());
+        assertEquals("config.version=3\nworldgen.prefetchRadius=2\n", Files.readString(bomLegacy));
+
+        // An escaped blank at the value head is part of the value token:
+        // radius=\ 1 decodes to " 1" and migrates without a " 1" residue.
+        Path escapedBlank = tempDir.resolve("escaped-blank.properties");
+        Files.writeString(escapedBlank, "worldgen.prefetchRadius=\\ 1\ngpu.coalesceDwellMs=\\\t250\n");
+        SuperChunkConfig migrated = SuperChunkConfig.loadOrCreate(escapedBlank);
+        assertEquals(2, migrated.prefetchRadius());
+        assertEquals(1200, migrated.gpuConfig().coalesceDwellMs());
+        assertEquals("config.version=3\nworldgen.prefetchRadius=2\ngpu.coalesceDwellMs=1200\n",
+                Files.readString(escapedBlank));
+    }
+
+    @Test
     void malformedUnicodeEscapeFallsBackToDefaults(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
         Files.writeString(cfgFile, "gpu.deviceFilter=\\u12\n");
