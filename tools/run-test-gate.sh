@@ -13,7 +13,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   55 tests / 0 failures / 0 errors / 5 skipped / 16 suites
+#   56 tests / 0 failures / 0 errors / 5 skipped / 16 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -87,8 +87,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 55, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 55 / skipped 5 / 16 suites)
+expected = {"tests": 56, "failures": 0, "errors": 0, "skipped": 5}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 56 / skipped 5 / 16 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
@@ -102,12 +102,12 @@ expected_suites = {
     "dev.superchunk.gpu.NetherEndCpuReferenceTest": (3, 0),
     "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": (2, 2),
     "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": (3, 0),
-    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (17, 0),
+    "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (18, 0),
     "dev.superchunk.worldgen.EndIslandCacheTest": (2, 0),
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 55 件、skipped True は 5 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 56 件、skipped True は 5 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.SuperChunkDiagLeadTest": {
@@ -171,6 +171,7 @@ expected_cases = {
         ("batchPrefetchSubmitsWholeRingAsOneTask()", False),
         ("cacheEvictsEldestBeyondCapacity()", False),
         ("capDropNegativeCacheSuppressesReRegistrationUntilTtlExpiry()", False),
+        ("ringScanMemoSkipsSameCentreWithinInterval()", False),
         ("coalescingAccumulatesLoneArrivalsUntilThreshold()", False),
         ("coalescingAdmissionCapBoundsInFlightPlusPending()", False),
         ("coalescingDwellExpiryFlushesBelowThreshold()", False),
@@ -211,5 +212,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 55 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
+print("[gate] PASS: 56 tests / 0 failures / 0 errors / 5 skipped / 16 suites reproduced")
 PYEOF

@@ -125,6 +125,43 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     private final ConcurrentHashMap<Long, Long> capDropNegativeUntil =
             new ConcurrentHashMap<>();
     private final AtomicLong capDropSuppressed = new AtomicLong();
+    // Ring scan memo (q-superchunk-port-0102): prefetch is called on every
+    // provideChunk RETURN and spawn preparation fires it ~10^8 times per gen
+    // run against the same centres (q-0094 radius2: 108.1M calls x 25
+    // offsets = 2,701M judgements on the server thread, GEN unfinished).
+    // Re-scanning the same centre+radius within a short interval can only
+    // discover positions freed by cap release / eviction / failure / unload,
+    // all of which tolerate <= interval delay (cap-drop negative TTL is
+    // 300ms). First scan of a centre, a radius change, and scans after the
+    // interval always run. A centre whose last scan cap-dropped positions
+    // bypasses the memo as soon as the cap has a free slot, preserving the
+    // immediate re-admission contract above. invalidate() does not clear
+    // the memo: the invalidated position is being generated synchronously
+    // by vanilla (becomes known) and neighbours' discovery state is
+    // unchanged; clearing would restore a full scan per vanilla generation.
+    // Instance field: pools are per-provider (mixin WeakHashMap), so centre
+    // keys cannot collide across dimensions. Concurrent callers may race
+    // into a duplicate scan; inFlight dedup already covers that.
+    private final long ringScanMinIntervalNanos;
+    private final ConcurrentHashMap<Long, ScanMemo> ringScanMemo = new ConcurrentHashMap<>();
+    private volatile java.util.function.LongSupplier nanoClock = System::nanoTime;
+
+    private static final class ScanMemo {
+        final long scanNanos;
+        final int radius;
+        final boolean capDropped;
+
+        ScanMemo(long scanNanos, int radius, boolean capDropped) {
+            this.scanNanos = scanNanos;
+            this.radius = radius;
+            this.capDropped = capDropped;
+        }
+    }
+
+    /** Test seam: deterministic clock for the ring scan memo. */
+    void setNanoClockForTest(java.util.function.LongSupplier clock) {
+        this.nanoClock = clock;
+    }
     private final int coalesceBatchLimit;
     private final ScheduledExecutorService dispatcher;
 
@@ -191,6 +228,8 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.coalesceCap = Math.max(1, coalesceCap);
         this.capDropNegativeNanos = Math.max(0L,
                 Long.getLong("superchunk.coalesce.capDropNegativeMs", 300L)) * 1_000_000L;
+        this.ringScanMinIntervalNanos = Math.max(0L,
+                Long.getLong("superchunk.prefetch.ringScanMinIntervalMs", 100L)) * 1_000_000L;
         this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
         ThreadFactory factory = new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
@@ -301,9 +340,20 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         if (closed) {
             return;
         }
+        long now = nanoClock.getAsLong();
+        long centerKey = key(centerX, centerZ);
+        if (ringScanMinIntervalNanos > 0) {
+            ScanMemo memo = ringScanMemo.get(centerKey);
+            if (memo != null && memo.radius == radius
+                    && now - memo.scanNanos < ringScanMinIntervalNanos
+                    && !(memo.capDropped
+                            && !(coalescingEnabled() && inFlight.size() >= coalesceCap))) {
+                SuperChunkDiag.recordRingSkipped();
+                return;
+            }
+        }
         List<int[]> fresh = new ArrayList<>();
         int ringTotal = 0, ringKnown = 0, ringCached = 0, ringInFlight = 0, ringNegative = 0;
-        long now = System.nanoTime();
         // Negative suppression only while the cap is actually full: once a
         // slot opens (flush/extraction/completion) a dropped position must
         // be re-admissible immediately, not after the TTL (existing
@@ -356,19 +406,28 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 fresh.size(), ringNegative);
         // Coalescing form (q-0074): accumulate every fresh position,
         // including a lone one, until threshold/dwell/urgent flush.
+        int capDropped = 0;
         if (coalescingEnabled()) {
-            enqueueCoalesced(fresh);
-            return;
-        }
-        // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator and at
-        // least two fresh positions, the whole list goes to the pool as ONE task.
-        // A single fresh position falls back to the per-position path.
-        if (batchGenerator != null && fresh.size() >= 2) {
+            capDropped = enqueueCoalesced(fresh);
+        } else if (batchGenerator != null && fresh.size() >= 2) {
+            // Batch form (design q-0035 §1.3-A/§1.4): with a batch generator
+            // and at least two fresh positions, the whole list goes to the
+            // pool as ONE task. A single fresh position falls back to the
+            // per-position path.
             scheduleBatch(fresh);
-            return;
+        } else {
+            for (int[] pos : fresh) {
+                schedule(pos[0], pos[1], key(pos[0], pos[1]));
+            }
         }
-        for (int[] pos : fresh) {
-            schedule(pos[0], pos[1], key(pos[0], pos[1]));
+        // Stamp only after a completed scan+dispatch: a scan that threw
+        // must not memo-suppress the retry.
+        if (ringScanMinIntervalNanos > 0) {
+            ringScanMemo.put(centerKey, new ScanMemo(now, radius, capDropped > 0));
+            if (ringScanMemo.size() > 8192) {
+                ringScanMemo.entrySet().removeIf(
+                        e -> now - e.getValue().scanNanos >= ringScanMinIntervalNanos);
+            }
         }
     }
 
@@ -411,6 +470,9 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             future.complete(chunk);
         } catch (Throwable t) {
             failures.incrementAndGet();
+            // Failure retry must not wait out the ring scan memo (q-0102):
+            // failures are rare, clearing the memo is cheap.
+            ringScanMemo.clear();
             inFlight.remove(key, future);
             future.completeExceptionally(t);
             LOGGER.error("Prefetch generation failed for chunk {},{}", x, z, t);
@@ -418,8 +480,9 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     }
 
     /** Registers fresh positions into pending; flushes at threshold. */
-    private void enqueueCoalesced(List<int[]> fresh) {
+    private int enqueueCoalesced(List<int[]> fresh) {
         boolean shouldFlush;
+        int dropped = 0;
         synchronized (pending) {
             for (int[] pos : fresh) {
                 long key = key(pos[0], pos[1]);
@@ -431,6 +494,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     // Leave the position unscheduled and negative-cache it
                     // (q-0094) so following ring scans do not re-register
                     // it until the TTL expires; then admission is retried.
+                    dropped++;
                     coalesceDroppedCap.incrementAndGet();
                     SuperChunkDiag.leadCapDropped();
                     if (capDropNegativeNanos > 0) {
@@ -461,6 +525,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         if (shouldFlush) {
             flushCoalescedAsync("threshold");
         }
+        return dropped;
     }
 
     private void dispatchDwellExpired() {
@@ -688,6 +753,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         try {
             results = batchGenerator.generate(positions);
         } catch (Throwable t) {
+            ringScanMemo.clear(); // failure retry bypasses the memo (q-0102)
             for (int i = 0; i < keys.size(); i++) {
                 failures.incrementAndGet();
                 inFlight.remove(keys.get(i), futures.get(i));

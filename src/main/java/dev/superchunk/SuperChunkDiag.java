@@ -50,6 +50,7 @@ public final class SuperChunkDiag {
     private static final AtomicLong RING_INFLIGHT = new AtomicLong();
     private static final AtomicLong RING_FRESH = new AtomicLong();
     private static final AtomicLong RING_NEGATIVE = new AtomicLong();
+    private static final AtomicLong RING_SKIPPED = new AtomicLong();
     private static final AtomicLongArray FRESH_HIST = new AtomicLongArray(65);
     private static final AtomicLong PROVIDE_CALLS = new AtomicLong();
     private static final AtomicLong PROVIDE_WAIT_SUM_US = new AtomicLong();
@@ -85,6 +86,12 @@ public final class SuperChunkDiag {
                     calls, RING_TOTAL.get(), RING_KNOWN.get(), RING_CACHED.get(),
                     RING_INFLIGHT.get(), RING_FRESH.get(), RING_NEGATIVE.get(), hist);
         }
+    }
+
+    /** Ring scan suppressed by the centre memo (q-0102); not a ring call. */
+    public static void recordRingSkipped() {
+        if (!ENABLED) return;
+        RING_SKIPPED.incrementAndGet();
     }
 
     public static void recordProvide(long waitUs, long holdUs) {
@@ -214,7 +221,8 @@ public final class SuperChunkDiag {
                         + " leadUndiscovered={} wasteEvict={} dwellThreshold={} dwellDwell={}"
                         + " dwellUrgentSingle={} dwellUrgent={} marginHit={}"
                         + " offsetLead0={} offsetLead1={} offsetLead2={}"
-                        + " pendingAtUrgent={} oldestAgeAtUrgent={}",
+                        + " pendingAtUrgent={} oldestAgeAtUrgent={}"
+                        + " ringCalls={} ringTotal={} ringSkipped={}",
                 LEAD_ENQUEUED.get(), LEAD_CAP_DROPPED.get(), LEAD_DEMANDS.get(),
                 LEAD_FLUSHES.get(), LEAD.size(),
                 hist(LEAD_HIST, 0, 8), hist(LEAD_HIST, 8, 8), hist(LEAD_HIST, 16, 8),
@@ -223,7 +231,8 @@ public final class SuperChunkDiag {
                 hist(DWELL_HIST, 24, 8), hist(MARGIN_HIST, 0, 8),
                 hist(OFFSET_LEAD_HIST, 0, 8), hist(OFFSET_LEAD_HIST, 8, 8),
                 hist(OFFSET_LEAD_HIST, 16, 8),
-                hist(PENDING_AT_URGENT, 0, 18), hist(OLDEST_AGE_AT_URGENT, 0, 8));
+                hist(PENDING_AT_URGENT, 0, 18), hist(OLDEST_AGE_AT_URGENT, 0, 8),
+                RING_CALLS.get(), RING_TOTAL.get(), RING_SKIPPED.get());
     }
 
     public static long usSince(long startNanos) {

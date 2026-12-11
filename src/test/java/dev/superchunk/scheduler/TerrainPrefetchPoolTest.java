@@ -430,6 +430,8 @@ class TerrainPrefetchPoolTest {
         // re-registered by every following ring scan (q-0084 storm:
         // capDropped=199,202 at radius2), but admission retries after TTL.
         System.setProperty("superchunk.coalesce.capDropNegativeMs", "40");
+        // Isolate the negative cache from the q-0102 ring scan memo.
+        System.setProperty("superchunk.prefetch.ringScanMinIntervalMs", "0");
         try {
             TerrainPrefetchPool.BatchGenerator<String> batch = positions -> java.util.Map.of();
             // threshold 8 / dwell 60s: pending never flushes during the test.
@@ -452,6 +454,52 @@ class TerrainPrefetchPoolTest {
             }
         } finally {
             System.clearProperty("superchunk.coalesce.capDropNegativeMs");
+            System.clearProperty("superchunk.prefetch.ringScanMinIntervalMs");
+        }
+    }
+
+    @Test
+    void ringScanMemoSkipsSameCentreWithinInterval() throws Exception {
+        // q-superchunk-port-0102: provideChunk fires prefetch ~10^8 times
+        // per gen run against the same centres; re-scanning the same
+        // centre+radius within the interval must not re-pay the known
+        // judgement, but a different centre, a radius change, and the
+        // interval expiring all scan normally. Interval 0 disables.
+        System.setProperty("superchunk.prefetch.ringScanMinIntervalMs", "100");
+        try {
+            AtomicInteger knownCalls = new AtomicInteger();
+            java.util.function.LongPredicate known = key -> {
+                knownCalls.incrementAndGet();
+                return true; // everything known: no generation, pure scan cost
+            };
+            try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(1, 16,
+                    (x, z) -> "chunk")) {
+                java.util.concurrent.atomic.AtomicLong clock =
+                        new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
+                pool.setNanoClockForTest(clock::get);
+                pool.prefetch(0, 0, 1, known);
+                assertEquals(9, knownCalls.get());
+                pool.prefetch(0, 0, 1, known); // memo skip
+                assertEquals(9, knownCalls.get());
+                pool.prefetch(5, 5, 1, known); // different centre scans
+                assertEquals(18, knownCalls.get());
+                pool.prefetch(0, 0, 2, known); // radius change scans
+                assertEquals(18 + 25, knownCalls.get());
+                pool.prefetch(0, 0, 2, known); // memo skip at new radius
+                assertEquals(43, knownCalls.get());
+                clock.addAndGet(101_000_000L); // interval expired
+                pool.prefetch(0, 0, 2, known);
+                assertEquals(43 + 25, knownCalls.get());
+            }
+            System.setProperty("superchunk.prefetch.ringScanMinIntervalMs", "0");
+            try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(1, 16,
+                    (x, z) -> "chunk")) {
+                pool.prefetch(0, 0, 1, known);
+                pool.prefetch(0, 0, 1, known); // disabled: rescans
+                assertEquals(68 + 18, knownCalls.get());
+            }
+        } finally {
+            System.clearProperty("superchunk.prefetch.ringScanMinIntervalMs");
         }
     }
 }
