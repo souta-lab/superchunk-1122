@@ -38,7 +38,10 @@ public record SuperChunkConfig(
                 true,
                 true,
                 true,
-                1,
+                // q-superchunk-port-0104: radius 1 -> 2 flip. q-0102 pair (ring-scan
+                // memo in): urgent+undiscovered 35 -> 21, GEN unchanged, ring total
+                // 356,800; cost resident 127 -> 254, wasteEvict 0 -> 18.
+                2,
                 GpuConfig.defaults()
         );
     }
@@ -113,6 +116,8 @@ public record SuperChunkConfig(
                 worldgen.threadLocalIntCache=%s
                 chunkio.async=%s
                 worldgen.prefetch=%s
+                # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104;
+                # existing config files keep their written value.
                 worldgen.prefetchRadius=%d
 
                 # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)

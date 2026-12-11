@@ -25,6 +25,8 @@ class SuperChunkConfigTest {
         // q-superchunk-port-0077: dwell default 250 -> 1200 (measured).
         assertEquals(8, reloaded.gpuConfig().coalesceThreshold());
         assertEquals(1200, reloaded.gpuConfig().coalesceDwellMs());
+        // q-superchunk-port-0104: prefetchRadius default 1 -> 2 (q-0102 pair).
+        assertEquals(2, reloaded.prefetchRadius());
     }
 
     @Test
