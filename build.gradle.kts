@@ -166,6 +166,10 @@ tasks.named<Jar>("jar") {
 tasks.named<ShadowJar>("shadowJar") {
     dependsOn(tasks.named("compileJava"))
     from(mixinRefMapFile)
+    // Match the plain jar: the deployable -all jar must carry the license
+    // texts too (shadow does not inherit jar's from() entries).
+    from(rootProject.file("LICENSE"))
+    from(rootProject.file("NOTICE"))
     // q-superchunk-port-0119: mirror the jar/reobfJar pair (RFG renames the
     // plain jar to classifier "dev" and reobfJar emits the deployable
     // no-classifier jar). The raw shadow output is MCP-named, so it gets
