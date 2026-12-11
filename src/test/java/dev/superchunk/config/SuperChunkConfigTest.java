@@ -406,6 +406,38 @@ class SuperChunkConfigTest {
     }
 
     @Test
+    void compositeBomCrlfContinuationEscapedKeysMigrateAndCrStampMatches(@TempDir Path tempDir) throws Exception {
+        // q-superchunk-port-0128: BOM + CRLF + escaped keys + continuation-split
+        // value + escaped-blank value migrate together; the rewrite drops the
+        // BOM and keeps CRLF, and a second load is byte-stable.
+        Path composite = tempDir.resolve("composite.properties");
+        byte[] body = ("config\\.version=0\r\n"
+                + "worldgen\\.prefetchRadius=\\\r\n  1\r\n"
+                + "gpu.coalesceDwellMs=\\ 250\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        byte[] file = new byte[body.length + 3];
+        file[0] = (byte) 0xEF;
+        file[1] = (byte) 0xBB;
+        file[2] = (byte) 0xBF;
+        System.arraycopy(body, 0, file, 3, body.length);
+        Files.write(composite, file);
+        SuperChunkConfig migrated = SuperChunkConfig.loadOrCreate(composite);
+        assertEquals(2, migrated.prefetchRadius());
+        assertEquals(1200, migrated.gpuConfig().coalesceDwellMs());
+        String expected = "config.version=3\r\nworldgen\\.prefetchRadius=2\r\n"
+                + "gpu.coalesceDwellMs=1200\r\n";
+        assertEquals(expected, Files.readString(composite));
+        assertEquals(migrated, SuperChunkConfig.loadOrCreate(composite));
+        assertEquals(expected, Files.readString(composite));
+
+        // A CR-only file gets a CR stamp line, not a lone LF one.
+        Path crOnly = tempDir.resolve("cr-only.properties");
+        Files.writeString(crOnly, "worldgen.prefetchRadius=1\rgpu.coalesceDwellMs=250\r");
+        assertEquals(2, SuperChunkConfig.loadOrCreate(crOnly).prefetchRadius());
+        assertEquals("config.version=3\rworldgen.prefetchRadius=2\rgpu.coalesceDwellMs=1200\r",
+                Files.readString(crOnly));
+    }
+
+    @Test
     void malformedUnicodeEscapeFallsBackToDefaults(@TempDir Path tempDir) throws Exception {
         Path cfgFile = tempDir.resolve("superchunk.properties");
         Files.writeString(cfgFile, "gpu.deviceFilter=\\u12\n");
