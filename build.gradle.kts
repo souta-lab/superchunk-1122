@@ -166,7 +166,11 @@ tasks.named<Jar>("jar") {
 tasks.named<ShadowJar>("shadowJar") {
     dependsOn(tasks.named("compileJava"))
     from(mixinRefMapFile)
-    archiveClassifier.set("all")
+    // q-superchunk-port-0119: mirror the jar/reobfJar pair (RFG renames the
+    // plain jar to classifier "dev" and reobfJar emits the deployable
+    // no-classifier jar). The raw shadow output is MCP-named, so it gets
+    // "all-dev"; reobfShadowJar below emits the deployable "all" jar.
+    archiveClassifier.set("all-dev")
     configurations.set(listOf(modEmbed))
     relocate("org.lwjgl.opencl", "dev.superchunk.shaded.org.lwjgl.opencl")
     exclude("module-info.class", "**/module-info.class")
@@ -177,12 +181,33 @@ tasks.withType<ReobfuscatedJar>().configureEach {
     extraSrgFiles.from(mixinOutSrgFile)
 }
 
-// q-superchunk-port-0026: the -all (shadow) jar must go through reobf like the
-// plain jar does, otherwise it ships with MCP names and crashes at runtime
-// with NoSuchFieldError/NoSuchMethodError (see SUPERCHUNK-REOBF-0025 §1/§2).
-// NOTE: reobfShadowJar's exact output path still needs confirmation from a
-// successful local run (Gradle daemon died under memory pressure on
-// 2026-12-09); successor lane verifies output path + constant-pool scan.
+// q-superchunk-port-0026/0119: the -all (shadow) jar must go through reobf
+// like the plain jar does, otherwise it ships with MCP names and crashes at
+// runtime with NoSuchFieldError/NoSuchMethodError (SUPERCHUNK-REOBF-0025).
+// RFG only auto-registers reobfJar for the plain jar task, so register the
+// shadow counterpart here, inheriting every mapping input lazily from
+// reobfJar (srg/csv/exceptor/recompiled-MC/reference classpath) so the two
+// can never drift. extraSrgFiles (mixin outSrg) comes from the withType
+// configureEach above, which covers this task too.
+val reobfJarTask = tasks.named<ReobfuscatedJar>("reobfJar")
+tasks.register<ReobfuscatedJar>("reobfShadowJar") {
+    group = "build"
+    description = "Reobfuscates the shadow (-all-dev) jar into the deployable -all jar."
+    dependsOn(tasks.named("shadowJar"))
+    inputJar.set(tasks.named<ShadowJar>("shadowJar").flatMap { it.archiveFile })
+    archiveClassifier.set("all")
+    mcVersion.set(reobfJarTask.flatMap { it.mcVersion })
+    srg.set(reobfJarTask.flatMap { it.srg })
+    fieldCsv.set(reobfJarTask.flatMap { it.fieldCsv })
+    methodCsv.set(reobfJarTask.flatMap { it.methodCsv })
+    exceptorCfg.set(reobfJarTask.flatMap { it.exceptorCfg })
+    recompMcJar.set(reobfJarTask.flatMap { it.recompMcJar })
+    extraSrgEntries.set(reobfJarTask.flatMap { it.extraSrgEntries })
+    referenceClasspath.from(reobfJarTask.map { it.referenceClasspath })
+}
+
+// assemble must leave both deployable (reobfuscated) jars behind, not just
+// the MCP-named -dev/-all-dev intermediates.
 tasks.named("assemble") {
-    dependsOn("reobfShadowJar")
+    dependsOn("reobfJar", "reobfShadowJar")
 }
