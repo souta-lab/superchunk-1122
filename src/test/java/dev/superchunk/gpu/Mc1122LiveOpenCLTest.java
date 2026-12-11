@@ -31,7 +31,9 @@ import java.lang.reflect.Field;
 import java.nio.DoubleBuffer;
 import java.nio.ShortBuffer;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 import java.util.Properties;
 import java.util.Random;
@@ -89,37 +91,52 @@ class Mc1122LiveOpenCLTest {
         double[] heightMap = (double[]) field(ChunkGeneratorOverworld.class, "heightMap").get(generator);
         int[] coordinates = coordinates();
         long[] vanilla = new long[CHUNKS];
-        long[] opencl = new long[CHUNKS];
-        for (int i = 0; i < CHUNKS; i++) {
-            int x = coordinates[i * 2], z = coordinates[i * 2 + 1];
-            ChunkPrimer expected = new ChunkPrimer();
-            ChunkPrimer actual = new ChunkPrimer();
-            // The public method must preserve pre-existing states in positions it leaves untouched.
-            expected.setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
-            actual.setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
+        // K=1 tryGenerate is bypassed to vanilla CPU by design (q-0073:
+        // pending < MIN_EFFICIENT_BATCH_CHUNKS=2 never dispatches), so the
+        // bridge is verified through the production batch path instead:
+        // batchPrefetchTerrain dispatches one generateBatch per group and
+        // tryGenerate consumes each precomputed slice. Coordinates are
+        // duplicate-free (fixed seed), so precomputed keys cannot collide.
+        int batchSize = 32;
+        long openclNanos = 0;
+        for (int base = 0; base < CHUNKS; base += batchSize) {
+            int n = Math.min(batchSize, CHUNKS - base);
+            ChunkPrimer[] expected = new ChunkPrimer[n];
+            double[][] expectedDensity = new double[n][];
+            List<int[]> positions = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) {
+                int x = coordinates[(base + i) * 2], z = coordinates[(base + i) * 2 + 1];
+                positions.add(new int[]{x, z});
+                expected[i] = new ChunkPrimer();
+                // The public method must preserve pre-existing states in positions it leaves untouched.
+                expected[i].setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
+                long start = System.nanoTime();
+                generator.setBlocksInChunk(x, z, expected[i]);
+                vanilla[base + i] = System.nanoTime() - start;
+                expectedDensity[i] = heightMap.clone();
+            }
             long start = System.nanoTime();
-            generator.setBlocksInChunk(x, z, expected);
-            vanilla[i] = System.nanoTime() - start;
-            double[] expectedDensity = heightMap.clone();
-            start = System.nanoTime();
-            assertTrue(OverworldGpuTerrain.tryGenerate(generator, x, z, actual), "Overworld fell back to CPU");
-            opencl[i] = System.nanoTime() - start;
-            compareDensity(expectedDensity, heightMap, type + " " + x + "," + z);
-            assertArrayEquals(FastChunkBuilder.primerData(expected), FastChunkBuilder.primerData(actual),
-                    type + " primer at " + x + "," + z);
+            assertTrue(OverworldGpuTerrain.batchPrefetchTerrain(generator, positions),
+                    "Overworld batch prefetch fell back to CPU");
+            for (int i = 0; i < n; i++) {
+                int x = positions.get(i)[0], z = positions.get(i)[1];
+                ChunkPrimer actual = new ChunkPrimer();
+                actual.setBlockState(3, 255, 7, Blocks.BEDROCK.getDefaultState());
+                assertTrue(OverworldGpuTerrain.tryGenerate(generator, x, z, actual),
+                        "Overworld precomputed slice missing at " + x + "," + z);
+                compareDensity(expectedDensity[i], heightMap, type + " " + x + "," + z);
+                assertArrayEquals(FastChunkBuilder.primerData(expected[i]), FastChunkBuilder.primerData(actual),
+                        type + " primer at " + x + "," + z);
+            }
+            openclNanos += System.nanoTime() - start;
         }
-        double coldMs = opencl[0] / 1e6;
-        int warmupChunks = 8;
-        int warmSamples = CHUNKS - warmupChunks;
-        int p50 = warmupChunks + warmSamples / 2;
-        int p95 = warmupChunks + warmSamples * 95 / 100;
-        Arrays.sort(vanilla, warmupChunks, vanilla.length);
-        Arrays.sort(opencl, warmupChunks, opencl.length);
+        Arrays.sort(vanilla);
         System.out.printf(Locale.ROOT,
-                "%s K=1: %d chunks / %d density / %d blocks, exact; vanilla p50 %.3f ms p95 %.3f ms; "
-                        + "first OpenCL %.3f ms; warm OpenCL p50 %.3f ms p95 %.3f ms%n",
-                type.getName(), CHUNKS, CHUNKS * heightMap.length, CHUNKS * PRIMER_SIZE,
-                vanilla[p50] / 1e6, vanilla[p95] / 1e6, coldMs, opencl[p50] / 1e6, opencl[p95] / 1e6);
+                "%s K=%d batches: %d chunks / %d density / %d blocks, exact; vanilla p50 %.3f ms p95 %.3f ms; "
+                        + "OpenCL batch+consume %.3f ms/chunk%n",
+                type.getName(), batchSize, CHUNKS, CHUNKS * heightMap.length, CHUNKS * PRIMER_SIZE,
+                vanilla[CHUNKS / 2] / 1e6, vanilla[CHUNKS * 95 / 100] / 1e6,
+                openclNanos / 1e6 / CHUNKS);
         generator.depthNoise = new NoiseGeneratorOctaves(new Random(SEED), 16) { };
         assertFalse(OverworldGpuTerrain.tryGenerate(generator, 0, 0, new ChunkPrimer()),
                 "replacement noise subclass must run through vanilla");
