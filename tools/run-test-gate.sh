@@ -87,8 +87,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 75, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 75 / skipped 5 / 16 suites)
+expected = {"tests": 79, "failures": 0, "errors": 0, "skipped": 5}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 79 / skipped 5 / 17 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
@@ -104,6 +104,7 @@ expected_suites = {
     "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": (3, 0),
     "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (18, 0),
     "dev.superchunk.worldgen.EndIslandCacheTest": (2, 0),
+    "dev.superchunk.worldgen.FastNoiseOctavesTest": (4, 0),
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
@@ -207,6 +208,12 @@ expected_cases = {
     "dev.superchunk.worldgen.EndIslandCacheTest": {
         ("cacheIsBounded()", False),
         ("missReturnsNullAndPutRoundTrips()", False),
+    },
+    "dev.superchunk.worldgen.FastNoiseOctavesTest": {
+        ("airSkippingSetBlocksMatchesReferenceBitForBit()", False),
+        ("matchesCpuReferenceOracleBitForBit()", False),
+        ("matchesRealVanillaNoiseGeneratorOctavesBitForBit()", False),
+        ("reusedOutputArrayIsZeroedLikeVanilla()", False),
     },
     "dev.superchunk.worldgen.FastRandomTest": {
         ("bitExactParityWithJavaUtilRandom()", False),
