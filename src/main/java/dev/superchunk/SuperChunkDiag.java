@@ -17,7 +17,7 @@ import java.util.concurrent.atomic.AtomicLongArray;
  * the periodic summary lines. Lines are single-line {@code key=value} so a
  * leg log can be reduced with grep/awk without a parser:
  * <ul>
- *   <li>{@code ringsummary calls= total= known= cached= inFlight= fresh=
+ *   <li>{@code ringsummary calls= total= known= cached= inFlight= fresh= negative=
  *       hist=f0,f1,...} — cumulative aggregate every 8192 prefetch calls.
  *       Per-event ring/provide lines are NOT emitted: spawn preparation
  *       calls provideChunk millions of times and per-event logging floods
@@ -49,6 +49,7 @@ public final class SuperChunkDiag {
     private static final AtomicLong RING_CACHED = new AtomicLong();
     private static final AtomicLong RING_INFLIGHT = new AtomicLong();
     private static final AtomicLong RING_FRESH = new AtomicLong();
+    private static final AtomicLong RING_NEGATIVE = new AtomicLong();
     private static final AtomicLongArray FRESH_HIST = new AtomicLongArray(65);
     private static final AtomicLong PROVIDE_CALLS = new AtomicLong();
     private static final AtomicLong PROVIDE_WAIT_SUM_US = new AtomicLong();
@@ -60,7 +61,7 @@ public final class SuperChunkDiag {
     private SuperChunkDiag() {
     }
 
-    public static void recordRing(int total, int known, int cached, int inFlight, int fresh) {
+    public static void recordRing(int total, int known, int cached, int inFlight, int fresh, int negative) {
         // provideChunk fires ~10^8 times per gen run (q-0073 leg): when diag
         // is off this must be a single boolean check, not atomic increments.
         if (!ENABLED) return;
@@ -69,6 +70,7 @@ public final class SuperChunkDiag {
         RING_CACHED.addAndGet(cached);
         RING_INFLIGHT.addAndGet(inFlight);
         RING_FRESH.addAndGet(fresh);
+        RING_NEGATIVE.addAndGet(negative);
         FRESH_HIST.incrementAndGet(Math.min(Math.max(fresh, 0), 64));
         long calls = RING_CALLS.incrementAndGet();
         if (ENABLED && calls % SUMMARY_EVERY == 0) {
@@ -79,9 +81,9 @@ public final class SuperChunkDiag {
                 if (i > 0) hist.append(',');
                 hist.append(FRESH_HIST.get(i));
             }
-            LOGGER.info("ringsummary calls={} total={} known={} cached={} inFlight={} fresh={} hist={}",
+            LOGGER.info("ringsummary calls={} total={} known={} cached={} inFlight={} fresh={} negative={} hist={}",
                     calls, RING_TOTAL.get(), RING_KNOWN.get(), RING_CACHED.get(),
-                    RING_INFLIGHT.get(), RING_FRESH.get(), hist);
+                    RING_INFLIGHT.get(), RING_FRESH.get(), RING_NEGATIVE.get(), hist);
         }
     }
 

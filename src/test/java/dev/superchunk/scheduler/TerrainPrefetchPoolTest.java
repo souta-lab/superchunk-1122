@@ -423,4 +423,35 @@ class TerrainPrefetchPoolTest {
         assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, true, "corner", 1));
         assertEquals(base, TerrainPrefetchPool.dwellNanosFor(base, false, "edge", 1));
     }
+
+    @Test
+    void capDropNegativeCacheSuppressesReRegistrationUntilTtlExpiry() throws Exception {
+        // q-superchunk-port-0094: cap-dropped positions must not be
+        // re-registered by every following ring scan (q-0084 storm:
+        // capDropped=199,202 at radius2), but admission retries after TTL.
+        System.setProperty("superchunk.coalesce.capDropNegativeMs", "40");
+        try {
+            TerrainPrefetchPool.BatchGenerator<String> batch = positions -> java.util.Map.of();
+            // threshold 8 / dwell 60s: pending never flushes during the test.
+            // cap 2: of the 9 ring positions 2 are admitted, 7 cap-dropped.
+            try (TerrainPrefetchPool<String> pool = new TerrainPrefetchPool<>(2, 64,
+                    (x, z) -> "single", batch, 8, 60_000, 2, 32)) {
+                pool.prefetch(0, 0, 1, null);
+                assertEquals(7, pool.coalesceDroppedCap());
+                assertEquals(0, pool.capDropSuppressed());
+                // Immediate re-scan: 2 in-flight skipped, 7 negative-suppressed,
+                // no new cap-drop attempts.
+                pool.prefetch(0, 0, 1, null);
+                assertEquals(7, pool.coalesceDroppedCap());
+                assertEquals(7, pool.capDropSuppressed());
+                // After TTL (40ms + up to 127ms jitter) admission is retried
+                // and the still-full cap drops them again.
+                Thread.sleep(300);
+                pool.prefetch(0, 0, 1, null);
+                assertEquals(14, pool.coalesceDroppedCap());
+            }
+        } finally {
+            System.clearProperty("superchunk.coalesce.capDropNegativeMs");
+        }
+    }
 }

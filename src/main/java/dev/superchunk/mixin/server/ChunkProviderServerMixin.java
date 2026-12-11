@@ -155,20 +155,13 @@ public abstract class ChunkProviderServerMixin {
         if (!superchunk$prefetchActive()) {
             return;
         }
+        Chunk chunk = null;
+        TerrainPrefetchPool<Chunk> pool = null;
+        int radius = 0;
         try {
-            Chunk chunk = cir.getReturnValue();
-            TerrainPrefetchPool<Chunk> pool = superchunk$pool();
-            if (chunk != null && pool != null) {
-                int radius = SuperChunkMod.config().prefetchRadius();
-                if (radius > 0) {
-                    pool.prefetch(x, z, radius, key -> {
-                        int px = (int) key;
-                        int pz = (int) (key >> 32);
-                        return this.loadedChunks.containsKey(key)
-                                || this.chunkLoader.isChunkGeneratedAt(px, pz);
-                    });
-                }
-            }
+            chunk = cir.getReturnValue();
+            pool = superchunk$pool();
+            radius = SuperChunkMod.config().prefetchRadius();
         } finally {
             long[] stamps = SUPERCHUNK_PROVIDE_STAMPS.get();
             SUPERCHUNK_PROVIDE_STAMPS.remove();
@@ -178,6 +171,26 @@ public abstract class ChunkProviderServerMixin {
                 SuperChunkDiag.recordProvide((stamps[1] - stamps[0]) / 1_000L,
                         SuperChunkDiag.usSince(stamps[1]));
             }
+        }
+        // Ring scan outside genLock (q-superchunk-port-0094, radius2-lite):
+        // q-0084 radius2 paid the 25-offset known/cache judgement on every
+        // provideChunk under the lock (holdSum 7.4x, GEN unfinished). The
+        // scan still runs on this (server) thread — the only thread that
+        // writes loadedChunks (vanilla provideChunk/unload and the HEAD
+        // inject above; pool workers never touch the provider or the chunk
+        // loader, they only generate under genLock) — so reading
+        // loadedChunks/chunkLoader here introduces no new concurrency, it
+        // only stops blocking worker generation behind the scan. Pool
+        // structures are concurrent/synchronised internally, and a
+        // threshold flush from enqueueCoalesced re-acquires genLock in the
+        // batch wiring as before.
+        if (chunk != null && pool != null && radius > 0) {
+            pool.prefetch(x, z, radius, key -> {
+                int px = (int) key;
+                int pz = (int) (key >> 32);
+                return this.loadedChunks.containsKey(key)
+                        || this.chunkLoader.isChunkGeneratedAt(px, pz);
+            });
         }
     }
 

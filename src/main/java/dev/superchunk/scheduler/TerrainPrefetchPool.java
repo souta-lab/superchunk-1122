@@ -110,6 +110,21 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     // Empty/other = both when offsetDwell is on. Default remains OFF.
     private final String offsetDwellMode;
     private final int coalesceCap;
+    // Cap-drop negative cache (q-superchunk-port-0094, radius2-lite): a
+    // position dropped at the admission cap is not re-registered by every
+    // subsequent ring scan. q-0084 radius2 measured capDropped=199,202 and
+    // fresh=200,008 from exactly that re-registration storm (boot cap
+    // saturation, then every provideChunk ring re-tried the dropped
+    // positions, paying known/cache judgement + leadDiscovered churn each
+    // time under genLock). Dropped positions are suppressed for a short
+    // TTL (default 300ms + up to 127ms deterministic per-key jitter so a
+    // cohort dropped in one scan does not re-try in lockstep); after
+    // expiry the next scan retries admission normally. First discovery is
+    // still recorded before the drop, so lead classification is unchanged.
+    private final long capDropNegativeNanos;
+    private final ConcurrentHashMap<Long, Long> capDropNegativeUntil =
+            new ConcurrentHashMap<>();
+    private final AtomicLong capDropSuppressed = new AtomicLong();
     private final int coalesceBatchLimit;
     private final ScheduledExecutorService dispatcher;
 
@@ -174,6 +189,8 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.offsetDwell = Boolean.getBoolean("superchunk.coalesce.offsetDwell")
                 || "edge".equals(offsetDwellMode) || "corner".equals(offsetDwellMode);
         this.coalesceCap = Math.max(1, coalesceCap);
+        this.capDropNegativeNanos = Math.max(0L,
+                Long.getLong("superchunk.coalesce.capDropNegativeMs", 300L)) * 1_000_000L;
         this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
         ThreadFactory factory = new ThreadFactory() {
             private final AtomicInteger seq = new AtomicInteger();
@@ -285,14 +302,38 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             return;
         }
         List<int[]> fresh = new ArrayList<>();
-        int ringTotal = 0, ringKnown = 0, ringCached = 0, ringInFlight = 0;
+        int ringTotal = 0, ringKnown = 0, ringCached = 0, ringInFlight = 0, ringNegative = 0;
+        long now = System.nanoTime();
+        // Negative suppression only while the cap is actually full: once a
+        // slot opens (flush/extraction/completion) a dropped position must
+        // be re-admissible immediately, not after the TTL (existing
+        // admission contract). Computed once per scan; admissions during
+        // the scan that refill the cap simply re-drop + refresh the entry.
+        boolean capFull = coalescingEnabled() && inFlight.size() >= coalesceCap;
+        // Judgement order (q-0094): cheapest, most-discriminating first.
+        // Negative (cap-dropped, TTL) and in-flight positions skip the
+        // known predicate (loadedChunks + on-disk check) and the cache
+        // lock entirely; known is only paid for true candidates. In-flight
+        // positions are no longer added to fresh: registration dropped
+        // them anyway in all three forms (coalescing skip, register()
+        // null, scheduleBatch shrink), so fresh is now exactly the
+        // newly-discovered set and the batch >=2 test counts true fresh.
         for (int[] offset : ringOffsets(radius)) {
             ringTotal++;
             int x = centerX + offset[0];
             int z = centerZ + offset[1];
             long key = key(x, z);
-            if (known != null && known.test(key)) {
-                ringKnown++;
+            Long negativeUntil = capDropNegativeUntil.get(key);
+            if (negativeUntil != null) {
+                if (capFull && now < negativeUntil) {
+                    ringNegative++;
+                    capDropSuppressed.incrementAndGet();
+                    continue;
+                }
+                capDropNegativeUntil.remove(key, negativeUntil);
+            }
+            if (inFlight.containsKey(key)) {
+                ringInFlight++;
                 continue;
             }
             synchronized (cache) {
@@ -301,19 +342,18 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                     continue;
                 }
             }
-            if (inFlight.containsKey(key)) {
-                ringInFlight++;
-            } else {
-                // Only true first discovery (q-0083): in-flight positions
-                // re-enter this loop on every provideChunk ring scan.
-                SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
+            if (known != null && known.test(key)) {
+                ringKnown++;
+                continue;
             }
+            // Only true first discovery (q-0083): in-flight and
+            // cap-dropped positions re-enter this loop on every
+            // provideChunk ring scan and must not re-record discovery.
+            SuperChunkDiag.leadDiscovered(key, offset[0] * offset[0] + offset[1] * offset[1]);
             fresh.add(new int[]{x, z, offset[0] * offset[0] + offset[1] * offset[1]});
         }
-        // fresh excludes in-flight duplicates registration will drop, so the
-        // histogram is the true newly-discovered distribution (q-0073).
         SuperChunkDiag.recordRing(ringTotal, ringKnown, ringCached, ringInFlight,
-                fresh.size() - ringInFlight);
+                fresh.size(), ringNegative);
         // Coalescing form (q-0074): accumulate every fresh position,
         // including a lone one, until threshold/dwell/urgent flush.
         if (coalescingEnabled()) {
@@ -388,16 +428,28 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
                 }
                 if (inFlight.size() >= coalesceCap) {
                     // inFlight includes pending: admission cap reached.
-                    // Leave the position unscheduled; a later prefetch
-                    // (next provideChunk ring) can reschedule it.
+                    // Leave the position unscheduled and negative-cache it
+                    // (q-0094) so following ring scans do not re-register
+                    // it until the TTL expires; then admission is retried.
                     coalesceDroppedCap.incrementAndGet();
                     SuperChunkDiag.leadCapDropped();
+                    if (capDropNegativeNanos > 0) {
+                        long jitterMs = (key ^ (key >>> 32)) & 127L;
+                        capDropNegativeUntil.put(key, System.nanoTime()
+                                + capDropNegativeNanos + jitterMs * 1_000_000L);
+                        if (capDropNegativeUntil.size() > 8192) {
+                            long purgeNow = System.nanoTime();
+                            capDropNegativeUntil.entrySet()
+                                    .removeIf(e -> purgeNow >= e.getValue());
+                        }
+                    }
                     continue;
                 }
                 CompletableFuture<T> future = register(key);
                 if (future == null) {
                     continue;
                 }
+                capDropNegativeUntil.remove(key);
                 long now = System.nanoTime();
                 int distSq = pos.length > 2 ? pos[2] : 1;
                 long dwell = dwellNanosFor(coalesceDwellNanos, offsetDwell, offsetDwellMode, distSq);
@@ -581,6 +633,11 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         return coalesceDroppedCap.get();
     }
 
+    /** Ring-scan positions suppressed by the cap-drop negative cache (q-0094). */
+    public long capDropSuppressed() {
+        return capDropSuppressed.get();
+    }
+
     /**
      * Submits all freshly registered positions as a single batch task. In-flight
      * registration, cache storage and future completion stay per-position: a
@@ -677,6 +734,7 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     /** Drops any cached or in-flight result for the position (e.g. it was generated synchronously). */
     public void invalidate(int x, int z) {
         long key = key(x, z);
+        capDropNegativeUntil.remove(key);
         synchronized (cache) {
             cache.remove(key);
         }
@@ -744,5 +802,6 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
             cache.clear();
         }
         inFlight.clear();
+        capDropNegativeUntil.clear();
     }
 }
