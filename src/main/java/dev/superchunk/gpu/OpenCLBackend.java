@@ -120,6 +120,74 @@ public final class OpenCLBackend {
             CL.create();
         } catch (IllegalStateException alreadyCreated) {
             // Bindings already alive; keep them shared across restarts/users.
+        } catch (UnsupportedOperationException lwjglyStub) {
+            // q-superchunk-port-0228: Cleanroom's LWJGLY 2.8.0 jar carries
+            // LWJGL2-era org.lwjgl.opencl.* classes whose every method throws
+            // UnsupportedOperationException ("not implemented by LWJGLY",
+            // verified by javap on the shipped lwjgly-2.8.0.jar: CL.create /
+            // CL10.clGetPlatformIDs are pure stubs). Reaching this catch means
+            // the runtime resolved those stubs, i.e. the plain jar was deployed
+            // on Cleanroom instead of the -all jar, whose shadow relocation
+            // (dev.superchunk.shaded.org.lwjgl.opencl.*) carries the real
+            // LWJGL3 bindings and never touches LWJGLY.
+            //
+            // q-superchunk-port-0228 (229): before giving up, try the
+            // create-less route around the LWJGLY namespace entirely:
+            // initialize the bundled shaded LWJGL3 bindings directly by
+            // reflection. This covers deployments where the shaded classes
+            // are present on the classpath alongside the plain classes
+            // (e.g. both jars in mods/, or a dev run). In the -all jar this
+            // branch is unreachable in practice, because there the direct
+            // CL.create() above already resolves to the shaded class.
+            if (tryInitShadedBindings()) {
+                return;
+            }
+            // No shaded bindings either: this is the plain jar on
+            // Cleanroom. Rethrow so init() degrades to CPU, but name the
+            // cause precisely in the warn line.
+            throw new IllegalStateException(
+                    "LWJGLY stub OpenCL bindings resolved (plain jar on Cleanroom?); "
+                            + "deploy the shaded -all jar so SuperChunk uses its bundled "
+                            + "LWJGL3 OpenCL bindings: " + lwjglyStub.getMessage(),
+                    lwjglyStub);
+        }
+    }
+
+    /**
+     * Initialize the shadow-relocated LWJGL3 OpenCL bindings
+     * ({@code dev.superchunk.shaded.org.lwjgl.opencl.CL}) without going
+     * through {@code org.lwjgl.opencl.CL.create()}, which Cleanroom's
+     * LWJGLY stub intercepts. Reflection is used because the shaded class
+     * does not exist on the compile classpath (it is produced by the
+     * shadow relocation at packaging time).
+     *
+     * @return true if the shaded bindings are now created (or already were)
+     */
+    private static boolean tryInitShadedBindings() {
+        final Class<?> shadedCl;
+        try {
+            shadedCl = Class.forName("dev.superchunk.shaded.org.lwjgl.opencl.CL");
+        } catch (Throwable absent) {
+            return false;
+        }
+        try {
+            shadedCl.getMethod("create").invoke(null);
+            LOGGER.info("OpenCL bindings initialized via bundled shaded LWJGL3 "
+                    + "bindings (bypassed LWJGLY stub org.lwjgl.opencl.CL).");
+            return true;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            // IllegalStateException("OpenCL has already been created.") from
+            // the shaded create() is the already-initialized case: accept it,
+            // mirroring the direct path above.
+            if (e.getCause() instanceof IllegalStateException) {
+                return true;
+            }
+            LOGGER.warn("Shaded OpenCL bindings present but create() failed: {}",
+                    e.getCause() != null ? e.getCause().toString() : e.toString());
+            return false;
+        } catch (Throwable t) {
+            LOGGER.warn("Shaded OpenCL bindings present but unusable: {}", t.toString());
+            return false;
         }
     }
 
