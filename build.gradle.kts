@@ -67,6 +67,22 @@ dependencies {
         isTransitive = false
     }
 
+    // q-superchunk-port-0215: Vulkan compute migration (design: q-0214).
+    // lwjgl-vulkan is pure Java bindings (loads the system libvulkan);
+    // lwjgl-shaderc compiles GLSL to SPIR-V at runtime and needs its
+    // natives at runtime, so it is a plain runtime dependency, not embedded
+    // for relocation (its JNI library is extracted by LWJGL itself).
+    compileOnly("org.lwjgl:lwjgl-vulkan:$lwjglVersion")
+    implementation("org.lwjgl:lwjgl-vulkan:$lwjglVersion") {
+        isTransitive = false
+    }
+    modEmbed("org.lwjgl:lwjgl-vulkan:$lwjglVersion") {
+        isTransitive = false
+    }
+    implementation("org.lwjgl:lwjgl-shaderc:$lwjglVersion") {
+        isTransitive = false
+    }
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.lwjgl:lwjgl:$lwjglVersion")
@@ -75,6 +91,8 @@ dependencies {
     // skips (false pass, gpu46 RESULT 2026-12-11). Harmless on non-Linux
     // hosts: it is just an extra jar whose natives are never loaded there.
     testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
+    // q-superchunk-port-0215: shaderc JNI natives for the Vulkan parity tests.
+    testRuntimeOnly("org.lwjgl:lwjgl-shaderc:$lwjglVersion:natives-linux")
 }
 
 val mixinRefMapFile = layout.buildDirectory.file("generated/mixin/mixins.superchunk.refmap.json")
@@ -177,6 +195,7 @@ tasks.named<ShadowJar>("shadowJar") {
     archiveClassifier.set("all-dev")
     configurations.set(listOf(modEmbed))
     relocate("org.lwjgl.opencl", "dev.superchunk.shaded.org.lwjgl.opencl")
+    relocate("org.lwjgl.vulkan", "dev.superchunk.shaded.org.lwjgl.vulkan")
     exclude("module-info.class", "**/module-info.class")
 }
 
