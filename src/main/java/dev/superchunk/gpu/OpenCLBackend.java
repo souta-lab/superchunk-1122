@@ -108,14 +108,19 @@ public final class OpenCLBackend {
     }
 
     private static void ensureBindingsLoaded() {
-        // LWJGL loads automatically unless OPENCL_EXPLICIT_INIT is set. Keep the shared
-        // bindings alive across integrated-server restarts and other OpenCL users.
+        // Do NOT probe with CL.getFunctionProvider(): its return type changed in
+        // LWJGL 3.4 (FunctionProvider -> FunctionProviderLocal), so a jar compiled
+        // against 3.4.1 throws NoSuchMethodError on the LWJGL generation Cleanroom
+        // 0.7.17 actually ships at runtime (q-superchunk-port-0222, found in the
+        // q-0212 real-machine co-load run). CL.create() has a stable signature in
+        // both generations and throws IllegalStateException when the bindings are
+        // already created (by Cleanroom or another OpenCL user), which is exactly
+        // the already-initialized case we want to accept.
         try {
-            if (CL.getFunctionProvider() != null) return;
-        } catch (IllegalStateException uninitialized) {
-            // In checked mode the getter throws before explicit initialization.
+            CL.create();
+        } catch (IllegalStateException alreadyCreated) {
+            // Bindings already alive; keep them shared across restarts/users.
         }
-        CL.create();
     }
 
     public static synchronized void shutdown() {

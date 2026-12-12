@@ -50,12 +50,17 @@ public final class FastChunkBuilder {
     private static final IBlockState AIR = Blocks.AIR.getDefaultState();
 
     // Reflective accessors, resolved once. Any failure disables the direct-pack fast path.
+    // SRG names verified against mcp_stable/39 srg-mcp.srg (FD lines for each owner class):
+    // ChunkPrimer.data=field_177860_a, BlockStateContainer.storage=field_186021_b,
+    // palette=field_186022_c, bits=field_186024_e, ExtendedBlockStorage.blockRefCount=
+    // field_76682_b, tickRefCount=field_76683_c. Production (SRG) jars use these names;
+    // dev (MCP) jars use the readable names. Both are tried, in either order.
     private static final Field PRIMER_DATA = field(ChunkPrimer.class, "data", "field_177860_a");
-    private static final Field CONTAINER_STORAGE = field(BlockStateContainer.class, "storage");
-    private static final Field CONTAINER_PALETTE = field(BlockStateContainer.class, "palette");
-    private static final Field CONTAINER_BITS = field(BlockStateContainer.class, "bits");
-    private static final Field STORAGE_BLOCK_REF_COUNT = field(ExtendedBlockStorage.class, "blockRefCount");
-    private static final Field STORAGE_TICK_REF_COUNT = field(ExtendedBlockStorage.class, "tickRefCount");
+    private static final Field CONTAINER_STORAGE = field(BlockStateContainer.class, "storage", "field_186021_b");
+    private static final Field CONTAINER_PALETTE = field(BlockStateContainer.class, "palette", "field_186022_c");
+    private static final Field CONTAINER_BITS = field(BlockStateContainer.class, "bits", "field_186024_e");
+    private static final Field STORAGE_BLOCK_REF_COUNT = field(ExtendedBlockStorage.class, "blockRefCount", "field_76682_b");
+    private static final Field STORAGE_TICK_REF_COUNT = field(ExtendedBlockStorage.class, "tickRefCount", "field_76683_c");
     private static final boolean FAST_PATH = PRIMER_DATA != null && CONTAINER_STORAGE != null
             && CONTAINER_PALETTE != null && CONTAINER_BITS != null
             && STORAGE_BLOCK_REF_COUNT != null && STORAGE_TICK_REF_COUNT != null;
@@ -76,8 +81,15 @@ public final class FastChunkBuilder {
             try {
                 f = owner.getDeclaredField(name);
             } catch (NoSuchFieldException missing) {
-                if (aliases.length == 0) throw missing;
-                f = owner.getDeclaredField(aliases[0]);
+                f = null;
+                for (String alias : aliases) {
+                    try {
+                        f = owner.getDeclaredField(alias);
+                        break;
+                    } catch (NoSuchFieldException ignored) {
+                    }
+                }
+                if (f == null) throw missing;
             }
             f.setAccessible(true);
             return f;
