@@ -36,7 +36,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(NoiseGeneratorOctaves.class)
 public abstract class NoiseGeneratorOctavesMixin {
 
-    @Inject(method = {"generateNoiseOctaves([DIIIIDDD)[D", "func_76304_a([DIIIIDDD)[D"},
+    @Inject(method = {"generateNoiseOctaves([DIIIIIIDDD)[D", "func_76304_a([DIIIIIIDDD)[D"},
             at = @At("HEAD"), remap = false, cancellable = true, require = 1, allow = 1)
     private void superchunk$generateNoiseOctavesFast(double[] out, int xOffset, int yOffset, int zOffset,
                                                      int xSize, int ySize, int zSize,
