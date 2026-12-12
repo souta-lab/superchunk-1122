@@ -4,6 +4,16 @@ High-throughput chunk generation and OpenCL GPU terrain offload for **Minecraft 
 
 Ported and adapted from [TheProKnightGamer/SuperChunk](https://github.com/TheProKnightGamer/SuperChunk) (NeoForge 1.21.1, LGPL-3.0-only) for 1.12.2's two-phase chunk generation architecture.
 
+## Measured performance (2026-12-12)
+
+Chunk generation, MinableRuns protocol (warmup 200 chunk-equivalents, 31 generates per chunk, 21 rounds × 20 chunks, paired AB ordering, base seed 20261212), measured on an OptiPlex 3060 under quiet conditions with JDK 25 against the real 1.12.2 classes:
+
+- **2.47x overall median speedup** (pooled over 2 runs / 42 rounds: vanilla 0.8291 ms/chunk vs fast 0.3361 ms/chunk)
+- **2.34x steady-state speedup** on second-half reads (pooled: vanilla 0.7681 vs fast 0.3289 ms/chunk)
+- Correctness gate passed on every run: paired-chunk world hash and RNG state match vanilla exactly (bit-exact), 21/21 paired rounds won in both runs
+
+These numbers are from the benchmark harness; in-game instance verification is in progress.
+
 ## Requirements
 - Minecraft **1.12.2** with **Cleanroom Loader** (Java 21+, LWJGL 3.4.1, MixinBooter 10.5)
 - Optional: OpenCL-capable GPU driver with `cl_khr_fp64` for bit-exact GPU terrain offload (`gpu.enabled=true` in `config/superchunk.properties`; falls back cleanly to CPU when unavailable)
