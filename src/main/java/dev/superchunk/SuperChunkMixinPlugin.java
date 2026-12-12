@@ -29,6 +29,15 @@ import java.util.Set;
  *   <li>VintageFix (Chunk.getBlockState overwrite, ChunkProviderServer chunk-map swap) and
  *   StellarCore (Chunk TE-cache / alternate-constructor hooks) were audited and have no
  *   injection-point collision with SuperChunk; no stand-down is applied for them.</li>
+ *   <li>OpenTerrainGenerator (q-superchunk-port-0220, residual R4 of q-0217; PLAN §4.1-5
+ *   names it explicitly) replaces the overworld generator and biome pipeline wholesale
+ *   with its own {@code IChunkGenerator} / biome layers when an OTG world type is in
+ *   use, and hooks world creation. SuperChunk's worldgen mixins are written against
+ *   exact vanilla generator classes and vanilla biome grids, so — compat first, per
+ *   the absolute compatibility rule — the whole worldgen mixin group stands down
+ *   when OTG is present, in every world, rather than risking interference in the
+ *   worlds OTG does not own. Chunk IO and the server prefetch pool do not touch
+ *   generator semantics and stay enabled.</li>
  * </ul>
  */
 public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
@@ -38,6 +47,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private boolean hasCubicChunks;
     private boolean hasExternalLightingMod;
     private boolean hasUniversalTweaks;
+    private boolean hasOpenTerrainGenerator;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -56,6 +66,20 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
             LOGGER.info("Detected UniversalTweaks; standing down SuperChunk chunkio mixins (writeNextIO conflict).");
+        }
+        // OpenTerrainGenerator (modid "openterraingenerator", PG85/Team OTG and
+        // its 1.12.2 forks, which keep the com.pg85.otg package). Probe several
+        // entry/core class names: the jar splits into a core and a Forge module
+        // whose exact entry class differs between releases, while the package is
+        // stable across all of them.
+        this.hasOpenTerrainGenerator =
+                isClassPresent("com.pg85.otg.OpenTerrainGenerator")
+                        || isClassPresent("com.pg85.otg.OTG")
+                        || isClassPresent("com.pg85.otg.forge.OpenTerrainGenerator")
+                        || isClassPresent("com.pg85.otg.forge.OTGPlugin")
+                        || isClassPresent("com.pg85.otg.forge.ForgeEngine");
+        if (this.hasOpenTerrainGenerator) {
+            LOGGER.info("Detected OpenTerrainGenerator; standing down SuperChunk worldgen mixins.");
         }
     }
 
@@ -76,6 +100,9 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             return false;
         }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
+            return false;
+        }
+        if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
             return false;
         }
         return true;

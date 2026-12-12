@@ -1,5 +1,6 @@
 package dev.superchunk.chunkio;
 
+import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 
@@ -10,8 +11,16 @@ import java.io.OutputStream;
  * Replaces {@link java.io.BufferedOutputStream} on chunk NBT serialization paths where lock acquisition
  * occurs thousands of times per chunk, while preserving the exact flush/chunking boundaries so the
  * compressed output bytes are bit-identical.
+ *
+ * <p>1.12.2 wiring note (q-superchunk-port-0220): this class extends
+ * {@link BufferedOutputStream} (every method of which it overrides, with its
+ * own buffer) solely so the {@code RegionFileMixin} {@code @Redirect} of the
+ * {@code new BufferedOutputStream(...)} inside
+ * {@code RegionFile.getChunkDataOutputStream} can substitute it where vanilla
+ * expects a {@code BufferedOutputStream} on the stack. The superclass buffer
+ * allocated by {@code super(out)} is never written through.
  */
-public final class PlainBufferedOutputStream extends OutputStream {
+public final class PlainBufferedOutputStream extends BufferedOutputStream {
 
     /** Matches {@link java.io.BufferedOutputStream}'s default 8 KiB buffer size. */
     public static final int SIZE = 8192;
@@ -21,6 +30,7 @@ public final class PlainBufferedOutputStream extends OutputStream {
     private int count;
 
     public PlainBufferedOutputStream(OutputStream out) {
+        super(out);
         this.out = out;
     }
 

@@ -38,6 +38,19 @@ import java.util.concurrent.atomic.AtomicLong;
  * chains are held in futures, never in an unbounded hand-off queue of runnables, and
  * callers that need completion (the IO drain) wait on the returned future, which
  * naturally throttles submission to completion rate.
+ *
+ * <p>Read side (q-superchunk-port-0220, residual R3 of q-0217 — judged, not wired):
+ * {@link #submit(Callable)} was designed for parallel chunk reads/decompression,
+ * but the only production read caller, {@code AnvilChunkLoader.loadChunk} /
+ * {@code loadChunk__Async}, is invoked synchronously (vanilla
+ * {@code ChunkProviderServer} load path) and would have to join the future
+ * immediately, so offloading gains no concurrency — it would only add a pool
+ * hop, change the declared-{@code IOException} failure shape, and move
+ * {@code RegionFile} reads off the thread vanilla's bookkeeping assumes.
+ * {@code RegionFile.getChunkDataInputStream} is {@code synchronized} (patched
+ * Minecraft sources), so concurrent reads would be safe per region file; they
+ * are simply not useful in the current call shape. Revisit if a genuinely
+ * multi-threaded load caller (e.g. a prefetch-side loader) appears.
  */
 public final class AsyncAnvilIo {
 

@@ -13,7 +13,8 @@
     "worldgen.WorldGenMinableMixin",
     "chunkio.AnvilChunkLoaderMixin",
     "server.ChunkProviderServerMixin",
-    "worldgen.NoiseGeneratorOctavesMixin"
+    "worldgen.NoiseGeneratorOctavesMixin",
+    "chunkio.RegionFileMixin"
   ],
   "client": [],
   "server": []
