@@ -12,7 +12,8 @@
     "worldgen.ChunkGeneratorOverworldMixin",
     "worldgen.WorldGenMinableMixin",
     "chunkio.AnvilChunkLoaderMixin",
-    "server.ChunkProviderServerMixin"
+    "server.ChunkProviderServerMixin",
+    "worldgen.NoiseGeneratorOctavesMixin"
   ],
   "client": [],
   "server": []
