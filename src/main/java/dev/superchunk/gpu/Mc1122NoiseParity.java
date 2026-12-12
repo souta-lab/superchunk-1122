@@ -1,6 +1,7 @@
 package dev.superchunk.gpu;
 
 import dev.superchunk.gpu.Mc1122OverworldParams.OctaveTables;
+import dev.superchunk.worldgen.FastRandom;
 import dev.superchunk.gpu.Mc1122OverworldParams.Settings;
 
 import java.io.BufferedOutputStream;
@@ -77,7 +78,9 @@ public final class Mc1122NoiseParity {
     };
 
     public static TestBatch buildTestBatch(long seed, int chunkCount) {
-        Random r = new Random(seed ^ 0x517CC1B727220A95L);
+        // Thread-confined local Random (created, consumed and discarded in this
+        // call): FastRandom is bit-identical here, see q-superchunk-port-0221.
+        Random r = new FastRandom(seed ^ 0x517CC1B727220A95L);
         int[] coords = new int[chunkCount * 2];
         float[] base = new float[chunkCount * Mc1122OverworldParams.BIOME_GRID_SIZE];
         float[] var = new float[chunkCount * Mc1122OverworldParams.BIOME_GRID_SIZE];

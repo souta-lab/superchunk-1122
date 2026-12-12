@@ -1,5 +1,7 @@
 package dev.superchunk.gpu;
 
+import dev.superchunk.worldgen.FastRandom;
+
 import java.util.Random;
 
 /**
@@ -104,7 +106,12 @@ public final class Mc1122OverworldParams {
          * minLimit(16), maxLimit(16), main(8), surfaceNoise(4 simplex), scaleNoise(10), depth(16).
          */
         public static OctaveTables fromWorldSeed(long worldSeed) {
-            Random rand = new Random(worldSeed);
+            // FastRandom wiring (q-superchunk-port-0221): this Random is created,
+            // consumed and discarded entirely inside this call on one thread, so
+            // the non-atomic LCG is safe here and bit-identical to
+            // java.util.Random (FastRandomTest). Vanilla generator-owned Random
+            // instances are deliberately NOT replaced; see the q-0221 RESULT.
+            Random rand = new FastRandom(worldSeed);
             byte[] perms = new byte[TOTAL_OCTAVES * 256];
             double[] coords = new double[TOTAL_OCTAVES * 3];
 
