@@ -20,7 +20,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   108 tests / 0 failures / 0 errors / 8 skipped / 27 suites
+#   115 tests / 0 failures / 0 errors / 8 skipped / 28 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -94,8 +94,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 108, "failures": 0, "errors": 0, "skipped": 8}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 108 / skipped 8 / 27 suites)
+expected = {"tests": 115, "failures": 0, "errors": 0, "skipped": 8}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 115 / skipped 8 / 28 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -113,6 +113,7 @@ expected_suites = {
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
     "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
     "dev.superchunk.gpu.VkOverworldParityTest": (2, 2),
+    "dev.superchunk.lithium.FluidFlowSearchTest": (7, 0),
     "dev.superchunk.lithium.LowRiskBundleTest": (4, 0),
     "dev.superchunk.lithium.PathNodeTypeCacheTest": (3, 0),
     "dev.superchunk.lithium.StateFlagCacheTest": (3, 0),
@@ -125,7 +126,7 @@ expected_suites = {
     "dev.superchunk.worldgen.MinableRunsTest": (4, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 108 件、skipped True は 8 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 115 件、skipped True は 8 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.PopulateGateContractTest": {
@@ -219,6 +220,15 @@ expected_cases = {
         ("vkOverworldParityAmplified64Chunks()", True),
         ("vkOverworldParityDefault256Chunks()", True),
     },
+    "dev.superchunk.lithium.FluidFlowSearchTest": {
+        ("adjacentHoleWinsAlone()", False),
+        ("corridorLayoutsMatchVanilla()", False),
+        ("fullyBlockedFlowsNowhere()", False),
+        ("openFieldWithNoHolesFlowsEverywhere()", False),
+        ("randomLayoutsMatchVanilla()", False),
+        ("sourceCellItselfCanBeTheHole()", False),
+        ("sourceHoleLosesToCloserHole()", False),
+    },
     "dev.superchunk.lithium.LowRiskBundleTest": {
         ("fastMathFloorMatchesMathHelper()", False),
         ("fastMathSinCosAreBitIdenticalToMathHelper()", False),
@@ -304,5 +314,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 108 tests / 0 failures / 0 errors / 8 skipped / 27 suites reproduced")
+print("[gate] PASS: 115 tests / 0 failures / 0 errors / 8 skipped / 28 suites reproduced")
 PYEOF
