@@ -11,7 +11,7 @@ package dev.superchunk.worldgen.detailsimpl.heightmap;
  */
 public interface TopHolder {
 
-    MixinHeightmapTop.Top superchunk$top();
+    Top superchunk$top();
 
-    void superchunk$setTop(MixinHeightmapTop.Top top);
+    void superchunk$setTop(Top top);
 }

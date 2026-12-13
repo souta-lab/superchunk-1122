@@ -1,5 +1,6 @@
 package dev.superchunk.worldgen.details.heightmap;
 
+import dev.superchunk.worldgen.detailsimpl.heightmap.Top;
 import dev.superchunk.worldgen.detailsimpl.heightmap.TopHolder;
 
 import net.minecraft.world.chunk.Chunk;
@@ -28,23 +29,9 @@ import org.spongepowered.asm.mixin.Unique;
 @Mixin(Chunk.class)
 public abstract class MixinHeightmapTop implements TopHolder {
 
-    /**
-     * A heightmap's highest column value, and a copy of the raw words it was read from.
-     *
-     * <p>1122-ADAPT: {@code long[] raw} (1.21 bit-packed storage words) -> {@code int[] raw}
-     * (1.12.2 {@code Chunk.heightMap} words); a record upstream, a final class here to match
-     * this port's Java 8-style sibling files.
-     */
-    public static final class Top {
-
-        public final int[] raw;
-        public final int highest;
-
-        public Top(int[] raw, int highest) {
-            this.raw = raw;
-            this.highest = highest;
-        }
-    }
+    // The Top data type lives in dev.superchunk.worldgen.detailsimpl.heightmap
+    // (integration, 2026-12-13): nested types of mixin classes cannot be
+    // loaded as regular classes at runtime.
 
     @Unique
     private Top superchunk$top;
