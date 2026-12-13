@@ -1,5 +1,7 @@
 package dev.superchunk;
 
+import dev.superchunk.config.FullSpeedLoading;
+import dev.superchunk.config.PlayerLatency;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.objectweb.asm.tree.ClassNode;
@@ -124,6 +126,14 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasOpenTerrainGenerator) {
             LOGGER.info("Detected OpenTerrainGenerator; standing down SuperChunk worldgen mixins.");
         }
+        // Distribution cluster (dist.*) boot lines, upstream-shaped: one line per enabled
+        // flag, only when ON (FullSpeedLoading/PlayerLatency.logBootLine self-guard).
+        try {
+            FullSpeedLoading.logBootLine();
+            PlayerLatency.logBootLine();
+        } catch (Throwable ignored) {
+            // Boot lines must never break mixin application.
+        }
     }
 
     @Override
@@ -135,7 +145,30 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.server."))) {
+                || mixinClassName.contains(".mixin.server.")
+                || mixinClassName.contains(".mixin.dist."))) {
+            return false;
+        }
+        // Distribution cluster (dist.*): per-feature config gates. The mixins are all
+        // @Inject/@ModifyConstant (no @Overwrite), so the competing-mod stand-down below
+        // is belt-and-braces on top of the hooks' own checked no-ops: UniversalTweaks
+        // (chunk send/save tweaks) stands the whole dist group down, CubicChunks above
+        // does the same via its chunk-storage rule. Config reads never throw out of the
+        // gate (Throwable -> apply; the hooks self-disable on their static-final flags).
+        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.dist.")) {
+            return false;
+        }
+        if (mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed")
+                && !distToggle(() -> FullSpeedLoading.ENABLED)) {
+            return false;
+        }
+        if ((mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapLatencyMetrics")
+                || mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapEntryLatencyMetrics"))
+                && !distToggle(() -> PlayerLatency.LATENCY_METRICS)) {
+            return false;
+        }
+        if (mixinClassName.contains(".mixin.dist.clientlink.")
+                && !distToggle(() -> dev.superchunk.clientlink.ClientLinkConfig.ENABLED)) {
             return false;
         }
         if (this.hasExternalLightingMod
@@ -177,6 +210,15 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+    }
+
+    /** dist.* config gate read: any trouble applying the mixin is worse than a no-op hook. */
+    private static boolean distToggle(java.util.function.BooleanSupplier flag) {
+        try {
+            return flag.getAsBoolean();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     private static boolean isClassPresent(String className) {
