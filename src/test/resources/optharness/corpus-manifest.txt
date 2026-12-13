@@ -1,0 +1,8 @@
+# SuperChunk opt-harness corpus manifest v1 -- FROZEN (superchunk-optloop-1213).
+# Do not edit: hashes pin the CPU-twin outputs for the fixed inputs below.
+# Regenerating hashes to match changed code invalidates the gate.
+# columns: id kernel seed settings chunks sha256
+C1 overworld -4172144997902289642 default 128 8566cce6bd8fc72c086cdfc4f8a8b120f2cc561b24df33d4deb585c3960b1ad3
+C2 overworld 8675309000000001 amplified 64 8e82ae9cce825085dd0e055670b4a44ac9ff33ee1e37ab84d93d0f7ee083bd42
+C3 overworld -1234567890123456789 default 128 5b81d597ca54d1d0e54e66841ff05a8f4c8db52adb15b10d7a380c0ff46e246b
+C4 overworld 424242424242424242 amplified 96 be1c4c5307f89681d7be7eb66f67b0a1ee22f529f1bcd204b441bac6820d0f27

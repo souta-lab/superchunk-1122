@@ -134,7 +134,9 @@ tasks.named<Test>("test") {
     // (and the documented deviceFilter) to the test JVM, otherwise the live
     // Vulkan tests skip and the run is a false pass. Not forced to true
     // here: GPU-less runs must keep skipping.
-    for (key in listOf("superchunk.test.requireVulkan", "superchunk.test.deviceFilter")) {
+    for (key in listOf("superchunk.test.requireVulkan", "superchunk.test.deviceFilter",
+            // superchunk-optloop-1213: optimization harness manifest/bench/gen selectors
+            "superchunk.opt.manifest", "superchunk.opt.benchCase", "superchunk.opt.genSpec")) {
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
 }
