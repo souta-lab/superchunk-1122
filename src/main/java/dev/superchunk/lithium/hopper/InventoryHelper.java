@@ -27,7 +27,7 @@ public class InventoryHelper {
         //generate loot to avoid any problems with directly accessing the inventory slots
         inventory.generateLootLithium();
         NonNullList<ItemStack> stackList = inventory.getInventoryLithium();
-        LithiumStackList lithiumStackList = new LithiumStackList(stackList, inventory.getMaxStackSize());
+        LithiumStackList lithiumStackList = new LithiumStackList(stackList, inventory.getInventoryStackLimit());
         inventory.setInventoryLithium(lithiumStackList);
         return lithiumStackList;
     }

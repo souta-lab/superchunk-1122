@@ -213,7 +213,7 @@ public class LithiumEntityCollisions {
         }
         // upstream: ChunkStatus.FULL, create=false lookup; 1.12.2 World#isChunkLoaded(x,z,false)
         // is the non-creating loaded-chunk test, then World#getChunk(int,int).
-        if (!world.isChunkLoaded(x >> 4, z >> 4, false)) {
+        if (world.getChunkProvider().getLoadedChunk(x >> 4, z >> 4) == null) {
             return null;
         }
         Chunk chunk = world.getChunk(x >> 4, z >> 4);

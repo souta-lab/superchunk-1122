@@ -49,7 +49,7 @@ public class LithiumDoubleInventory extends InventoryLargeChest implements Lithi
                     newDoubleInventory,
                     InventoryHelper.getLithiumStackList(first),
                     InventoryHelper.getLithiumStackList(second),
-                    newDoubleInventory.getMaxStackSize()
+                    newDoubleInventory.getInventoryStackLimit()
             );
             newDoubleInventory.doubleStackList = doubleStackList;
             return doubleStackList.doubleInventory;
@@ -58,7 +58,7 @@ public class LithiumDoubleInventory extends InventoryLargeChest implements Lithi
     }
 
     private LithiumDoubleInventory(LithiumInventory first, LithiumInventory second) {
-        super("", (net.minecraft.inventory.ILockableContainer) first, (net.minecraft.inventory.ILockableContainer) second);
+        super("", (net.minecraft.world.ILockableContainer) first, (net.minecraft.world.ILockableContainer) second);
         this.first = first;
         this.second = second;
     }

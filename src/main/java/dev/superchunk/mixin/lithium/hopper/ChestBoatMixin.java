@@ -34,6 +34,10 @@ import org.spongepowered.asm.mixin.Shadow;
 @Mixin(EntityMinecart.class)
 public abstract class ChestBoatMixin extends Entity {
 
+    protected ChestBoatMixin(net.minecraft.world.World world) {
+        super(world);
+    }
+
     @Shadow
     public abstract Vec3d getPositionVector();
 

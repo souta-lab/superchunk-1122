@@ -60,7 +60,7 @@ public class SectionedBlockChangeTracker {
                 for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
                     World world = trackedSections.world();
                     Chunk chunk = world.getChunkProvider().getLoadedChunk(x, z);
-                    ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getStorageArrays();
+                    ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getBlockStorageArray();
                     for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
                         if (Pos.SectionYCoord.getMinYSection(world) > y || Pos.SectionYCoord.getMaxYSectionExclusive(world) <= y) {
                             continue;
@@ -96,7 +96,7 @@ public class SectionedBlockChangeTracker {
         for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
             for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
                 Chunk chunk = world.getChunkProvider().getLoadedChunk(x, z);
-                ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getStorageArrays();
+                ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getBlockStorageArray();
                 for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
 
                     if (sectionArray == null) {
@@ -132,7 +132,7 @@ public class SectionedBlockChangeTracker {
                     //Chunk not loaded, cannot listen to all sections.
                     return;
                 }
-                ExtendedBlockStorage section = chunk.getStorageArrays()[Pos.SectionYIndex.fromSectionCoord(world, chunkSectionPos.getY())];
+                ExtendedBlockStorage section = chunk.getBlockStorageArray()[Pos.SectionYIndex.fromSectionCoord(world, chunkSectionPos.getY())];
                 BlockListeningSection blockListeningSection = (BlockListeningSection) section;
                 blockListeningSection.lithium$addToCallback(this.blockGroup, this, chunkSectionPos.asLong(), world);
             }

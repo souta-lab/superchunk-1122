@@ -24,6 +24,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(EntityMinecart.class)
 public abstract class AbstractMinecartMixin extends Entity {
 
+    protected AbstractMinecartMixin(net.minecraft.world.World world) {
+        super(world);
+    }
+
     @Shadow
     public abstract Vec3d getPositionVector();
 

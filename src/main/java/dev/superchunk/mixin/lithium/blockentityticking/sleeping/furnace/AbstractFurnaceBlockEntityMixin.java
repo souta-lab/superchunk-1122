@@ -22,7 +22,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // TODO(verify): TileEntityFurnace is the smelting base in 1.12.2; there is
 // no AbstractFurnaceBlockEntity hierarchy to split blast/smoker from.
 @Mixin(TileEntityFurnace.class)
-public abstract class AbstractFurnaceBlockEntityMixin extends TileEntityFurnace implements SleepingBlockEntity, SetChangedHandlingBlockEntity {
+public abstract class AbstractFurnaceBlockEntityMixin extends net.minecraft.tileentity.TileEntityLockable implements SleepingBlockEntity, SetChangedHandlingBlockEntity { // q-0263: extend the target's superclass (mixin AP rejects extending the target itself)
+
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract boolean isBurning();
 
     @Shadow
     private int cookTime;

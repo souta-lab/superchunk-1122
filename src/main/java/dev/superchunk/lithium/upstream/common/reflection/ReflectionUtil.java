@@ -36,11 +36,11 @@ public class ReflectionUtil {
                 return fallbackResult;
             } catch (Throwable e) {
                 final String crashedClass = clazz.getName();
-                CrashReport crashReport = CrashReport.forThrowable(e, "Lithium Class Analysis");
-                CrashReportCategory crashReportSection = crashReport.addCategory(e.getClass().toString() + " when getting declared methods.");
-                crashReportSection.setDetail("Analyzed class", crashedClass);
-                crashReportSection.setDetail("Analyzed method name", methodName);
-                crashReportSection.setDetail("Analyzed method args", methodArgs);
+                CrashReport crashReport = new CrashReport("Lithium Class Analysis", e);
+                CrashReportCategory crashReportSection = crashReport.makeCategory(e.getClass().toString() + " when getting declared methods.");
+                crashReportSection.addCrashSection("Analyzed class", crashedClass);
+                crashReportSection.addCrashSection("Analyzed method name", methodName);
+                crashReportSection.addCrashSection("Analyzed method args", methodArgs);
 
                 throw new ReportedException(crashReport);
             }

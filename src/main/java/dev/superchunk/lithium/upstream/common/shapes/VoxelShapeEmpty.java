@@ -23,7 +23,7 @@ public class VoxelShapeEmpty extends AxisAlignedBB implements VoxelShapeCaster {
         return false;
     }
 
-    @Override
+    // (no @Override: 1.12.2 AxisAlignedBB has no isEmpty())
     public boolean isEmpty() {
         return true;
     }

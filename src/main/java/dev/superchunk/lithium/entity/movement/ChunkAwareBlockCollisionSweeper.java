@@ -142,8 +142,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<AxisAligne
                     }
                     // upstream: getChunk(x, z, ChunkStatus.FULL, false) (no create);
                     // 1.12.2: isChunkLoaded(x, z, false) gates World#getChunk
-                    this.cachedChunk = this.world.isChunkLoaded(this.chunkX, this.chunkZ, false)
-                            ? this.world.getChunk(this.chunkX, this.chunkZ) : null;
+                    this.cachedChunk = this.world.getChunkProvider().getLoadedChunk(this.chunkX, this.chunkZ);
                     if (this.cachedChunk != null) {
                         this.chunkYIndex = sectionYIndex(expandMin(this.minY));
                         this.cachedChunkSection = getSection(this.cachedChunk, this.chunkYIndex);

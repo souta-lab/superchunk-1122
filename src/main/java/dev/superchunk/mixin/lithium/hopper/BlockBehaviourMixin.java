@@ -10,7 +10,7 @@ import net.minecraft.world.IBlockAccess;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
  * 1.12.2 mapping: BlockBehaviour#updateShape has no direct equivalent. The 1.12.2 shape/neighbor
@@ -23,8 +23,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(Block.class)
 public class BlockBehaviourMixin implements ShapeUpdateHandlingBlockBehaviour {
 
-    @Inject(method = "onNeighborChange", at = @At("HEAD"), require = 0)
-    private void superchunk$notifyOnShapeUpdate(IBlockAccess world, BlockPos pos, BlockPos neighborPos, CallbackInfoReturnable<Boolean> cir) {
+    // q-0263: onNeighborChange is a Forge-added method (no SRG mapping exists for
+    // it), hence remap = false; it returns void in 1.12.2, hence CallbackInfo.
+    @Inject(method = "onNeighborChange", at = @At("HEAD"), require = 0, remap = false)
+    private void superchunk$notifyOnShapeUpdate(IBlockAccess world, BlockPos pos, BlockPos neighborPos, CallbackInfo ci) {
         // upstream: this.lithium$handleShapeUpdate(world, myBlockState, myPos, posFrom, newState)
         // myBlockState/newState unavailable on this 1.12.2 hook; re-wire in the shape-update category.
         EnumFacing facing = null; // TODO(verify): derive from pos/neighborPos

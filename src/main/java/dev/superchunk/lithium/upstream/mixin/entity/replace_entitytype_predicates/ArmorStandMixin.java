@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.List;
-import java.util.function.Predicate;
+import com.google.common.base.Predicate;
 
 // 1.12.2 adaptation: ArmorStand.pushEntities() -> EntityArmorStand.collideWithNearbyEntities();
 // RIDABLE_MINECARTS -> IS_RIDEABLE_MINECART (EntityMinecart.canBeRidden() replaces
@@ -27,17 +27,20 @@ public class ArmorStandMixin {
             method = "collideWithNearbyEntities",
             at = @At(
                     value = "INVOKE",
-                    target = "Lnet/minecraft/world/World;getEntitiesInAABBexcluding(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/function/Predicate;)Ljava/util/List;"
+                    target = "Lnet/minecraft/world/World;getEntitiesInAABBexcluding(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/AxisAlignedBB;Lcom/google/common/base/Predicate;)Ljava/util/List;"
             )
     )
     private List<Entity> getMinecartsDirectly(World world, Entity excluded, AxisAlignedBB box, Predicate<? super Entity> predicate) {
         if (predicate == IS_RIDEABLE_MINECART) {
-            return (List) world.getEntitiesWithinAABB(EntityMinecart.class, box, new Predicate<EntityMinecart>() {
-                @Override
-                public boolean test(EntityMinecart e) {
-                    return e != excluded && e.canBeRidden();
+            // 1.12.2 adaptation (q-0263): no Predicate overload of getEntitiesWithinAABB
+            // with a Guava predicate for a class query here; query by class and filter.
+            java.util.List<EntityMinecart> minecarts = new java.util.ArrayList<>();
+            for (EntityMinecart e : world.getEntitiesWithinAABB(EntityMinecart.class, box)) {
+                if (e != excluded && e.canBeRidden()) {
+                    minecarts.add(e);
                 }
-            });
+            }
+            return (List) minecarts;
         }
 
         return world.getEntitiesInAABBexcluding(excluded, box, predicate);

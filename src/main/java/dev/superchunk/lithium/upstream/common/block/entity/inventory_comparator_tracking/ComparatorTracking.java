@@ -16,7 +16,7 @@ public class ComparatorTracking {
         BlockPos.MutableBlockPos searchPos = new BlockPos.MutableBlockPos();
         for (EnumFacing searchDirection : DirectionConstants.HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
-                searchPos.set(pos);
+                searchPos.setPos(pos);
                 searchPos.move(searchDirection, searchOffset);
                 IBlockState blockState = world.getBlockState(searchPos);
                 if (blockState.getBlock().hasTileEntity(blockState)) {
@@ -33,7 +33,7 @@ public class ComparatorTracking {
         BlockPos.MutableBlockPos searchPos = new BlockPos.MutableBlockPos();
         for (EnumFacing searchDirection : DirectionConstants.HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
-                searchPos.set(pos);
+                searchPos.setPos(pos);
                 searchPos.move(searchDirection, searchOffset);
                 IBlockState blockState = world.getBlockState(searchPos);
                 if (blockState.getBlock() == Blocks.UNPOWERED_COMPARATOR || blockState.getBlock() == Blocks.POWERED_COMPARATOR) {

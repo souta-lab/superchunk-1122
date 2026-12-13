@@ -10,7 +10,7 @@ public abstract class TrackedBlockStatePredicate implements Predicate<IBlockStat
     static {
         FULLY_INITIALIZED = new AtomicBoolean(false);
         if (!BlockStateFlags.ENABLED) { //classload the BlockStateFlags class which initializes the content of ALL_FLAGS
-            org.slf4j.LoggerFactory.getLogger("SuperChunk-Lithium").info("Lithium Cached IBlockState Flags are disabled!");
+            org.apache.logging.log4j.LogManager.getLogger("SuperChunk-Lithium").info("Lithium Cached IBlockState Flags are disabled!");
         }
     }
 

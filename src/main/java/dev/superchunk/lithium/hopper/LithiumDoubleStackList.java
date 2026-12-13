@@ -3,6 +3,7 @@
 package dev.superchunk.lithium.hopper;
 
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
+import dev.superchunk.mixin.lithium.hopper.CompoundContainerAccessor;
 import net.minecraft.inventory.InventoryLargeChest;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;

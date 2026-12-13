@@ -22,8 +22,8 @@ public class BlockSearch {
                 int minSectionYIndex = Pos.SectionYIndex.fromBlockCoord(levelReader, searchBox.min().getY());
                 int maxSectionYIndex = Pos.SectionYIndex.fromBlockCoord(levelReader, searchBox.max().getY());
                 for (int sectionYIndex = minSectionYIndex; sectionYIndex <= maxSectionYIndex; sectionYIndex++) {
-                    if (chunk != null && sectionYIndex >= 0 && sectionYIndex < chunk.getStorageArrays().length) {
-                        ExtendedBlockStorage section = chunk.getStorageArrays()[sectionYIndex];
+                    if (chunk != null && sectionYIndex >= 0 && sectionYIndex < chunk.getBlockStorageArray().length) {
+                        ExtendedBlockStorage section = chunk.getBlockStorageArray()[sectionYIndex];
                         // 1.12.2 adaptation (q-0263): ExtendedBlockStorage has no palette
                         // summary, so maybeHas cannot be answered cheaply; conservatively
                         // treat every non-empty section as matching (never a false negative).

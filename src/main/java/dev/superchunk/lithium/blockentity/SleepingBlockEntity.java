@@ -4,7 +4,7 @@ package dev.superchunk.lithium.blockentity;
 import dev.superchunk.mixin.lithium.blockentityticking.sleeping.WrappedBlockEntityTickInvokerAccessor;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
-import net.minecraft.world.chunk.ITickable;
+import net.minecraft.util.ITickable;
 
 // 1.21->1.12.2 readaptation (see category brief):
 //  - TickingBlockEntity delegate  -> Runnable (the TileEntity's update())

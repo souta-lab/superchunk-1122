@@ -20,7 +20,19 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // world.getBlockState(pos).getBlock() == getBlockType(), and refreshed on
 // setWorld RETURN. Field kept to mirror upstream shape.
 @Mixin(TileEntity.class)
-public abstract class BlockEntityMixin extends TileEntity implements SupportCache {
+public abstract class BlockEntityMixin implements SupportCache {
+
+    // q-0263: the mixin AP rejects a mixin extending its own target, and TileEntity
+    // has no intermediate superclass to extend instead; the three TileEntity methods
+    // used below are therefore declared as @Shadow.
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract World getWorld();
+
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract net.minecraft.util.math.BlockPos getPos();
+
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract net.minecraft.block.Block getBlockType();
 
     @Unique
     private boolean supportTestResult;

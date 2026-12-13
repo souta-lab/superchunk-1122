@@ -31,17 +31,26 @@ public class CompactSineLUT {
     private static final int[] SINE_TABLE_INT = new int[16384 + 1];
     private static final float SINE_TABLE_MIDPOINT;
 
+    // 1.12.2 adaptation (q-0263): MathHelper's sine table is private in 1.12.2 (SIN_TABLE);
+    // rebuild it with the exact vanilla formula ((float) sin(i * 2pi / 65536)) so the values
+    // stay bit-for-bit identical to MathHelper.sin/cos.
+    private static final float[] VANILLA_SIN = new float[65536];
+
     static {
-        // Copy the sine table, covering to raw int bits
-        for (int i = 0; i < SINE_TABLE_INT.length; i++) {
-            SINE_TABLE_INT[i] = Float.floatToRawIntBits(MathHelper.SIN[i]);
+        for (int i = 0; i < VANILLA_SIN.length; i++) {
+            VANILLA_SIN[i] = (float) Math.sin((double) i * Math.PI * 2.0D / 65536.0D);
         }
 
-        SINE_TABLE_MIDPOINT = MathHelper.SIN[MathHelper.SIN.length / 2];
+        // Copy the sine table, covering to raw int bits
+        for (int i = 0; i < SINE_TABLE_INT.length; i++) {
+            SINE_TABLE_INT[i] = Float.floatToRawIntBits(VANILLA_SIN[i]);
+        }
+
+        SINE_TABLE_MIDPOINT = VANILLA_SIN[VANILLA_SIN.length / 2];
 
         // Test that the lookup table is correct during runtime
-        for (int i = 0; i < MathHelper.SIN.length; i++) {
-            float expected = MathHelper.SIN[i];
+        for (int i = 0; i < VANILLA_SIN.length; i++) {
+            float expected = VANILLA_SIN[i];
             float value = lookup(i);
 
             if (expected != value) {

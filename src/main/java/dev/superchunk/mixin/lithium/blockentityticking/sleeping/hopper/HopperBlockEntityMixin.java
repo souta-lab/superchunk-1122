@@ -21,13 +21,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // TODO(verify): ordinal/RETURN point in update() corresponding to upstream
 // tryMoveItems RETURN ordinal 2; wake-on-setTransferCooldown HEAD preserved.
 @Mixin(TileEntityHopper.class)
-public class HopperBlockEntityMixin extends TileEntityHopper implements SleepingBlockEntity {
+public abstract class HopperBlockEntityMixin extends net.minecraft.tileentity.TileEntityLockableLoot implements SleepingBlockEntity { // q-0263: extend the target's superclass (mixin AP rejects extending the target itself)
 
     @Shadow
     private long tickedGameTime;
 
     @Shadow
-    private abstract boolean isOnTransferCooldown();
+    abstract boolean isOnTransferCooldown();
 
     private WrappedBlockEntityTickInvokerAccessor tickWrapper = null;
     private Runnable sleepingTicker = null;

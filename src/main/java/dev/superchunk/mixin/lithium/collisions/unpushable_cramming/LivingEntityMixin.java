@@ -87,9 +87,9 @@ public abstract class LivingEntityMixin extends Entity {
         // 1.12.2 equivalent storage is Chunk#entityLists (ClassInheritanceMultiMap
         // per section-Y of the entity's chunk); no caching section exists to
         // notify. TODO(verify): Chunk#entityLists-backed visibility update.
-        if (!this.world.isChunkLoaded(
+        if (this.world.getChunkProvider().getLoadedChunk(
                 net.minecraft.util.math.MathHelper.floor(this.posX) >> 4,
-                net.minecraft.util.math.MathHelper.floor(this.posZ) >> 4, false)) {
+                net.minecraft.util.math.MathHelper.floor(this.posZ) >> 4) == null) {
             this.lithium$updateClimbingMobCachingSectionOnChange = false;
         }
     }

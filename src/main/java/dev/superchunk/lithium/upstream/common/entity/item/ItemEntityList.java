@@ -21,13 +21,17 @@ public class ItemEntityList extends AbstractList<EntityItem> implements ChangeSu
     private static final Hash.Strategy<ItemStack> STRATEGY = new Hash.Strategy<>() {
         @Override
         public int hashCode(ItemStack itemStack) {
-            return HashCommon.mix(ItemStack.hashItemAndComponents(itemStack));
+            // 1.12.2 adaptation (q-0263): no item components; identity is item + damage + NBT.
+            int hash = itemStack.getItem().hashCode();
+            hash = hash * 31 + itemStack.getMetadata();
+            hash = hash * 31 + (itemStack.getTagCompound() == null ? 0 : itemStack.getTagCompound().hashCode());
+            return HashCommon.mix(hash);
         }
 
         @Override
         public boolean equals(ItemStack itemStack, ItemStack otherItemStack) {
             return itemStack == otherItemStack ||
-                    itemStack != null && otherItemStack != null && ItemStack.isSameItemSameComponents(itemStack, otherItemStack);
+                    itemStack != null && otherItemStack != null && ItemStack.areItemsEqual(itemStack, otherItemStack) && ItemStack.areItemStackTagsEqual(itemStack, otherItemStack);
         }
     };
 

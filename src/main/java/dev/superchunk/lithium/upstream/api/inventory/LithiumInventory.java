@@ -55,7 +55,7 @@ public interface LithiumInventory extends IInventory {
         // The ContainerEntity (chest vehicle) branch has no 1.12.2 counterpart: chest minecarts
         // do not carry loot tables in 1.12.2, so it is dropped.
         if (this instanceof TileEntityLockableLoot) {
-            ((TileEntityLockableLoot) this).unpackLootTable(null);
+            ((TileEntityLockableLoot) this).fillWithLoot(null);
         }
     }
 }

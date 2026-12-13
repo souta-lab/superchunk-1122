@@ -1,6 +1,5 @@
 package dev.superchunk.lithium.upstream.common.entity.item;
 
-import dev.superchunk.lithium.upstream.mixin.util.accessors.ItemEntityAccessor;
 import dev.superchunk.lithium.upstream.common.util.AbortableIterationConsumer;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
@@ -65,8 +64,12 @@ public class ItemEntityLazyIterationConsumer implements AbortableIterationConsum
      */
     private static int predictReceivedItemCount(EntityItem thisEntity, ItemStack thisStack, int adjustedStackCount, EntityItem otherEntity) {
         ItemStack otherStack;
-        if (Objects.equals(((ItemEntityAccessor) thisEntity).lithium$getOwner(), ((ItemEntityAccessor) otherEntity).lithium$getOwner())
-                && EntityItem.areMergable(thisStack, otherStack = otherEntity.getItem())) {
+        // 1.12.2 adaptation (q-0263): EntityItem.getOwner() is public in 1.12.2 (the
+        // ItemEntityAccessor is DETACHED), and areMergable does not exist; the mergeability
+        // test is items+tags equal and either stack not full, mirroring 1.12.2 merge logic.
+        if (Objects.equals(thisEntity.getOwner(), otherEntity.getOwner())
+                && ItemStack.areItemsEqual(thisStack, otherStack = otherEntity.getItem())
+                && ItemStack.areItemStackTagsEqual(thisStack, otherStack)) {
             if (otherStack.getCount() < adjustedStackCount) {
                     return getTransferAmount(thisStack.getMaxStackSize(), adjustedStackCount, otherStack.getCount());
 //                return otherStack.getCount(); //This would make sense, but vanilla actually limits the transfer to 64 items.

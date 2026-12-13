@@ -81,8 +81,18 @@ public class FixedChunkAccessSectionBitBuffer {
         return dx * this.zLength + dz;
     }
 
+    // 1.12.2 adaptation (q-0263): ChunkPos has no getX/getZ(long) in 1.12.2; decode the
+    // asLong(int, int) packing (x in the low 32 bits, z in the high 32 bits) directly.
+    private static int chunkPosX(long packed) {
+        return (int) packed;
+    }
+
+    private static int chunkPosZ(long packed) {
+        return (int) (packed >> 32);
+    }
+
     public int getChunkIndex(long chunkPos) {
-        return this.getChunkIndex(ChunkPos.getX(chunkPos), ChunkPos.getZ(chunkPos));
+        return this.getChunkIndex(chunkPosX(chunkPos), chunkPosZ(chunkPos));
     }
 
     public Chunk getChunkAccess(long chunkPos){
@@ -90,7 +100,7 @@ public class FixedChunkAccessSectionBitBuffer {
     }
 
     public Chunk getChunkAccess(BlockPos blockPos){
-        return this.getChunkAccess(ChunkPos.asLong(blockPos));
+        return this.getChunkAccess(ChunkPos.asLong(blockPos.getX() >> 4, blockPos.getZ() >> 4));
     }
 
     public void setChunkAccess(long chunkPos, Chunk chunkAccess) {
@@ -98,7 +108,7 @@ public class FixedChunkAccessSectionBitBuffer {
     }
 
     public void setChunkAccess(BlockPos blockPos, Chunk chunkAccess) {
-        this.setChunkAccess(ChunkPos.asLong(blockPos), chunkAccess);
+        this.setChunkAccess(ChunkPos.asLong(blockPos.getX() >> 4, blockPos.getZ() >> 4), chunkAccess);
     }
 
     public boolean hasNoTrueChunkSections(){
@@ -139,6 +149,21 @@ public class FixedChunkAccessSectionBitBuffer {
             public boolean hasNext(){
                 return x <= xMax;
             }
+
+            @Override
+            public Long next() {
+                return this.nextLong();
+            }
+
+            @Override
+            public int skip(int n) {
+                int skipped = 0;
+                while (skipped < n && this.hasNext()) {
+                    this.nextLong();
+                    skipped++;
+                }
+                return skipped;
+            }
         };
     }
 
@@ -165,6 +190,21 @@ public class FixedChunkAccessSectionBitBuffer {
             @Override
             public boolean hasNext(){
                 return y < yLimit;
+            }
+
+            @Override
+            public Integer next() {
+                return this.nextInt();
+            }
+
+            @Override
+            public int skip(int n) {
+                int skipped = 0;
+                while (skipped < n && this.hasNext()) {
+                    this.nextInt();
+                    skipped++;
+                }
+                return skipped;
             }
         };
     }

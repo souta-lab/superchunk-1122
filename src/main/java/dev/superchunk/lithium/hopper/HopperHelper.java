@@ -139,7 +139,7 @@ public class HopperHelper {
     }
 
     public static void updateHopperOnUpdateSuppression(World world, BlockPos pos, int flags, Chunk worldChunk, boolean stateChange) {
-        if ((flags & Block.UPDATE_NEIGHBORS) == 0 && stateChange) {
+        if ((flags & 1) == 0 && stateChange) { // 1.12.2 adaptation (q-0263): flag bit 1 == 1.21 Block.UPDATE_NEIGHBORS
             //No block updates were sent. We need to update nearby hoppers to avoid outdated inventory caches being used.
             // TODO(verify): upstream used WorldHelper.areNeighborsWithinSameChunk + BlockEntityGetter.
             // 1.12.2: Chunk#getTileEntityMap() when the world chunk is known, else World#getTileEntity.

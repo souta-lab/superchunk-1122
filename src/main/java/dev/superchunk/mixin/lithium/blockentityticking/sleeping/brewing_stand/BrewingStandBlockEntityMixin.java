@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // 1.12.2 addition: HEAD guard lithium$shouldSkipTick() replaces the
 // upstream wrapper swap; brewing checkSleep preserved at HEAD.
 @Mixin(TileEntityBrewingStand.class)
-public class BrewingStandBlockEntityMixin extends TileEntityBrewingStand implements SleepingBlockEntity, SetChangedHandlingBlockEntity {
+public abstract class BrewingStandBlockEntityMixin extends net.minecraft.tileentity.TileEntityLockable implements SleepingBlockEntity, SetChangedHandlingBlockEntity { // q-0263: extend the target's superclass; the mixin AP rejects a mixin extending its own target (same pattern as the 0246 MobMixin fix)
 
     @Shadow
     private int brewTime;

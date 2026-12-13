@@ -44,7 +44,7 @@ public final class BlockCache {
         if (this.isTracking()) {
             throw new IllegalStateException("Cannot init cache that is already initialized!");
         }
-        this.tracker = SectionedBlockChangeTracker.registerAt(entity.level(), entity.getEntityBoundingBox(), BlockStateFlags.ANY);
+        this.tracker = SectionedBlockChangeTracker.registerAt(entity.world, entity.getEntityBoundingBox(), BlockStateFlags.ANY);
         this.initDelay = 0;
         this.resetCachedInfo();
     }

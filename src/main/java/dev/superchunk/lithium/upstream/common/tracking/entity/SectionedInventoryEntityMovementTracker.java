@@ -2,4 +2,8 @@
 package dev.superchunk.lithium.upstream.common.tracking.entity;
 
 public class SectionedInventoryEntityMovementTracker<S> {
+
+    // q-0263 stub: see SectionedItemEntityMovementTracker.
+    public void listenToEntityMovementOnce(SectionedEntityMovementListener listener) {
+    }
 }

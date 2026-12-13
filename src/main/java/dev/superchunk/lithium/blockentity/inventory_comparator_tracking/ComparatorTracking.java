@@ -27,9 +27,9 @@ public class ComparatorTracking {
         for (EnumFacing searchDirection : HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
                 BlockPos searchPos = new BlockPos(
-                        pos.getX() + searchDirection.getFrontX() * searchOffset,
-                        pos.getY() + searchDirection.getFrontY() * searchOffset,
-                        pos.getZ() + searchDirection.getFrontZ() * searchOffset);
+                        pos.getX() + searchDirection.getXOffset() * searchOffset,
+                        pos.getY() + searchDirection.getYOffset() * searchOffset,
+                        pos.getZ() + searchDirection.getZOffset() * searchOffset);
                 IBlockState blockState = world.getBlockState(searchPos);
                 if (blockState.getBlock().hasTileEntity(blockState)) {
                     TileEntity blockEntity = lithium$getLoadedExistingBlockEntity(world, searchPos);
@@ -45,9 +45,9 @@ public class ComparatorTracking {
         for (EnumFacing searchDirection : HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
                 BlockPos searchPos = new BlockPos(
-                        pos.getX() + searchDirection.getFrontX() * searchOffset,
-                        pos.getY() + searchDirection.getFrontY() * searchOffset,
-                        pos.getZ() + searchDirection.getFrontZ() * searchOffset);
+                        pos.getX() + searchDirection.getXOffset() * searchOffset,
+                        pos.getY() + searchDirection.getYOffset() * searchOffset,
+                        pos.getZ() + searchDirection.getZOffset() * searchOffset);
                 IBlockState blockState = world.getBlockState(searchPos);
                 Block block = blockState.getBlock();
                 // 1.21 Blocks.COMPARATOR -> 1.12.2 UNPOWERED/POWERED_COMPARATOR.

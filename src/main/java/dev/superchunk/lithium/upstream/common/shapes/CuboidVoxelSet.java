@@ -30,11 +30,11 @@ public class CuboidVoxelSet {
     }
 
     public int firstFull(EnumFacing.Axis axis) {
-        return axis.choose(this.minX, this.minY, this.minZ);
+        return (axis == net.minecraft.util.EnumFacing.Axis.X ? this.minX : axis == net.minecraft.util.EnumFacing.Axis.Y ? this.minY : this.minZ);
     }
 
     public int lastFull(EnumFacing.Axis axis) {
-        return axis.choose(this.maxX, this.maxY, this.maxZ);
+        return (axis == net.minecraft.util.EnumFacing.Axis.X ? this.maxX : axis == net.minecraft.util.EnumFacing.Axis.Y ? this.maxY : this.maxZ);
     }
 
     public boolean isEmpty() {
