@@ -15,7 +15,9 @@ class K1BypassTest {
         assertTrue(OverworldGpuTerrain.shouldBypassK1(1));
         assertFalse(OverworldGpuTerrain.shouldBypassK1(
                 GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS));
-        assertFalse(OverworldGpuTerrain.shouldBypassK1(32));
+        // q-0237 recalibration: MIN_EFFICIENT is now 128 (VK-measured), so a
+        // mid-size batch like 32 must bypass to CPU, not dispatch to GPU.
+        assertTrue(OverworldGpuTerrain.shouldBypassK1(32));
     }
 
     @Test

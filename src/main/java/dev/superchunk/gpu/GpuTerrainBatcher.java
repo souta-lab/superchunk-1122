@@ -21,18 +21,27 @@ public final class GpuTerrainBatcher implements AutoCloseable {
     private static final Logger LOGGER = VkComputeBackend.LOGGER;
 
     /**
-     * Batch-size thresholds measured 2026-12-05 on Intel UHD Graphics 630 / OpenCL 3.0 NEO
-     * (driver 24.35.030872), PC live run {@code ~/junit-direct7.log} (q-superchunk-port-0012):
-     * per-chunk p50 was 2.442 ms at K=1 against vanilla 1.710 ms/chunk, first beat vanilla at
-     * K=2 (1.155 ms), and bottomed out at K=32 (0.187 ms). A GPU batch smaller than
-     * {@link #MIN_EFFICIENT_BATCH_CHUNKS} loses to the CPU path on that device; batching
-     * callers should accumulate up to {@link #OPTIMAL_BATCH_CHUNKS}. Full table:
-     * docs/SUPERCHUNK-PHASE2B-GPU7-PC-2026-12-05.md. (Measured on the retired
-     * OpenCL path; the Vulkan path inherits the thresholds until it is
-     * re-measured — the batching shape, not the device, dominates them.)
+     * Batch-size thresholds re-measured for the Vulkan path on 2026-12-13
+     * (q-superchunk-port-0237) on AMD Radeon RX 6400 (RADV NAVI24, fp64),
+     * PC live run {@code VkBatchSteadyBenchTest} (seed -4172144997902289642,
+     * vanillaDefault settings, GPU median of 5 reps, CPU median of 3 reps,
+     * program cache warm after the q-0237 cache-eviction fix in
+     * {@link OverworldVkTerrain}; full table in
+     * {@code ~/workspace/night-queue/superchunk-vkperf237-1213/RESULT-2026-12-13.md}):
+     * per-chunk GPU time fell monotonically from 6.214 ms at K=1 to its
+     * measured-range minimum 1.546 ms at K=128, while the CPU reference cost
+     * 1.119 ms/chunk at K=128 (marginal GPU cost K=64-&gt;128 was
+     * 1.45 ms/chunk, above the CPU marginal 1.12 ms/chunk). So on this device
+     * the Vulkan path does not beat the CPU path at any K in 1..128; both
+     * constants are set to the measured-range edge (128), the least-bad
+     * batch, so callers accumulate as far as the measured range supports
+     * instead of dispatching small batches that lose by up to 5.5x per chunk
+     * (K=1 vs K=128). The previous values (2 / 32) came from the retired
+     * OpenCL path on Intel UHD Graphics 630 (2026-12-05, q-0012) and do not
+     * transfer to the Vulkan kernels.
      */
-    public static final int MIN_EFFICIENT_BATCH_CHUNKS = 2;
-    public static final int OPTIMAL_BATCH_CHUNKS = 32;
+    public static final int MIN_EFFICIENT_BATCH_CHUNKS = 128;
+    public static final int OPTIMAL_BATCH_CHUNKS = 128;
 
     private final OctaveTables tables;
     private final Settings settings;

@@ -21,7 +21,9 @@ public record GpuConfig(
         // measured SLOWER than vanilla (2.442 ms vs 1.710 ms per chunk, UHD 630 /
         // NEO, 2026-12-05, q-superchunk-port-0012). GPU wins only for batches of
         // >= GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS; batchLimit defaults to
-        // the measured optimum GpuTerrainBatcher.OPTIMAL_BATCH_CHUNKS (32).
+        // the measured optimum GpuTerrainBatcher.OPTIMAL_BATCH_CHUNKS
+        // (128 since the VK re-measurement q-superchunk-port-0237, 2026-12-13;
+        // was 32 from the retired OpenCL/UHD 630 measurement).
         // Accumulating coalescing (q-superchunk-port-0074): fresh prefetch
         // positions accumulate in TerrainPrefetchPool pending until
         // coalesceThreshold (8) or coalesceDwellMs (1200) oldest-wait, then
@@ -37,6 +39,6 @@ public record GpuConfig(
         // gave K median 8 (threshold-trigger dominated, 82/147),
         // B=0.676ms/chunk, GEN 32.823s vs CPU 34.676s (-1.853s, third
         // consecutive GEN<CPU pair), urgent-single 15 -> 18 only.
-        return new GpuConfig(false, FpMode.FP64, "", 32, 500, 8, 1200, 64);
+        return new GpuConfig(false, FpMode.FP64, "", 128, 500, 8, 1200, 64);
     }
 }

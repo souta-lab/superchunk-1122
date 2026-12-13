@@ -40,21 +40,31 @@ public final class OverworldVkTerrain {
     private OverworldVkTerrain() {
     }
 
-    private static VkComputeProgram heightmapProgram() {
+    // q-superchunk-port-0237: the two lazy getters must not evict each other.
+    // Previously each getter called closePrograms() when its own program was
+    // null, which destroyed the sibling program, so every generateBatch call
+    // recompiled both GLSL programs with shaderc (~190 ms measured on
+    // RX 6400) regardless of batch size. Now a device change closes both,
+    // and each getter compiles only its own missing program.
+    private static void ensureDevice() {
         org.lwjgl.vulkan.VkDevice device = VkComputeBackend.getDevice();
-        if (heightmapProgram == null || cachedDevice != device) {
+        if (cachedDevice != device) {
             closePrograms();
             cachedDevice = device;
+        }
+    }
+
+    private static VkComputeProgram heightmapProgram() {
+        ensureDevice();
+        if (heightmapProgram == null) {
             heightmapProgram = VkComputeProgram.compile(VkKernelSource.loadHeightmapProgramSource(), 8);
         }
         return heightmapProgram;
     }
 
     private static VkComputeProgram blocksProgram() {
-        org.lwjgl.vulkan.VkDevice device = VkComputeBackend.getDevice();
-        if (blocksProgram == null || cachedDevice != device) {
-            closePrograms();
-            cachedDevice = device;
+        ensureDevice();
+        if (blocksProgram == null) {
             blocksProgram = VkComputeProgram.compile(VkKernelSource.loadBlocksProgramSource(), 3);
         }
         return blocksProgram;
