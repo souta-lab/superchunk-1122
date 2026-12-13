@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking;
 
-import dev.superchunk.lithium.upstream.common.hopper.LithiumStackList;
+import dev.superchunk.lithium.hopper.LithiumStackList;
 
 public interface InventoryChangeTracker extends InventoryChangeEmitter {
     default void listenForContentChangesOnce(LithiumStackList stackList, InventoryChangeListener inventoryChangeListener) {

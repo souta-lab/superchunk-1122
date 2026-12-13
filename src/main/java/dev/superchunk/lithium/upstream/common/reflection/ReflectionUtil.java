@@ -1,14 +1,13 @@
 package dev.superchunk.lithium.upstream.common.reflection;
 
 import dev.superchunk.lithium.upstream.common.services.PlatformMappingInformation;
-import net.minecraft.CrashReport;
-import net.minecraft.CrashReportCategory;
-import net.minecraft.ReportedException;
+import net.minecraft.crash.CrashReport;
+import net.minecraft.crash.CrashReportCategory;
+import net.minecraft.util.ReportedException;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.entity.Entity;
 import net.minecraft.world.World;
 import net.minecraft.block.Block;
-import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.block.state.IBlockState;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -52,7 +51,11 @@ public class ReflectionUtil {
     //How to find the remapped methods:
     //1) Run in the debugger: System.out.println(FabricLoader.getInstance().getMappingResolver().getNamespaceData("intermediary").methodNames)
     //2) Ctrl+F for the method name, in this case "onEntityCollision". Make sure to find the correct one.
-    private static final String REMAPPED_ON_ENTITY_COLLISION = PlatformMappingInformation.INSTANCE.mapMethodName("intermediary", "net.minecraft.class_4970", "method_9548", "(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_1297;)V", "entityInside");
+    // 1.12.2 adaptation (q-0263): 1.21 BlockState#entityInside(BlockState, Level, BlockPos, Entity)
+    // corresponds to Block#onEntityCollidedWithBlock(World, BlockPos, IBlockState, Entity).
+    // TODO(1122): the name is the MCP name; resolving the runtime (SRG) name needs a
+    // PlatformMappingInformation implementation, which this port does not register yet.
+    private static final String REMAPPED_ON_ENTITY_COLLISION = "onEntityCollidedWithBlock";
     private static final WeakHashMap<Class<?>, Boolean> CACHED_IS_ENTITY_TOUCHABLE = new WeakHashMap<>();
     public static boolean isBlockStateEntityTouchable(IBlockState operand) {
         Class<? extends Block> blockClazz = operand.getBlock().getClass();
@@ -61,7 +64,7 @@ public class ReflectionUtil {
         if (result != null) {
             return result;
         }
-        boolean res = ReflectionUtil.hasMethodOverride(blockClazz, BlockBehaviour.class, true, REMAPPED_ON_ENTITY_COLLISION, IBlockState.class, World.class, BlockPos.class, Entity.class);
+        boolean res = ReflectionUtil.hasMethodOverride(blockClazz, Block.class, true, REMAPPED_ON_ENTITY_COLLISION, World.class, BlockPos.class, IBlockState.class, Entity.class);
         CACHED_IS_ENTITY_TOUCHABLE.put(blockClazz, res);
         return res;
     }

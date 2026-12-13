@@ -3,7 +3,6 @@
  * allocation in the very often called block blast resistance calculation function
  * {@link net.minecraft.world.explosion.EntityExplosionBehavior#getBlastResistance(net.minecraft.world.explosion.Explosion, net.minecraft.world.BlockView, net.minecraft.util.math.BlockPos, net.minecraft.block.BlockState, net.minecraft.fluid.FluidState)}.
  */
-@MixinConfigOption(description = "Remove lambda allocation in frequently called block blast resistance calculation in explosion code")
+
 package dev.superchunk.lithium.upstream.mixin.alloc.explosion_behavior;
 
-import dev.superchunk.net.caffeinemc.gradle.MixinConfigOption;

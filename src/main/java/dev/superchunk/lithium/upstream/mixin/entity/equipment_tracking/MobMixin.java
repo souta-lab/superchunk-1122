@@ -2,6 +2,7 @@ package dev.superchunk.lithium.upstream.mixin.entity.equipment_tracking;
 
 import dev.superchunk.lithium.upstream.common.entity.EquipmentEntity;
 import net.minecraft.entity.EntityLiving;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.inventory.EntityEquipmentSlot;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
@@ -17,7 +18,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // equipment changes are tracked at setItemStackToSlot plus an NBT-load snapshot compare
 // (readEntityFromNBT populates inventoryHands/inventoryArmor directly via list.set).
 @Mixin(EntityLiving.class)
-public abstract class MobMixin extends EntityLiving implements EquipmentEntity {
+// 1.12.2 adaptation (q-0263): the mixin AP rejects a mixin extending its own target class;
+// extend the target's superclass instead (same pattern as ArmorStandMixin) and shadow the
+// EntityLiving members this mixin uses.
+public abstract class MobMixin extends EntityLivingBase implements EquipmentEntity {
+    @org.spongepowered.asm.mixin.Shadow
+    public abstract ItemStack getItemStackFromSlot(EntityEquipmentSlot slotIn);
+
     @Unique
     private ItemStack superchunk$prevStack;
     @Unique

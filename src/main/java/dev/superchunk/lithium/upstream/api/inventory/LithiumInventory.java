@@ -4,7 +4,7 @@ import net.minecraft.util.NonNullList;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.entity.item.EntityMinecartChest;
 import net.minecraft.item.ItemStack;
-import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
+import net.minecraft.tileentity.TileEntityLockableLoot;
 
 /**
  * Provides the ability for mods to allow Lithium's hopper optimizations to access their inventories' for item transfers.
@@ -51,11 +51,11 @@ public interface LithiumInventory extends IInventory {
      * loot generation method. Otherwise, its loot may be generated too late.
      */
     default void generateLootLithium() {
-        if (this instanceof RandomizableContainerBlockEntity) {
-            ((RandomizableContainerBlockEntity) this).unpackLootTable(null);
-        }
-        if (this instanceof ContainerEntity) {
-            ((ContainerEntity) this).unpackChestVehicleLootTable(null);
+        // 1.12.2 adaptation (q-0263): RandomizableContainerBlockEntity -> TileEntityLockableLoot.
+        // The ContainerEntity (chest vehicle) branch has no 1.12.2 counterpart: chest minecarts
+        // do not carry loot tables in 1.12.2, so it is dropped.
+        if (this instanceof TileEntityLockableLoot) {
+            ((TileEntityLockableLoot) this).unpackLootTable(null);
         }
     }
 }

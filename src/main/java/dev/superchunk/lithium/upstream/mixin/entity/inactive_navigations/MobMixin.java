@@ -4,6 +4,7 @@ import dev.superchunk.lithium.upstream.common.entity.NavigatingEntity;
 import dev.superchunk.lithium.upstream.common.world.ServerWorldExtended;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityLiving;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.pathfinding.PathNavigate;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,7 +17,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 // 1.12.2 adaptation: Mob -> EntityLiving, PathNavigation -> PathNavigate,
 // getNavigation() -> getNavigator(), level() -> world field.
 @Mixin(EntityLiving.class)
-public abstract class MobMixin extends EntityLiving implements NavigatingEntity {
+// 1.12.2 adaptation (q-0263): see equipment_tracking MobMixin - extend the target's
+// superclass instead of the target class itself.
+public abstract class MobMixin extends EntityLivingBase implements NavigatingEntity {
     @Unique
     private PathNavigate registeredNavigation;
 

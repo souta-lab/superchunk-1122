@@ -3,7 +3,6 @@
  * replacing the repeated BlockPos allocations with a single BlockPos.Mutable that is defensively copied only when
  * passed to unknown code.
  */
-@MixinConfigOption(description = "Random block ticking uses fewer block position allocations, thereby reducing the object allocation rate.")
+
 package dev.superchunk.lithium.upstream.mixin.alloc.chunk_random;
 
-import dev.superchunk.net.caffeinemc.gradle.MixinConfigOption;

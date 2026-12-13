@@ -1,11 +1,11 @@
 package dev.superchunk.lithium.upstream.common.world.listeners;
 
-import net.minecraft.world.level.border.BorderChangeListener;
+import net.minecraft.world.border.IBorderListener;
 import net.minecraft.world.border.WorldBorder;
 
 import java.util.WeakHashMap;
 
-public class WorldBorderPositionListenerMulti implements BorderChangeListener {
+public class WorldBorderPositionListenerMulti implements IBorderListener {
 
     private final WeakHashMap<WorldBorderListenerOnce, Object> delegate;
 
@@ -25,42 +25,42 @@ public class WorldBorderPositionListenerMulti implements BorderChangeListener {
     }
 
     @Override
-    public void onBorderSizeSet(WorldBorder border, double size) {
+    public void onSizeChanged(WorldBorder border, double size) {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
-            listener.onBorderSizeSet(border, size);
+            listener.onSizeChanged(border, size);
         }
         this.delegate.clear();
     }
 
     @Override
-    public void onBorderSizeLerping(WorldBorder border, double fromSize, double toSize, long time) {
+    public void onTransitionStarted(WorldBorder border, double fromSize, double toSize, long time) {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
-            listener.onBorderSizeLerping(border, fromSize, toSize, time);
+            listener.onTransitionStarted(border, fromSize, toSize, time);
         }
         this.delegate.clear();
     }
 
     @Override
-    public void onBorderCenterSet(WorldBorder border, double centerX, double centerZ) {
+    public void onCenterChanged(WorldBorder border, double centerX, double centerZ) {
         for (WorldBorderListenerOnce listener : this.delegate.keySet()) {
-            listener.onBorderCenterSet(border, centerX, centerZ);
+            listener.onCenterChanged(border, centerX, centerZ);
         }
         this.delegate.clear();
     }
 
     @Override
-    public void onBorderSetWarningTime(WorldBorder border, int warningTime) {
+    public void onWarningTimeChanged(WorldBorder border, int warningTime) {
     }
 
     @Override
-    public void onBorderSetWarningBlocks(WorldBorder border, int warningBlockDistance) {
+    public void onWarningDistanceChanged(WorldBorder border, int warningBlockDistance) {
     }
 
     @Override
-    public void onBorderSetDamagePerBlock(WorldBorder border, double damagePerBlock) {
+    public void onDamageAmountChanged(WorldBorder border, double damagePerBlock) {
     }
 
     @Override
-    public void onBorderSetDamageSafeZOne(WorldBorder border, double safeZoneRadius) {
+    public void onDamageBufferChanged(WorldBorder border, double safeZoneRadius) {
     }
 }

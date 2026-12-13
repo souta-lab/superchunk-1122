@@ -6,7 +6,6 @@ import net.minecraft.inventory.IInventory;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.tileentity.TileEntityHopper;
-import net.minecraft.world.level.entity.EntityAccess;
 
 import java.util.List;
 
@@ -19,7 +18,7 @@ import java.util.List;
  */
 public abstract class MovementTrackerHelper {
     public static final List<Class<?>> MOVEMENT_NOTIFYING_ENTITY_CLASSES;
-    public static volatile Reference2IntOpenHashMap<Class<? extends EntityAccess>> CLASS_2_NOTIFY_MASK;
+    public static volatile Reference2IntOpenHashMap<Class<? extends Entity>> CLASS_2_NOTIFY_MASK;
     public static final int NUM_MOVEMENT_NOTIFYING_CLASSES;
 
     static {
@@ -54,7 +53,7 @@ public abstract class MovementTrackerHelper {
 
         //progress can be lost here, but it can only cost performance
         //copy on write followed by publication in volatile field guarantees visibility of the final state
-        Reference2IntOpenHashMap<Class<? extends EntityAccess>> copy = CLASS_2_NOTIFY_MASK.clone();
+        Reference2IntOpenHashMap<Class<? extends Entity>> copy = CLASS_2_NOTIFY_MASK.clone();
         copy.put(entityClass, mask);
         CLASS_2_NOTIFY_MASK = copy;
 

@@ -6,11 +6,10 @@ import dev.superchunk.lithium.upstream.common.util.Pos;
 import dev.superchunk.lithium.upstream.common.util.deduplication.LithiumInterner;
 import dev.superchunk.lithium.upstream.common.util.tuples.WorldSectionBox;
 import dev.superchunk.lithium.upstream.common.world.LithiumData;
-import net.minecraft.core.SectionPos;
+import dev.superchunk.lithium.upstream.common.util.SectionPos;
 import net.minecraft.world.World;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import net.minecraft.util.math.AxisAlignedBB;
 
 import java.util.ArrayList;
@@ -51,7 +50,7 @@ public class SectionedBlockChangeTracker {
     }
 
     long getWorldTime() {
-        return this.trackedWorldSections.world().getGameTime();
+        return this.trackedWorldSections.world().getTotalWorldTime();
     }
 
     public void register() {
@@ -60,8 +59,8 @@ public class SectionedBlockChangeTracker {
             for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
                 for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
                     World world = trackedSections.world();
-                    Chunk chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
-                    LevelChunkSection[] sectionArray = chunk == null ? null : chunk.getSections();
+                    Chunk chunk = world.getChunkProvider().getLoadedChunk(x, z);
+                    ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getStorageArrays();
                     for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
                         if (Pos.SectionYCoord.getMinYSection(world) > y || Pos.SectionYCoord.getMaxYSectionExclusive(world) <= y) {
                             continue;
@@ -74,7 +73,7 @@ public class SectionedBlockChangeTracker {
                             this.sectionsNotListeningTo.add(sectionPos);
                             continue;
                         }
-                        LevelChunkSection section = sectionArray[Pos.SectionYIndex.fromSectionCoord(world, y)];
+                        ExtendedBlockStorage section = sectionArray[Pos.SectionYIndex.fromSectionCoord(world, y)];
 
                         BlockListeningSection blockListeningSection = (BlockListeningSection) section;
                         blockListeningSection.lithium$addToCallback(this.blockGroup, this, SectionPos.asLong(x, y, z), world);
@@ -96,8 +95,8 @@ public class SectionedBlockChangeTracker {
         World world = trackedSections.world();
         for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
             for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
-                Chunk chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
-                LevelChunkSection[] sectionArray = chunk == null ? null : chunk.getSections();
+                Chunk chunk = world.getChunkProvider().getLoadedChunk(x, z);
+                ExtendedBlockStorage[] sectionArray = chunk == null ? null : chunk.getStorageArrays();
                 for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
 
                     if (sectionArray == null) {
@@ -106,7 +105,7 @@ public class SectionedBlockChangeTracker {
                     if (Pos.SectionYCoord.getMinYSection(world) > y || Pos.SectionYCoord.getMaxYSectionExclusive(world) <= y) {
                         continue;
                     }
-                    LevelChunkSection section = sectionArray[Pos.SectionYIndex.fromSectionCoord(world, y)];
+                    ExtendedBlockStorage section = sectionArray[Pos.SectionYIndex.fromSectionCoord(world, y)];
 
                     BlockListeningSection blockListeningSection = (BlockListeningSection) section;
                     blockListeningSection.lithium$removeFromCallback(this.blockGroup, this);
@@ -126,14 +125,14 @@ public class SectionedBlockChangeTracker {
                 changed = true;
                 SectionPos chunkSectionPos = notListeningTo.get(i);
                 World world = this.trackedWorldSections.world();
-                Chunk chunk = world.getChunk(chunkSectionPos.getX(), chunkSectionPos.getZ(), ChunkStatus.FULL, false);
+                Chunk chunk = world.getChunkProvider().getLoadedChunk(chunkSectionPos.getX(), chunkSectionPos.getZ());
                 if (chunk != null) {
                     notListeningTo.remove(i);
                 } else {
                     //Chunk not loaded, cannot listen to all sections.
                     return;
                 }
-                LevelChunkSection section = chunk.getSections()[Pos.SectionYIndex.fromSectionCoord(world, chunkSectionPos.getY())];
+                ExtendedBlockStorage section = chunk.getStorageArrays()[Pos.SectionYIndex.fromSectionCoord(world, chunkSectionPos.getY())];
                 BlockListeningSection blockListeningSection = (BlockListeningSection) section;
                 blockListeningSection.lithium$addToCallback(this.blockGroup, this, chunkSectionPos.asLong(), world);
             }

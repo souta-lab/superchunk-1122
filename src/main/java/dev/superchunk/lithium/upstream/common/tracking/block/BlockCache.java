@@ -2,7 +2,6 @@ package dev.superchunk.lithium.upstream.common.tracking.block;
 
 import it.unimi.dsi.fastutil.objects.Reference2DoubleArrayMap;
 import dev.superchunk.lithium.upstream.common.block.BlockStateFlags;
-import net.minecraft.tags.TagKey;
 import net.minecraft.entity.Entity;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.block.material.Material;
@@ -26,7 +25,7 @@ public final class BlockCache {
     //0 if not suffocating. 1 if touching suffocating. -1 if not cached
     private byte cachedIsSuffocating;
     //Touched fluid's height IF fluid pushing is 0. Touched fluid height is 0 when not touching that fluid. Not in collection: No cached value (uninitialized OR fluid pushing is not 0)
-    private final Reference2DoubleArrayMap<TagKey<Fluid>> fluidType2FluidHeightMap;
+    private final Reference2DoubleArrayMap<Material> fluidType2FluidHeightMap;
 
     //Future: maybe cache last failed movement vector
 
@@ -100,14 +99,14 @@ public final class BlockCache {
         this.canSkipBlockTouching = value;
     }
 
-    public double getStationaryFluidHeightOrDefault(TagKey<Fluid> fluid, double defaultValue) {
+    public double getStationaryFluidHeightOrDefault(Material fluid, double defaultValue) {
         if (this.isTracking()) {
             return this.fluidType2FluidHeightMap.getOrDefault(fluid, defaultValue);
         }
         return defaultValue;
     }
 
-    public void setCachedFluidHeight(TagKey<Fluid> fluid, double fluidHeight) {
+    public void setCachedFluidHeight(Material fluid, double fluidHeight) {
         this.fluidType2FluidHeightMap.put(fluid, fluidHeight);
     }
 

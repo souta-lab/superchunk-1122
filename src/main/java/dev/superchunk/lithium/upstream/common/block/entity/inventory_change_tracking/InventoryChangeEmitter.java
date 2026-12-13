@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking;
 
-import dev.superchunk.lithium.upstream.common.hopper.LithiumStackList;
+import dev.superchunk.lithium.hopper.LithiumStackList;
 
 /**
  * Interface for Objects that can emit various inventory change events. This does not mean that the inventory

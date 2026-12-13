@@ -6,11 +6,7 @@ import dev.superchunk.lithium.upstream.common.tracking.block.ChunkSectionChangeC
 import dev.superchunk.lithium.upstream.common.tracking.block.SectionedBlockChangeTracker;
 import dev.superchunk.lithium.upstream.common.tracking.entity.SectionedEntityMovementTracker;
 import dev.superchunk.lithium.upstream.common.util.deduplication.LithiumInterner;
-import net.minecraft.core.HolderLookup;
-import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.pathfinding.PathNavigation;
-import net.minecraft.world.entity.raid.Raid;
+import net.minecraft.pathfinding.PathNavigate;
 import net.minecraft.item.ItemStack;
 
 import java.util.Objects;
@@ -24,7 +20,7 @@ public interface LithiumData {
             ItemStack ominousBanner,
 
             // Set of active mob navigations (active = have a path)
-            ReferenceOpenHashSet<PathNavigation> activeNavigations,
+            ReferenceOpenHashSet<PathNavigate> activeNavigations,
 
             // Block change tracker deduplication
             LithiumInterner<SectionedBlockChangeTracker> blockChangeTrackers,
@@ -35,25 +31,19 @@ public interface LithiumData {
             // Block ChunkSection listeners
             Long2ReferenceOpenHashMap<ChunkSectionChangeCallback> chunkSectionChangeCallbacks
     ) {
-        public Data(HolderLookup.Provider registries) {
+        // 1.12.2 adaptation (q-0263): the ominous banner cache needs the 1.21 registry /
+        // banner-pattern system, which does not exist in 1.12.2; the banner stays null
+        // (consumers must already handle a null banner) and Data is constructed without a
+        // registry argument, matching the data_storage LevelMixin call site.
+        public Data() {
             this(
                     new GameEventDispatcherStorage(),
-                    tryGetOminousBanner(registries),
+                    null,
                     new ReferenceOpenHashSet<>(),
                     new LithiumInterner<>(),
                     new LithiumInterner<>(),
                     new Long2ReferenceOpenHashMap<>()
             );
-        }
-
-        private static ItemStack tryGetOminousBanner(HolderLookup.Provider registries) {
-            try {
-                return Objects.requireNonNullElse(registries, RegistryAccess.EMPTY).lookup(Registries.BANNER_PATTERN).map(Raid::getLeaderBannerInstance).orElse(null);
-            } catch (Exception e) {
-                //Sometimes mods do weird things with fake client/server levels. Sometimes their registry doesn't work.
-                //Returning null disables the optimization for these fake levels, which does not matter.
-                return null;
-            }
         }
     }
 

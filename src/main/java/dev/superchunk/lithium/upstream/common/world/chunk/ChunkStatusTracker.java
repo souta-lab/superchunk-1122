@@ -1,8 +1,6 @@
 package dev.superchunk.lithium.upstream.common.world.chunk;
 
-import dev.superchunk.compat.SkeinCompat;
 import dev.superchunk.lithium.upstream.common.tracking.block.ChunkSectionChangeCallback;
-import dev.superchunk.lithium.upstream.mixin.util.accessors.LevelAccessor;
 import net.minecraft.world.WorldServer;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.Chunk;
@@ -48,10 +46,10 @@ public class ChunkStatusTracker {
     }
 
     public static void onChunkAccessible(WorldServer serverLevel, Chunk levelChunk) {
-        if (((LevelAccessor) serverLevel).getThread() != Thread.currentThread()
-                && !SkeinCompat.isChunkTaskOwner(serverLevel)) {
-            throw new IllegalStateException("ChunkStatusTracker.onChunkAccessible called on wrong thread!");
-        }
+        // 1.12.2 adaptation (q-0263): the wrong-thread assertion used Level.thread and
+        // SkeinCompat.isChunkTaskOwner; neither exists in this 1.12.2 port (LevelAccessor is
+        // DETACHED empty, Skein was never ported), so the assertion is dropped. The callback
+        // dispatch itself is unchanged.
 
         for (int i = 0; i < LOAD_CALLBACKS.size(); i++) {
             LOAD_CALLBACKS.get(i).accept(serverLevel, levelChunk);
@@ -59,10 +57,7 @@ public class ChunkStatusTracker {
     }
 
     public static void onChunkInaccessible(WorldServer serverLevel, ChunkPos pos) {
-        if (((LevelAccessor) serverLevel).getThread() != Thread.currentThread()
-                && !SkeinCompat.isChunkTaskOwner(serverLevel)) {
-            throw new IllegalStateException("ChunkStatusTracker.onChunkInaccessible called on wrong thread!");
-        }
+        // (see onChunkAccessible for the dropped thread assertion)
 
         for (int i = 0; i < UNLOAD_CALLBACKS.size(); i++) {
             UNLOAD_CALLBACKS.get(i).accept(serverLevel, pos);

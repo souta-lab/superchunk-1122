@@ -7,9 +7,9 @@ import dev.superchunk.lithium.upstream.common.block.ListeningBlockStatePredicate
 import dev.superchunk.lithium.upstream.common.util.Pos;
 import dev.superchunk.lithium.upstream.common.world.LithiumData;
 import dev.superchunk.lithium.upstream.common.world.chunk.ChunkStatusTracker;
-import net.minecraft.core.SectionPos;
+import dev.superchunk.lithium.upstream.common.util.SectionPos;
 import net.minecraft.world.World;
-import net.minecraft.world.level.chunk.LevelChunkSection;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import java.util.ArrayList;
 
@@ -18,7 +18,7 @@ public final class ChunkSectionChangeCallback {
     private short listeningMask;
 
     public static void init() {
-        if (BlockListeningSection.class.isAssignableFrom(LevelChunkSection.class)) {
+        if (BlockListeningSection.class.isAssignableFrom(ExtendedBlockStorage.class)) {
             ChunkStatusTracker.registerUnloadCallback((serverWorld, chunkPos) -> {
                 Long2ReferenceOpenHashMap<ChunkSectionChangeCallback> changeCallbacks = ((LithiumData) serverWorld).lithium$getData().chunkSectionChangeCallbacks();
                 int x = chunkPos.x;

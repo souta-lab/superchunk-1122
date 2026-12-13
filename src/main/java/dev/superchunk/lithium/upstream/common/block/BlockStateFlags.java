@@ -1,23 +1,17 @@
 package dev.superchunk.lithium.upstream.common.block;
 
 import it.unimi.dsi.fastutil.objects.Reference2BooleanArrayMap;
-import dev.superchunk.lithium.upstream.common.ai.pathing.BlockStatePathingCache;
-import dev.superchunk.lithium.upstream.common.ai.pathing.PathNodeCache;
 import dev.superchunk.lithium.upstream.common.entity.FluidCachingEntity;
 import dev.superchunk.lithium.upstream.common.reflection.ReflectionUtil;
-import net.minecraft.tags.BlockTags;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.entity.Entity;
 import net.minecraft.init.Blocks;
-import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.block.state.IBlockState;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.pathfinder.PathType;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 
 import java.util.ArrayList;
 
 public class BlockStateFlags {
-    public static final boolean ENABLED = BlockCountingSection.class.isAssignableFrom(LevelChunkSection.class);
+    public static final boolean ENABLED = BlockCountingSection.class.isAssignableFrom(ExtendedBlockStorage.class);
 
     public static final int NUM_LISTENING_FLAGS;
     public static final ListeningBlockStatePredicate[] LISTENING_FLAGS;
@@ -69,7 +63,15 @@ public class BlockStateFlags {
         OVERSIZED_SHAPE = new TrackedBlockStatePredicate(countingFlags.size()) {
             @Override
             public boolean test(IBlockState operand) {
-                return operand.hasLargeCollisionShape();
+                // 1.12.2 adaptation (q-0263): no hasLargeCollisionShape; use the collision
+                // box and treat anything exceeding the unit cube as oversized. A null-access
+                // failure is treated as oversized (conservative: keeps the slow path).
+                try {
+                    net.minecraft.util.math.AxisAlignedBB box = operand.getCollisionBoundingBox(null, net.minecraft.util.math.BlockPos.ORIGIN);
+                    return box != null && (box.minX < 0.0 || box.minY < 0.0 || box.minZ < 0.0 || box.maxX > 1.0 || box.maxY > 1.0 || box.maxZ > 1.0);
+                } catch (Throwable t) {
+                    return true;
+                }
             }
         };
         countingFlags.add(OVERSIZED_SHAPE);
@@ -78,7 +80,7 @@ public class BlockStateFlags {
             WATER = new TrackedBlockStatePredicate(countingFlags.size()) {
                 @Override
                 public boolean test(IBlockState operand) {
-                    return operand.getFluidState().getType().is(FluidTags.WATER);
+                    return operand.getMaterial() == net.minecraft.block.material.Material.WATER;
                 }
             };
             countingFlags.add(WATER);
@@ -86,7 +88,7 @@ public class BlockStateFlags {
             LAVA = new TrackedBlockStatePredicate(countingFlags.size()) {
                 @Override
                 public boolean test(IBlockState operand) {
-                    return operand.getFluidState().getType().is(FluidTags.LAVA);
+                    return operand.getMaterial() == net.minecraft.block.material.Material.LAVA;
                 }
             };
             countingFlags.add(LAVA);
@@ -95,17 +97,10 @@ public class BlockStateFlags {
             LAVA = null;
         }
 
-        if (BlockStatePathingCache.class.isAssignableFrom(BlockBehaviour.BlockStateBase.class)) {
-            PATH_NOT_OPEN = new TrackedBlockStatePredicate(countingFlags.size()) {
-                @Override
-                public boolean test(IBlockState operand) {
-                    return PathNodeCache.getNeighborPathNodeType(operand) != PathType.OPEN;
-                }
-            };
-            countingFlags.add(PATH_NOT_OPEN);
-        } else {
-            PATH_NOT_OPEN = null;
-        }
+        // 1.12.2 adaptation (q-0263): the ai/pathing category (BlockStatePathingCache /
+        // PathNodeCache) was never ported to this branch, so the path flag stays disabled,
+        // exactly like the upstream else-branch when the cache mixin is absent.
+        PATH_NOT_OPEN = null;
 
         NUM_TRACKED_FLAGS = countingFlags.size();
         TRACKED_FLAGS = countingFlags.toArray(new TrackedBlockStatePredicate[NUM_TRACKED_FLAGS]);
@@ -115,7 +110,7 @@ public class BlockStateFlags {
         ENTITY_TOUCHABLE = new TrackedBlockStatePredicate(countingFlags.size()) {
             @Override
             public boolean test(IBlockState operand) {
-                return ReflectionUtil.isBlockStateEntityTouchable(operand) || operand.is(Blocks.LAVA) || operand.is(BlockTags.FIRE); //Fire and Lava explicit as they need to be added to the set of touched blocks too
+                return ReflectionUtil.isBlockStateEntityTouchable(operand) || operand.getBlock() == Blocks.LAVA || operand.getBlock() == Blocks.FIRE; //Fire and Lava explicit as they need to be added to the set of touched blocks too
             }
         };
         flags.add(ENTITY_TOUCHABLE);

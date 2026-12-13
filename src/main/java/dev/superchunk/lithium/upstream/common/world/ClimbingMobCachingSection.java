@@ -2,7 +2,7 @@ package dev.superchunk.lithium.upstream.common.world;
 
 import dev.superchunk.lithium.upstream.common.entity.pushable.BlockCachingEntity;
 import dev.superchunk.lithium.upstream.common.entity.pushable.EntityPushablePredicate;
-import net.minecraft.util.AbortableIterationConsumer;
+import dev.superchunk.lithium.upstream.common.util.AbortableIterationConsumer;
 import net.minecraft.entity.Entity;
 import net.minecraft.world.World;
 import net.minecraft.block.state.IBlockState;

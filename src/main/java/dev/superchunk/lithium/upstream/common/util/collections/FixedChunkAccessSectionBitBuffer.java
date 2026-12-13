@@ -5,7 +5,7 @@ import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.longs.LongIterable;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.core.SectionPos;
+import dev.superchunk.lithium.upstream.common.util.Pos;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.chunk.Chunk;
 
@@ -37,12 +37,12 @@ public class FixedChunkAccessSectionBitBuffer {
     }
 
     public FixedChunkAccessSectionBitBuffer(BlockPos center, int horizontalRangeInclusive, int verticalRangeInclusive) {
-        this(SectionPos.blockToSectionCoord(center.getX() - horizontalRangeInclusive),
-                SectionPos.blockToSectionCoord(center.getX() + horizontalRangeInclusive),
-                SectionPos.blockToSectionCoord(center.getY() - verticalRangeInclusive),
-                SectionPos.blockToSectionCoord(center.getY() + verticalRangeInclusive),
-                SectionPos.blockToSectionCoord(center.getZ() - horizontalRangeInclusive),
-                SectionPos.blockToSectionCoord(center.getZ() + horizontalRangeInclusive)
+        this(Pos.ChunkCoord.fromBlockCoord(center.getX() - horizontalRangeInclusive),
+                Pos.ChunkCoord.fromBlockCoord(center.getX() + horizontalRangeInclusive),
+                Pos.ChunkCoord.fromBlockCoord(center.getY() - verticalRangeInclusive),
+                Pos.ChunkCoord.fromBlockCoord(center.getY() + verticalRangeInclusive),
+                Pos.ChunkCoord.fromBlockCoord(center.getZ() - horizontalRangeInclusive),
+                Pos.ChunkCoord.fromBlockCoord(center.getZ() + horizontalRangeInclusive)
         );
     }
 
@@ -56,14 +56,14 @@ public class FixedChunkAccessSectionBitBuffer {
 
     public int getSectionIndex(long sectionPos) {
         return this.getSectionIndex(
-                SectionPos.x(sectionPos),
-                SectionPos.y(sectionPos),
-                SectionPos.z(sectionPos)
+                Pos.SectionCoord.x(sectionPos),
+                Pos.SectionCoord.y(sectionPos),
+                Pos.SectionCoord.z(sectionPos)
         );
     }
 
     public boolean getChunkSectionBit(BlockPos blockPos) {
-        return this.getChunkSectionBit(SectionPos.blockToSectionCoord(blockPos.getX()), SectionPos.blockToSectionCoord(blockPos.getY()), SectionPos.blockToSectionCoord(blockPos.getZ()));
+        return this.getChunkSectionBit(Pos.ChunkCoord.fromBlockCoord(blockPos.getX()), Pos.ChunkCoord.fromBlockCoord(blockPos.getY()), Pos.ChunkCoord.fromBlockCoord(blockPos.getZ()));
     }
 
     public boolean getChunkSectionBit(int chunkX, int chunkY, int chunkZ) {

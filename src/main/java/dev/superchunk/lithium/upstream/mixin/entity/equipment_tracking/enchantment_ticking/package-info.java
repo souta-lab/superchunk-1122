@@ -1,4 +1,3 @@
-@MixinConfigOption(description = "Use equipment tracking to skip ticking enchantments (Soul speed) when no such enchantments are present on the equipment of a living entity.")
+
 package dev.superchunk.lithium.upstream.mixin.entity.equipment_tracking.enchantment_ticking;
 
-import dev.superchunk.net.caffeinemc.gradle.MixinConfigOption;

@@ -1,7 +1,7 @@
 package dev.superchunk.lithium.upstream.common.entity.item;
 
 import dev.superchunk.lithium.upstream.mixin.util.accessors.ItemEntityAccessor;
-import net.minecraft.util.AbortableIterationConsumer;
+import dev.superchunk.lithium.upstream.common.util.AbortableIterationConsumer;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.AxisAlignedBB;

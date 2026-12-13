@@ -7,7 +7,7 @@ import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenCustomHashMap;
 import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangePublisher;
 import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangeSubscriber;
-import net.minecraft.util.AbortableIterationConsumer;
+import dev.superchunk.lithium.upstream.common.util.AbortableIterationConsumer;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.item.ItemStack;
 
