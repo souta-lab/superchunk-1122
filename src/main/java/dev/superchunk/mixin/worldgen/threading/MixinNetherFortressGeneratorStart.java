@@ -34,10 +34,12 @@ public class MixinNetherFortressGeneratorStart {
     @Shadow public List secondaryWeights;
 
     // Vanilla type is StructureNetherBridgePieces.PieceWeight (package-private,
-    // cannot be named from this package). Object erasure is a known residual:
-    // the descriptor does not match vanilla; see census RESULT (pop243sign).
-    @MakeVolatile
-    @Shadow public Object lastPlaced;
+    // cannot be named from this package). The Object-typed @Shadow that stood
+    // here fails mixin attach at runtime (descriptor mismatch: @Shadow field
+    // field_74970_a was not located; integration stage-3 run, 2026-12-13), so
+    // the shadow is removed and lastPlaced does NOT get the @MakeVolatile
+    // treatment. Restoring it requires declaring the mixin inside the vanilla
+    // package (net.minecraft.world.gen.structure) under its own config.
 
     @Redirect(method = "<init>(Ljava/util/Random;II)V", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD), require = 0)
     private void superchunk$redirectSetPieceDataGeneratedCount(@Coerce Object pieceData, int value) {

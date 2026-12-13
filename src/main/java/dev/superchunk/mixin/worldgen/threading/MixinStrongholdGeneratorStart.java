@@ -32,12 +32,12 @@ public class MixinStrongholdGeneratorStart {
     @Shadow public List<StructureComponent> pendingChildren;
 
     // Vanilla type is StructureStrongholdPieces.PieceWeight (package-private in
-    // 1.12.2, cannot be named from this package). It was previously declared as
-    // StructureStrongholdPieces.Stronghold, which is simply the wrong type.
-    // Object erasure is a known residual: the descriptor does not match vanilla;
-    // see census RESULT (pop243sign).
-    @MakeVolatile
-    @Shadow public Object lastPlaced;
+    // 1.12.2, cannot be named from this package). The Object-typed @Shadow that
+    // stood here fails mixin attach at runtime (descriptor mismatch, proven on
+    // the NetherFortress sibling in the integration stage-3 run, 2026-12-13),
+    // so the shadow is removed and lastPlaced does NOT get the @MakeVolatile
+    // treatment. Restoring it requires declaring the mixin inside the vanilla
+    // package (net.minecraft.world.gen.structure) under its own config.
 
     @MakeVolatile
     @Shadow public StructureStrongholdPieces.PortalRoom strongholdPortalRoom;

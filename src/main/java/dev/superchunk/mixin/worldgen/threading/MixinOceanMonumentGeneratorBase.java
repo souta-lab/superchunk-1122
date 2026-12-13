@@ -13,13 +13,13 @@ import org.spongepowered.asm.mixin.Shadow;
 public class MixinOceanMonumentGeneratorBase {
 
     // Vanilla type is StructureOceanMonumentPieces.RoomDefinition, which is
-    // package-private in 1.12.2 and cannot be named from this package. Object
-    // erasure is a known residual: the descriptor does not match vanilla; see
-    // census RESULT (pop243sign).
-    @MakeVolatile
-    @Shadow private Object sourceRoom;
-
-    @MakeVolatile
-    @Shadow private Object coreRoom;
+    // package-private in 1.12.2 and cannot be named from this package. The
+    // Object-typed @Shadow fields that stood here (sourceRoom, coreRoom) fail
+    // mixin attach at runtime (descriptor mismatch, proven on the
+    // NetherFortress sibling in the integration stage-3 run, 2026-12-13), so
+    // the shadows are removed and these fields do NOT get the @MakeVolatile
+    // treatment. Restoring them requires declaring the mixin inside the
+    // vanilla package (net.minecraft.world.gen.structure) under its own
+    // config.
 
 }
