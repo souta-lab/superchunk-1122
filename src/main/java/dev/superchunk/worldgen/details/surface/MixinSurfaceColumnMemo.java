@@ -1,5 +1,7 @@
 package dev.superchunk.worldgen.details.surface;
 
+import dev.superchunk.worldgen.detailsimpl.surface.SurfaceTiming;
+
 import dev.superchunk.worldgen.detailsimpl.surface.SurfaceColumn;
 
 import net.minecraft.block.state.IBlockState;
