@@ -49,6 +49,29 @@ import java.io.IOException;
  */
 public final class DirectChunkNbtEncoder {
 
+    private static final java.lang.reflect.Field LONG_ARRAY_DATA = resolveLongArrayData();
+
+    private static java.lang.reflect.Field resolveLongArrayData() {
+        for (String name : new String[] {"data", "field_193587_b"}) {
+            try {
+                java.lang.reflect.Field field = NBTTagLongArray.class.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+                // try the next name
+            }
+        }
+        throw new IllegalStateException("NBTTagLongArray data field not found");
+    }
+
+    private static long[] longArrayData(NBTTagLongArray tag) throws IOException {
+        try {
+            return (long[]) LONG_ARRAY_DATA.get(tag);
+        } catch (IllegalAccessException e) {
+            throw new IOException("Cannot read NBTTagLongArray data", e);
+        }
+    }
+
     private DirectChunkNbtEncoder() {
     }
 
@@ -108,9 +131,10 @@ public final class DirectChunkNbtEncoder {
             case 12 -> {
                 // 1.12.2 NBTTagLongArray has no getLongArray() accessor
                 // (added in later versions); read the private data field
-                // (field_193587_b) through Forge's ReflectionHelper.
-                long[] data = net.minecraftforge.fml.relauncher.ReflectionHelper.getPrivateValue(
-                        NBTTagLongArray.class, (NBTTagLongArray) tag, "data", "field_193587_b");
+                // directly. FML's ReflectionHelper name lookup does not
+                // resolve in the unit-test runtime, so plain reflection is
+                // used with both the MCP and SRG names.
+                long[] data = longArrayData((NBTTagLongArray) tag);
                 out.writeInt(data.length);
                 for (long value : data) {
                     out.writeLong(value);
