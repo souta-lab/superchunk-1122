@@ -47,7 +47,7 @@ class NetherEndVkTerrainLiveTest {
     @BeforeEach
     void initVulkan() throws Exception {
         VkComputeBackend.init(new GpuConfig(true, FpMode.FP64,
-                System.getProperty("superchunk.test.deviceFilter", ""), 32, 0, 8, 250, 64));
+                System.getProperty("superchunk.test.deviceFilter", ""), 32, 0, 8, 250, 64, 1, false));
         if (Boolean.getBoolean("superchunk.test.requireVulkan")) {
             assertTrue(VkComputeBackend.isAvailable() && VkComputeBackend.isFp64(),
                     "required fp64 Vulkan device unavailable");

@@ -60,6 +60,92 @@ public final class GpuTerrainBatcher implements AutoCloseable {
     ) {
     }
 
+    /**
+     * A GPU batch already submitted into a pipeline slot
+     * (q-superchunk-port-0281 async readback). Complete it with
+     * {@link #completeGpuBatch(PendingGpuBatch)} at first use of the
+     * results; until then the GPU works while the caller does other
+     * things.
+     */
+    public static final class PendingGpuBatch {
+        private final OverworldVkTerrain.PendingBatch pending;
+        private final int chunkCount;
+        private final long startNanos;
+
+        private PendingGpuBatch(OverworldVkTerrain.PendingBatch pending, int chunkCount, long startNanos) {
+            this.pending = pending;
+            this.chunkCount = chunkCount;
+            this.startNanos = startNanos;
+        }
+
+        /** True once the GPU dispatch has finished (never blocks). */
+        public boolean isComplete() {
+            return pending.isComplete();
+        }
+    }
+
+    /**
+     * Whether the async pipeline shape is armed: config
+     * {@code gpu.asyncReadback} on top of a pipeline depth above 1.
+     * With it off, callers use the synchronous {@link #generateBatch}.
+     */
+    public boolean asyncPipelineArmed() {
+        GpuConfig cfg = VkComputeBackend.config();
+        return cfg.asyncReadback() && cfg.batchPipelineDepth() > 1;
+    }
+
+    /**
+     * Submits a batch into a pipeline slot without waiting for it.
+     * Returns null when the GPU path is not ready or the submit failed,
+     * so the caller can fall back to {@link #generateBatch} (which
+     * itself degrades to the CPU reference).
+     */
+    public PendingGpuBatch trySubmitGpuBatch(
+            int[] chunkCoords, float[] biomeBaseHeights, float[] biomeHeightVars,
+            char stoneStateId, char oceanStateId) {
+        int numChunks = chunkCoords.length / 2;
+        if (numChunks <= 0 || chunkCoords.length != numChunks * 2) {
+            throw new IllegalArgumentException("chunkCoords length must be positive and even");
+        }
+        if (biomeBaseHeights.length != numChunks * Mc1122OverworldParams.BIOME_GRID_SIZE
+                || biomeHeightVars.length != numChunks * Mc1122OverworldParams.BIOME_GRID_SIZE) {
+            throw new IllegalArgumentException("biome arrays must have length numChunks * 100");
+        }
+        if (!isGpuReady()) {
+            return null;
+        }
+        try {
+            long start = System.nanoTime();
+            OverworldVkTerrain.PendingBatch pending = OverworldVkTerrain.submitBatch(
+                    tables, settings, chunkCoords, biomeBaseHeights, biomeHeightVars,
+                    stoneStateId, oceanStateId);
+            return new PendingGpuBatch(pending, numChunks, start);
+        } catch (Exception | LinkageError e) {
+            LOGGER.warn("GPU terrain batch submit failed ({} chunks); falling back: {}",
+                    numChunks, e.toString());
+            gpuReady = false;
+            return null;
+        }
+    }
+
+    /**
+     * Waits for a submitted batch and returns its results, or null on
+     * failure (the GPU path is then marked not-ready, mirroring
+     * {@link #tryGenerateGpuBatch}).
+     */
+    public BatchResult completeGpuBatch(PendingGpuBatch batch) {
+        try {
+            OverworldVkTerrain.BatchOutput out = batch.pending.awaitOutput();
+            return new BatchResult(batch.chunkCount, out.heightMaps(), out.primers(),
+                    true, false, System.nanoTime() - batch.startNanos);
+        } catch (Exception | LinkageError e) {
+            LOGGER.warn("GPU terrain batch readback failed ({} chunks); falling back: {}",
+                    batch.chunkCount, e.toString());
+            gpuReady = false;
+            return null;
+        }
+    }
+
     public GpuTerrainBatcher(OctaveTables tables, Settings settings) {
         this.tables = tables;
         this.settings = settings;

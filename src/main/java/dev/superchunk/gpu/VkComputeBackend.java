@@ -58,6 +58,11 @@ public final class VkComputeBackend {
     private VkComputeBackend() {
     }
 
+    /** The config the backend was initialised with (defaults before init). */
+    public static GpuConfig config() {
+        return config;
+    }
+
     public static synchronized void init(GpuConfig cfg) {
         if (available) {
             return;
