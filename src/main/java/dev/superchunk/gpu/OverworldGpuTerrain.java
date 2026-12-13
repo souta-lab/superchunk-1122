@@ -220,25 +220,22 @@ public final class OverworldGpuTerrain {
                 GpuConfig gpu = SuperChunkMod.config().gpuConfig();
                 int limit = Math.max(GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS,
                         Math.min(gpu.batchLimit(), 128));
+                long deadline = firstQueuedNanos + Math.max(0, gpu.batchWindowMicros()) * 1_000L;
                 if (pending.size() >= limit || (genLockHeld() && !shouldBypassK1(pending.size()))) {
                     // Under genLock no further caller can join, so a batch that
                     // already reached K>=2 flushes now instead of at expiry.
                     flushLocked();
-                } else {
+                }
+                if (!request.done) {
                     // Wait out the accumulation window; the last waiter (or a
                     // later caller filling the batch) dispatches for everyone.
                     // On expiry with K<2 flushLocked bypasses to vanilla CPU
                     // (q-0073): returning success=false keeps the synchronous
                     // primer contract, vanilla just generates it instead.
-                    long deadline = firstQueuedNanos + Math.max(0, gpu.batchWindowMicros()) * 1_000L;
-                    while (!request.done) {
-                        long remaining = deadline - System.nanoTime();
-                        if (remaining <= 0) {
-                            flushLocked();
-                            break;
-                        }
-                        BATCH_LOCK.wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
-                    }
+                    // With the async pipeline armed, the flush only submits:
+                    // the pump inside awaitRequestLocked completes the
+                    // readback here, at first use, before this call returns.
+                    awaitRequestLocked(request, deadline);
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -397,6 +394,133 @@ public final class OverworldGpuTerrain {
         }
     }
 
+    /** One submit into a pipeline slot with failure folded to null. Caller holds BATCH_LOCK. */
+    private static GpuTerrainBatcher.PendingGpuBatch submitLocked(int[] coords, float[] baseHeights,
+            float[] variations, char stoneId, char oceanId) {
+        try {
+            return batcher.trySubmitGpuBatch(coords, baseHeights, variations, stoneId, oceanId);
+        } catch (RuntimeException | LinkageError e) {
+            VkComputeBackend.LOGGER.warn("Overworld GPU batch submit failed ({} chunks)",
+                    coords.length / 2, e);
+            return null;
+        }
+    }
+
+    /** A batch submitted into a pipeline slot, with the requests it serves. */
+    private static final class InFlight {
+        final GpuTerrainBatcher.PendingGpuBatch batch;
+        final List<Pending> requests;
+
+        InFlight(GpuTerrainBatcher.PendingGpuBatch batch, List<Pending> requests) {
+            this.batch = batch;
+            this.requests = requests;
+        }
+    }
+
+    private static final ArrayDeque<InFlight> inFlight = new ArrayDeque<>();
+
+    /** Flattens a request list into generateBatch-shaped arrays. */
+    private record BatchArrays(int[] coords, float[] baseHeights, float[] variations) {
+    }
+
+    private static BatchArrays buildArrays(List<Pending> batch) {
+        int n = batch.size();
+        int[] coords = new int[n * 2];
+        float[] baseHeights = new float[n * BIOME_GRID_SIZE];
+        float[] variations = new float[n * BIOME_GRID_SIZE];
+        for (int c = 0; c < n; c++) {
+            Pending p = batch.get(c);
+            coords[c * 2] = p.x;
+            coords[c * 2 + 1] = p.z;
+            System.arraycopy(p.baseHeights, 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+            System.arraycopy(p.variations, 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+        }
+        return new BatchArrays(coords, baseHeights, variations);
+    }
+
+    /** Applies a finished batch result to its requests and wakes the waiters. Caller holds BATCH_LOCK. */
+    private static void distributeLocked(GpuTerrainBatcher.BatchResult result, List<Pending> batch) {
+        int n = batch.size();
+        for (int c = 0; c < n; c++) {
+            Pending p = batch.get(c);
+            if (result != null) {
+                int hm = Math.min(HEIGHTMAP_SIZE, p.heightMap.length);
+                System.arraycopy(result.heightMaps(), c * HEIGHTMAP_SIZE, p.heightMap, 0, hm);
+                applyPrimer(Arrays.copyOfRange(result.primers(),
+                        c * PRIMER_SIZE, (c + 1) * PRIMER_SIZE), p.data);
+                p.success = true;
+            }
+            p.done = true;
+        }
+        if (result != null && !dispatched) {
+            dispatched = true;
+            VkComputeBackend.LOGGER.info("Overworld fp64 Vulkan terrain generation active (batched, {} chunks)", n);
+        }
+        BATCH_LOCK.notifyAll();
+    }
+
+    /**
+     * Completes the oldest in-flight batch (blocking on its fence) and
+     * distributes its results. On readback failure the batch is
+     * regenerated through the synchronous path, which degrades to the
+     * CPU reference — the same failure folding as a sync dispatch.
+     * Caller holds BATCH_LOCK.
+     */
+    private static void completeOldestInFlightLocked() {
+        InFlight head = inFlight.pollFirst();
+        if (head == null) {
+            return;
+        }
+        GpuTerrainBatcher.BatchResult result = null;
+        try {
+            result = batcher.completeGpuBatch(head.batch);
+        } catch (RuntimeException | LinkageError e) {
+            VkComputeBackend.LOGGER.warn("Overworld GPU batch completion failed ({} chunks)",
+                    head.requests.size(), e);
+        }
+        if (result == null && batcher != null) {
+            BatchArrays arrays = buildArrays(head.requests);
+            result = dispatchLocked(arrays.coords(), arrays.baseHeights(), arrays.variations(),
+                    head.requests.get(0).stoneId, head.requests.get(0).oceanId);
+        }
+        distributeLocked(result, head.requests);
+    }
+
+    /**
+     * Waits until {@code request} is settled: flushes the queue at the
+     * deadline, and pumps the async pipeline while any batch is in
+     * flight. The pump never returns while the caller's own request is
+     * inside an in-flight batch — generate() must not report
+     * success=false (vanilla regenerates into the same primer) while a
+     * GPU completion could still write into it. Caller holds BATCH_LOCK.
+     */
+    private static void awaitRequestLocked(Pending request, long deadlineNanos) throws InterruptedException {
+        while (!request.done) {
+            if (!inFlight.isEmpty()) {
+                InFlight head = inFlight.peekFirst();
+                if (head.batch.isComplete() || System.nanoTime() > deadlineNanos) {
+                    completeOldestInFlightLocked();
+                } else {
+                    BATCH_LOCK.wait(1L);
+                }
+                continue;
+            }
+            if (pending.isEmpty()) {
+                // Defensive: the request is neither queued, in flight nor
+                // done. Fail it rather than spin.
+                request.done = true;
+                request.success = false;
+                return;
+            }
+            long remaining = deadlineNanos - System.nanoTime();
+            if (remaining <= 0) {
+                flushLocked();
+            } else {
+                BATCH_LOCK.wait(remaining / 1_000_000L, (int) (remaining % 1_000_000L));
+            }
+        }
+    }
+
     /** Dispatches every queued chunk as one generateBatch. Caller holds BATCH_LOCK. */
     private static void flushLocked() {
         if (shouldBypassK1(pending.size())) {
@@ -419,42 +543,41 @@ public final class OverworldGpuTerrain {
         }
         List<Pending> batch = new ArrayList<>(pending);
         pending.clear();
-        int n = batch.size();
-        int[] coords = new int[n * 2];
-        float[] baseHeights = new float[n * BIOME_GRID_SIZE];
-        float[] variations = new float[n * BIOME_GRID_SIZE];
-        for (int c = 0; c < n; c++) {
-            Pending p = batch.get(c);
-            coords[c * 2] = p.x;
-            coords[c * 2 + 1] = p.z;
-            System.arraycopy(p.baseHeights, 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
-            System.arraycopy(p.variations, 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+        BatchArrays arrays = buildArrays(batch);
+        char stoneId = batch.get(0).stoneId;
+        char oceanId = batch.get(0).oceanId;
+
+        if (batcher.asyncPipelineArmed()) {
+            // Async pipeline (q-superchunk-port-0281): submit into a free
+            // slot and let the waiters complete the readback at first use
+            // (see the pump in generate()). The in-flight count is bounded
+            // by the pipeline depth: at the bound the oldest batch is
+            // completed here before another slot is taken.
+            GpuTerrainBatcher.PendingGpuBatch submitted =
+                    submitLocked(arrays.coords(), arrays.baseHeights(), arrays.variations(),
+                            stoneId, oceanId);
+            if (submitted != null) {
+                inFlight.addLast(new InFlight(submitted, batch));
+                int depth = Math.max(1, SuperChunkMod.config().gpuConfig().batchPipelineDepth());
+                while (inFlight.size() >= depth) {
+                    completeOldestInFlightLocked();
+                }
+                return;
+            }
+            // Submit failed: fall through to the synchronous dispatch,
+            // which degrades to the CPU reference inside the batcher.
         }
+
         long queueWaitUs = SuperChunkDiag.usSince(firstQueuedNanos);
         long phaseBStart = System.nanoTime();
-        GpuTerrainBatcher.BatchResult result = dispatchLocked(coords, baseHeights, variations,
-                batch.get(0).stoneId, batch.get(0).oceanId);
+        GpuTerrainBatcher.BatchResult result = dispatchLocked(arrays.coords(),
+                arrays.baseHeights(), arrays.variations(), stoneId, oceanId);
         if (SuperChunkDiag.ENABLED) {
             SuperChunkDiag.LOGGER.info("collector K={} queueWait_us={} B_us={} thread={}",
-                    n, queueWaitUs, SuperChunkDiag.usSince(phaseBStart),
+                    batch.size(), queueWaitUs, SuperChunkDiag.usSince(phaseBStart),
                     Thread.currentThread().getName());
         }
-        for (int c = 0; c < n; c++) {
-            Pending p = batch.get(c);
-            if (result != null) {
-                int hm = Math.min(HEIGHTMAP_SIZE, p.heightMap.length);
-                System.arraycopy(result.heightMaps(), c * HEIGHTMAP_SIZE, p.heightMap, 0, hm);
-                applyPrimer(Arrays.copyOfRange(result.primers(),
-                        c * PRIMER_SIZE, (c + 1) * PRIMER_SIZE), p.data);
-                p.success = true;
-            }
-            p.done = true;
-        }
-        if (result != null && !dispatched) {
-            dispatched = true;
-            VkComputeBackend.LOGGER.info("Overworld fp64 Vulkan terrain generation active (batched, {} chunks)", n);
-        }
-        BATCH_LOCK.notifyAll();
+        distributeLocked(result, batch);
     }
 
     private static void failPendingLocked() {
@@ -530,8 +653,65 @@ public final class OverworldGpuTerrain {
         }
     }
 
+    /**
+     * Production caller for the two DETACHED Vulkan kernels that have no
+     * hot-path batch point (audit §6-31 MinableRunsVk, §6-32
+     * Mc1122NoiseParity): runs both parity checks against their CPU
+     * references on the live device and returns human-readable result
+     * lines. Runs under BATCH_LOCK with the async pipeline drained
+     * first, so the diagnostic never interleaves with collector batches
+     * on the shared slot buffers. Backs {@code /sc gpu parity}.
+     */
+    public static List<String> runParityDiagnostic(long seed, int chunkCount) {
+        synchronized (BATCH_LOCK) {
+            while (!inFlight.isEmpty()) {
+                completeOldestInFlightLocked();
+            }
+            List<String> lines = new ArrayList<>();
+            if (!VkComputeBackend.isAvailable() || !VkComputeBackend.isFp64()) {
+                lines.add("gpu parity: unavailable (no shaderFloat64 Vulkan device)");
+                return lines;
+            }
+            Mc1122NoiseParity.ParityReport report = Mc1122NoiseParity.verifyVulkan(
+                    seed, chunkCount, Settings.vanillaDefault());
+            lines.add(report == null
+                    ? "gpu parity terrain: unavailable"
+                    : "gpu parity terrain: " + report.summary() + " bitExact=" + report.isBitExact());
+
+            int n = 1024;
+            double[] s = new double[n];
+            double[] c = new double[n];
+            double[] r = new double[n];
+            int[] min = new int[n];
+            int[] max = new int[n];
+            java.util.Random rand = new java.util.Random(0x5EED_1212L);
+            for (int i = 0; i < n; i++) {
+                s[i] = rand.nextDouble();
+                c[i] = -20.0 + rand.nextDouble() * 340.0;
+                r[i] = 0.05 + rand.nextDouble() * 24.0;
+                min[i] = (int) Math.floor(c[i] - r[i]) - 2;
+                max[i] = (int) Math.ceil(c[i] + r[i]) + 2;
+            }
+            long[] gpu = MinableRunsVk.computeRuns(s, c, r, min, max);
+            long mismatches = 0;
+            for (int i = 0; i < n; i++) {
+                if (dev.superchunk.worldgen.MinableRuns.run(s[i], c[i], r[i], min[i], max[i]) != gpu[i]) {
+                    mismatches++;
+                }
+            }
+            lines.add("gpu parity minableRuns: cases=" + n + " mismatches=" + mismatches);
+            return lines;
+        }
+    }
+
     /** Caller holds BATCH_LOCK. Queued callers fail so vanilla CPU generation proceeds. */
     private static void closeLocked() {
+        // Drain the async pipeline first: its completions distribute into
+        // the in-flight requests (and may fall back through the batcher),
+        // so they must run before the batcher is closed.
+        while (!inFlight.isEmpty()) {
+            completeOldestInFlightLocked();
+        }
         failPendingLocked();
         precomputed.clear();
         if (batcher != null) batcher.close();

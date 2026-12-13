@@ -28,7 +28,7 @@ class VkBatchSteadyBenchTest {
 
     @BeforeAll
     static void initBackend() {
-        VkComputeBackend.init(new GpuConfig(true, FpMode.FP64, "", 32, 500, 8, 1200, 64));
+        VkComputeBackend.init(new GpuConfig(true, FpMode.FP64, "", 32, 500, 8, 1200, 64, 1, false));
         if (Boolean.getBoolean("superchunk.test.requireVulkan")) {
             assertTrue(VkComputeBackend.isAvailable() && VkComputeBackend.isFp64(),
                     "required shaderFloat64 Vulkan device unavailable");

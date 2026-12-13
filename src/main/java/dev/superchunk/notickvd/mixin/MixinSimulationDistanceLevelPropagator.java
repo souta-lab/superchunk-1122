@@ -11,13 +11,16 @@ import org.spongepowered.asm.mixin.Mixin;
  * level propagator) and bumped its level constants 33/34 by one so the
  * no-tick ring (view distance + 1) still classified as ticking-eligible.
  *
- * <p>TODO(1122): 1.12.2 has no TickingTracker and no simulation distance at
- * all - every loaded chunk ticks, and the no-tick ring is produced by
- * PlayerChunkMap tracking plus this module's loader. There is no level
- * constant to bump; the mixin is retained as a registered no-op so the
- * upstream file is not lost and the integration stage has a named place to
- * hang an equivalent adjustment if a simulation-distance notion is ever
- * backported to the 1.12.2 tree.
+ * <p>1.12.2 has no TickingTracker and no simulation distance at all, and
+ * there is no level constant to bump. Resolution (q-superchunk-port-0277,
+ * status separation): the classification upstream expressed as level
+ * arithmetic is expressed here as a predicate instead —
+ * {@code NoTickChunkStatus.isNoTickOnly} (loader-held and no player entry)
+ * — enforced by the tick gates (MixinWorldServerStatusFilter,
+ * MixinWorldStatusGates). The ring beyond the entry radius is therefore
+ * loaded-but-not-ticking without any propagator. This mixin stays a
+ * registered no-op: the upstream file is not lost, and there is nothing
+ * left for it to adjust.
  */
 @Mixin(WorldServer.class)
 public abstract class MixinSimulationDistanceLevelPropagator {

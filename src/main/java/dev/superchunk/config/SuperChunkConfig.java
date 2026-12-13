@@ -70,7 +70,11 @@ public record SuperChunkConfig(
         boolean chunkSystemEnabled,
         // §2-26 (partial-prod lane, 2026-12-13): generator randoms are
         // FastRandom (bit-identical 48-bit LCG). Appended at the end.
-        boolean fastRandom
+        boolean fastRandom,
+        // q-superchunk-port-0280 (2026-12-13): Lithium sectioned entity
+        // movement tracking adapted to Chunk entity lists (hopper fast
+        // paths). Appended at the end like the bundles above.
+        boolean lithiumEntityTracking
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -118,7 +122,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true);
+                false, defaultWorkerCount(), true, true, true, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -284,8 +288,13 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                // q-superchunk-port-0243: populate defaults (off, dynamic count).
-                false,
+                // q-superchunk-port-0243: populate defaults (dynamic count).
+                // Default ON since the held-submission dedup fix
+                // (PopulatePool.submitHeld): the re-submission churn that
+                // kept this opt-in (~75M no-op executions per session) is
+                // gone; the real-run gate for the ON form is recorded in
+                // superchunk-partial2-1213/RESULT-2026-12-13.md.
+                true,
                 defaultWorkerCount(),
                 // q-superchunk-port-0272 re-review: lithium.fluidFlow default on.
                 true,
@@ -293,6 +302,8 @@ public record SuperChunkConfig(
                 // worldgen.chunkSystem=false is the kill switch).
                 true,
                 // worldgen.fastRandom default: on (bit-identical series).
+                true,
+                // q-superchunk-port-0280: lithium.entityTracking default on.
                 true
         );
     }
@@ -665,6 +676,7 @@ public record SuperChunkConfig(
         boolean lithiumFluidFlow = parseBool(props, "lithium.fluidFlow", def.lithiumFluidFlow());
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
         boolean fastRandom = parseBool(props, "worldgen.fastRandom", def.fastRandom());
+        boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -674,9 +686,11 @@ public record SuperChunkConfig(
         int coalesceThreshold = parseInt(props, "gpu.coalesceThreshold", def.gpuConfig().coalesceThreshold(), 0, 128);
         int coalesceDwellMs = parseInt(props, "gpu.coalesceDwellMs", def.gpuConfig().coalesceDwellMs(), 0, 10_000);
         int coalesceCap = parseInt(props, "gpu.coalesceCap", def.gpuConfig().coalesceCap(), 1, 1024);
+        int batchPipelineDepth = parseInt(props, "gpu.batchPipelineDepth", def.gpuConfig().batchPipelineDepth(), 1, 8);
+        boolean asyncReadback = parseBool(props, "gpu.asyncReadback", def.gpuConfig().asyncReadback());
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
-                coalesceThreshold, coalesceDwellMs, coalesceCap);
+                coalesceThreshold, coalesceDwellMs, coalesceCap, batchPipelineDepth, asyncReadback);
 
         // dist.* (distribution): predictive generation, upstream player.predictiveGen.*
         boolean distPredicted = parseBool(props, "dist.predictiveGen", def.distConfig().predictiveGenEnabled());
@@ -721,7 +735,8 @@ public record SuperChunkConfig(
                 distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
-                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled, fastRandom);
+                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
+                fastRandom, lithiumEntityTracking);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -816,6 +831,11 @@ public record SuperChunkConfig(
                 # BlockDynamicLiquid): BFS + cached block states instead of
                 # the vanilla recursive slope search (q-0272 re-review).
                 lithium.fluidFlow=%s
+                # Sectioned entity movement tracking (Lithium entity
+                # tracking adapted to 1.12.2 Chunk entity lists): hopper
+                # entity scans are skipped while nothing moved in range
+                # (q-superchunk-port-0280).
+                lithium.entityTracking=%s
 
                 # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -834,6 +854,14 @@ public record SuperChunkConfig(
                 # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
+                # Multi-slot dispatch pipeline (q-superchunk-port-0281):
+                # batchPipelineDepth 1-8 in-flight dispatch slots in the VK
+                # backend (1 = the serialised shape every measurement on
+                # record used); asyncReadback lets the Overworld collector
+                # complete a submitted batch's readback at first use
+                # instead of parking on the fence inside the dispatch.
+                gpu.batchPipelineDepth=%d
+                gpu.asyncReadback=%s
 
                 # Distribution (delivery): predictive generation ahead of
                 # fast-moving players (upstream player.predictiveGen.*).
@@ -916,6 +944,7 @@ public record SuperChunkConfig(
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),
                 cfg.lithiumFluidFlow(),
+                cfg.lithiumEntityTracking(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),
@@ -924,6 +953,8 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().coalesceThreshold(),
                 cfg.gpuConfig().coalesceDwellMs(),
                 cfg.gpuConfig().coalesceCap(),
+                cfg.gpuConfig().batchPipelineDepth(),
+                cfg.gpuConfig().asyncReadback(),
                 cfg.distConfig().predictiveGenEnabled(),
                 cfg.distConfig().lookaheadSeconds(),
                 cfg.distConfig().maxPredictedChunks(),

@@ -537,12 +537,24 @@ public abstract class ChunkProviderServerMixin {
      * is already populated. The worker re-checks the populated flag under
      * genLock before decorating, and the pool dedups by key while an entry
      * is tracked, so populate cannot run twice for the same chunk object.
+     *
+     * <p>The submission is <i>held</i> ({@link PopulatePool#submitHeld}):
+     * the RETURN scan above re-offers every loaded unpopulated neighbour on
+     * every provideChunk, and a frontier chunk whose populate ran but which
+     * still does not report populated (its light flag is set later) used to
+     * be re-executed on every scan (~75M no-op runs in one measured
+     * session — the blocker that kept {@code worldgen.populateParallel}
+     * default-off). The hold releases when this exact chunk object reports
+     * populated or stops being the loaded chunk at its position (unloaded
+     * / evicted after a failure / replaced), so a genuinely new populate
+     * opportunity is never suppressed.
      */
     private void superchunk$submitPopulate(PopulatePool pool, Chunk chunk, int x, int z) {
         if (chunk.isPopulated()) {
             return;
         }
-        pool.submit(TerrainPrefetchPool.key(x, z), () -> superchunk$runPopulate(chunk));
+        pool.submitHeld(TerrainPrefetchPool.key(x, z), () -> superchunk$runPopulate(chunk),
+                () -> chunk.isPopulated() || this.getLoadedChunk(x, z) != chunk);
     }
 
     private void superchunk$runPopulate(Chunk chunk) {

@@ -2,6 +2,7 @@ package dev.superchunk.com.ishland.flowsched.scheduler;
 
 import dev.superchunk.com.ishland.flowsched.executor.ExecutorManager;
 import dev.superchunk.com.ishland.flowsched.structs.DynamicPriorityQueue;
+import dev.superchunk.diag.SchedStats;
 import dev.superchunk.com.ishland.flowsched.structs.SimpleObjectPool;
 
 import java.util.ArrayList;
@@ -46,6 +47,24 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>Threading: all scheduler state is guarded by one lock; upgrade
  * steps execute outside the lock. Ticket futures are completed outside
  * the lock so callbacks can freely re-enter the scheduler.
+ *
+ * <p>Diagnostics: when {@link SchedStats#ENABLED} is set, scheduler
+ * events feed the {@code SchedStats} counters (q-0279). The mapping is:
+ * ENQUEUE = holder offered to the ready queue; TICK = one dirty-batch
+ * evaluation pass ({@code scheduleLocked}), split into TICK_BUSY /
+ * TICK_IDLE by whether the pass enqueued anything; TICK_ADVANCE =
+ * successful status advancement; TICK_DOWNGRADE = holder downgrade;
+ * TICKET_ADD_DEP / TICKET_ADD_EXT = dependency requirement registered
+ * on an existing / absent dependency holder; DEP_ADD / DEP_REMOVE =
+ * dependency requirement added / dropped; TICKET_REMOVE = ticket
+ * leaving a holder (satisfied, failed, released or downgrade-cleared);
+ * TICKET_SAME_TARGET = ticket placed at or below the current status;
+ * MARK_DIRTY = holder marked dirty; MARK_DIRTY_SCHEDULED = dirty
+ * holder processed by a pass; CONTEXT = advancement execution started;
+ * TICK_STALE = settled holder evicted by the owner's sweep;
+ * TICK_CLEANUP = holder dropped from the scheduler map. Every call
+ * site is guarded by {@code if (SchedStats.ENABLED)}, so the disabled
+ * cost is one static-final read per event.
  */
 public final class StatusAdvancingScheduler<K, V, Ctx> {
 
@@ -139,6 +158,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             holder.failure = null;
             ticket = new ItemTicket<>(this.ticketIds.incrementAndGet(), holder, target, priority);
             holder.tickets.put(ticket.id(), ticket);
+            if (SchedStats.ENABLED && target.ordinal() <= holder.getStatus().ordinal()) {
+                SchedStats.count(SchedStats.TICKET_SAME_TARGET);
+            }
             recomputeLocked(holder, completions);
             markDirtyLocked(holder);
             scheduleLocked(completions);
@@ -157,6 +179,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         try {
             ItemHolder<K, V, Ctx> holder = ticket.holder();
             if (holder.tickets.remove(ticket.id()) != null) {
+                if (SchedStats.ENABLED) {
+                    SchedStats.count(SchedStats.TICKET_REMOVE);
+                }
                 recomputeLocked(holder, completions);
                 markDirtyLocked(holder);
                 scheduleLocked(completions);
@@ -328,6 +353,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
                 }
                 seen++;
                 if (seen > keep) {
+                    if (SchedStats.ENABLED) {
+                        SchedStats.count(SchedStats.TICK_STALE);
+                    }
                     downgradeLocked(holder, new StatusAbortException("settled holder evicted"), completions);
                     evicted++;
                 }
@@ -387,6 +415,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     /** Runs outside the lock. */
     private void runUpgrade(ItemHolder<K, V, Ctx> holder, ItemStatus<K, V, Ctx> toStatus) {
+        if (SchedStats.ENABLED) {
+            SchedStats.count(SchedStats.CONTEXT);
+        }
         CompletableFuture<Void> future;
         try {
             future = toStatus.upgradeToThis(this.context, holder);
@@ -406,6 +437,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         try {
             holder.advancing = false;
             if (error == null) {
+                if (SchedStats.ENABLED) {
+                    SchedStats.count(SchedStats.TICK_ADVANCE);
+                }
                 holder.setStatus(toStatus);
                 onStatusChangedLocked(holder, completions);
             } else if (error instanceof StatusAbortException abort) {
@@ -446,6 +480,12 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     /** Lock held. */
     private void downgradeLocked(ItemHolder<K, V, Ctx> holder, StatusAbortException cause, List<Runnable> completions) {
+        if (SchedStats.ENABLED) {
+            SchedStats.count(SchedStats.TICK_DOWNGRADE);
+            for (int i = 0; i < holder.tickets.size(); i++) {
+                SchedStats.count(SchedStats.TICKET_REMOVE);
+            }
+        }
         if (holder.queued) {
             this.ready.remove(holder);
             holder.queued = false;
@@ -480,7 +520,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             }
         }
         if (!holder.advancing) {
-            this.holders.remove(holder.getKey(), holder);
+            if (this.holders.remove(holder.getKey(), holder) && SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.TICK_CLEANUP);
+            }
         }
     }
 
@@ -508,6 +550,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         if (satisfied != null) {
             for (ItemTicket<K, V, Ctx> ticket : satisfied) {
                 holder.tickets.remove(ticket.id());
+                if (SchedStats.ENABLED) {
+                    SchedStats.count(SchedStats.TICKET_REMOVE);
+                }
                 completions.add(ticket::complete);
             }
         }
@@ -526,6 +571,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         }
         for (ItemTicket<K, V, Ctx> ticket : failed) {
             holder.tickets.remove(ticket.id());
+            if (SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.TICKET_REMOVE);
+            }
             completions.add(() -> ticket.completeExceptionally(error));
         }
         recomputeLocked(holder, completions);
@@ -548,6 +596,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     }
 
     private void markDirtyLocked(ItemHolder<K, V, Ctx> holder) {
+        if (SchedStats.ENABLED) {
+            SchedStats.count(SchedStats.MARK_DIRTY);
+        }
         this.dirty.add(holder);
     }
 
@@ -560,7 +611,14 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         this.dirty.clear();
         boolean enqueued = false;
         for (ItemHolder<K, V, Ctx> holder : batch) {
+            if (SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.MARK_DIRTY_SCHEDULED);
+            }
             enqueued |= evaluateLocked(holder);
+        }
+        if (SchedStats.ENABLED) {
+            SchedStats.count(SchedStats.TICK);
+            SchedStats.count(enqueued ? SchedStats.TICK_BUSY : SchedStats.TICK_IDLE);
         }
         if (enqueued) {
             this.workAvailable.signalAll();
@@ -601,6 +659,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         } else {
             this.ready.offer(holder, holder.priority);
             holder.queued = true;
+            if (SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.ENQUEUE);
+            }
         }
         return true;
     }
@@ -636,6 +697,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
                     }
                 }
                 holder.depRequirements.remove(oldKey);
+                if (SchedStats.ENABLED) {
+                    SchedStats.count(SchedStats.DEP_REMOVE);
+                }
             }
         }
         boolean satisfied = true;
@@ -648,12 +712,17 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             // (downgrade/drop) and reappear between evaluations, and the
             // registration must track where it lives *now*, or the status
             // change that satisfies this holder never wakes it.
+            boolean isNewRequirement = !holder.depRequirements.containsKey(depKey);
             if (depHolder != null) {
                 depHolder.dependents.add(holder);
             } else {
                 this.waitingOnAbsent.computeIfAbsent(depKey, k -> new HashSet<>()).add(holder);
             }
             holder.depRequirements.put(depKey, required);
+            if (isNewRequirement && SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.DEP_ADD);
+                SchedStats.count(depHolder != null ? SchedStats.TICKET_ADD_DEP : SchedStats.TICKET_ADD_EXT);
+            }
             if (depHolder == null || depHolder.getStatus().ordinal() < required.ordinal()) {
                 satisfied = false;
             }
@@ -674,6 +743,11 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     /** Lock held. */
     private void clearDependencyRegistrationLocked(ItemHolder<K, V, Ctx> holder) {
+        if (SchedStats.ENABLED) {
+            for (int i = 0; i < holder.depRequirements.size(); i++) {
+                SchedStats.count(SchedStats.DEP_REMOVE);
+            }
+        }
         for (K depKey : holder.depRequirements.keySet()) {
             ItemHolder<K, V, Ctx> depHolder = this.holders.get(depKey);
             if (depHolder != null) {
@@ -695,7 +769,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     private void maybeDropLocked(ItemHolder<K, V, Ctx> holder) {
         if (!holder.advancing && !holder.queued && holder.tickets.isEmpty()
                 && holder.getStatus() == this.statuses[0]) {
-            this.holders.remove(holder.getKey(), holder);
+            if (this.holders.remove(holder.getKey(), holder) && SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.TICK_CLEANUP);
+            }
         }
     }
 

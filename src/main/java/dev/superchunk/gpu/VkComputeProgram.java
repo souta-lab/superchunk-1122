@@ -45,9 +45,22 @@ import static org.lwjgl.vulkan.VK10.*;
  * §6; a SPIR-V disk cache is a follow-up, not part of this first
  * landing). Buffers are host-visible /
  * host-coherent storage buffers created in binding order; {@link #dispatch}
- * records a fresh one-time command buffer, submits it on the compute
- * queue and waits on a fence, so on return every buffer write is visible
- * to the host.
+ * submits on the compute queue and waits on a fence, so on return every
+ * buffer write is visible to the host.
+ *
+ * <p>Multi-slot pipeline (q-superchunk-port-0281, the VK adaptation of
+ * upstream {@code gpu.batchPipelineDepth} / {@code gpu.asyncReadback}):
+ * a program owns {@code pipelineDepth} independent submission slots,
+ * each with its own command buffer, fence and descriptor set.
+ * {@link #leaseSlot()} hands out slots round-robin (waiting on the
+ * slot's previous fence first, which is the ring's backpressure), a
+ * lease records and submits without waiting, and the returned
+ * {@link Submission} is awaited whenever the caller needs the results —
+ * so up to {@code pipelineDepth} dispatches can be in flight at once.
+ * Depth 1 (the default) is exactly the old single-submit shape.
+ * Callers that share buffers between submissions must give each slot
+ * its own buffer set (see {@code OverworldVkTerrain}); the slot
+ * discipline only serialises submissions, not buffer ownership.
  */
 public final class VkComputeProgram implements AutoCloseable {
 
@@ -98,33 +111,334 @@ public final class VkComputeProgram implements AutoCloseable {
         }
     }
 
+    /** One independent in-flight dispatch slot (see class javadoc). */
+    private static final class Slot {
+        VkCommandBuffer cmd;
+        long fence;
+        long descriptorSet;
+        volatile boolean inFlight;
+    }
+
+    /** A submitted dispatch; await it before reading its output buffers. */
+    public static final class Submission {
+        private final VkComputeProgram program;
+        private final int slot;
+
+        private Submission(VkComputeProgram program, int slot) {
+            this.program = program;
+            this.slot = slot;
+        }
+
+        public int slot() {
+            return slot;
+        }
+
+        /** Blocks until the dispatch has finished and its writes are host-visible. */
+        public void awaitCompletion() {
+            program.awaitSlot(slot);
+        }
+
+        /** True once the dispatch has finished (never blocks). */
+        public boolean isComplete() {
+            return program.isSlotComplete(slot);
+        }
+    }
+
+    /**
+     * A leased slot, ready to record one submission. Obtained from
+     * {@link #leaseSlot()}; the lease is consumed by exactly one
+     * {@code submit*} call.
+     */
+    public final class SlotLease {
+        private final int slot;
+        private boolean used;
+
+        private SlotLease(int slot) {
+            this.slot = slot;
+        }
+
+        public int slot() {
+            return slot;
+        }
+
+        /**
+         * Binds all created buffers in creation order into this slot's
+         * descriptor set, records a dispatch of {@code groupCountX}
+         * workgroups and submits it without waiting.
+         */
+        public Submission submit(int groupCountX) {
+            return submitInternal(groupCountX, null, 0);
+        }
+
+        /**
+         * Records {@code this} followed by a compute shader memory
+         * barrier and {@code second} into this slot and submits without
+         * waiting. Both programs must have the same pipeline depth and
+         * their descriptor sets for this slot index already updated via
+         * {@link #updateDescriptors(int, Buffer...)}; the chained partner
+         * must be dedicated to this pairing (its slot sets are consumed
+         * in the same slot sequence as this program's).
+         */
+        public Submission submitChained(int firstGroupsX, VkComputeProgram second, int secondGroupsX) {
+            if (second.pipelineDepth() != pipelineDepth()) {
+                throw new IllegalArgumentException(
+                        "chained programs must share a pipeline depth");
+            }
+            return submitInternal(firstGroupsX, second, secondGroupsX);
+        }
+
+        private Submission submitInternal(int groupsX, VkComputeProgram second, int secondGroupsX) {
+            if (used) {
+                throw new IllegalStateException("slot lease already consumed");
+            }
+            used = true;
+            return submitToSlot(slot, groupsX, second, secondGroupsX);
+        }
+    }
+
     private final VkDevice device;
     private final long shaderModule;
     private final long descriptorSetLayout;
     private final long pipelineLayout;
     private final long pipeline;
-    private final long descriptorPool;
-    private final long descriptorSet;
     private final long commandPool;
-    private final VkCommandBuffer reusableCmd;
-    private final long reusableFence;
+    private final int storageBufferCount;
+    private long descriptorPool;
+    private Slot[] slots = new Slot[0];
+    private int nextSlot;
     private final List<Buffer> buffers = new ArrayList<>();
     private boolean closed;
 
     private VkComputeProgram(VkDevice device, long shaderModule, long descriptorSetLayout,
-                             long pipelineLayout, long pipeline, long descriptorPool,
-                             long descriptorSet, long commandPool,
-                             VkCommandBuffer reusableCmd, long reusableFence) {
+                             long pipelineLayout, long pipeline, long commandPool,
+                             int storageBufferCount) {
         this.device = device;
         this.shaderModule = shaderModule;
         this.descriptorSetLayout = descriptorSetLayout;
         this.pipelineLayout = pipelineLayout;
         this.pipeline = pipeline;
-        this.descriptorPool = descriptorPool;
-        this.descriptorSet = descriptorSet;
         this.commandPool = commandPool;
-        this.reusableCmd = reusableCmd;
-        this.reusableFence = reusableFence;
+        this.storageBufferCount = storageBufferCount;
+    }
+
+    /** The number of independent in-flight dispatch slots (default 1). */
+    public synchronized int pipelineDepth() {
+        return slots.length;
+    }
+
+    /**
+     * Resizes the slot ring. Only allowed while no submission is in
+     * flight (call right after {@link #compile}); existing descriptor
+     * bindings are dropped and must be re-issued via
+     * {@link #updateDescriptors}.
+     */
+    public synchronized void setPipelineDepth(int depth) {
+        if (closed) {
+            throw new IllegalStateException("program is closed");
+        }
+        if (depth < 1) {
+            throw new IllegalArgumentException("pipeline depth must be >= 1");
+        }
+        if (depth == slots.length) {
+            return;
+        }
+        for (Slot s : slots) {
+            if (s.inFlight) {
+                throw new IllegalStateException(
+                        "cannot change pipeline depth while submissions are in flight");
+            }
+        }
+        destroySlots();
+        initSlots(depth);
+    }
+
+    private void initSlots(int depth) {
+        try (MemoryStack stack = stackPush()) {
+            VkDescriptorPoolSize.Buffer poolSize = VkDescriptorPoolSize.calloc(1, stack);
+            poolSize.get(0)
+                    .type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                    .descriptorCount(storageBufferCount * depth);
+            VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
+                    .pPoolSizes(poolSize)
+                    .maxSets(depth);
+            LongBuffer pPool = stack.mallocLong(1);
+            checkVk(vkCreateDescriptorPool(device, poolInfo, null, pPool), "vkCreateDescriptorPool");
+            descriptorPool = pPool.get(0);
+
+            long[] layouts = new long[depth];
+            java.util.Arrays.fill(layouts, descriptorSetLayout);
+            VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
+                    .descriptorPool(descriptorPool)
+                    .pSetLayouts(stack.longs(layouts));
+            LongBuffer pSets = stack.mallocLong(depth);
+            checkVk(vkAllocateDescriptorSets(device, allocInfo, pSets), "vkAllocateDescriptorSets");
+
+            VkCommandBufferAllocateInfo cmdAlloc = VkCommandBufferAllocateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                    .commandPool(commandPool)
+                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                    .commandBufferCount(depth);
+            PointerBuffer pCmds = stack.mallocPointer(depth);
+            checkVk(vkAllocateCommandBuffers(device, cmdAlloc, pCmds), "vkAllocateCommandBuffers");
+
+            Slot[] created = new Slot[depth];
+            for (int i = 0; i < depth; i++) {
+                Slot s = new Slot();
+                s.descriptorSet = pSets.get(i);
+                s.cmd = new VkCommandBuffer(pCmds.get(i), device);
+                LongBuffer pFence = stack.mallocLong(1);
+                checkVk(vkCreateFence(device, VkFenceCreateInfo.calloc(stack)
+                        .sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence), "vkCreateFence");
+                s.fence = pFence.get(0);
+                created[i] = s;
+            }
+            slots = created;
+            nextSlot = 0;
+        }
+    }
+
+    private void destroySlots() {
+        if (slots.length == 0) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            PointerBuffer pCmds = stack.mallocPointer(slots.length);
+            for (int i = 0; i < slots.length; i++) {
+                vkDestroyFence(device, slots[i].fence, null);
+                pCmds.put(i, slots[i].cmd.address());
+            }
+            vkFreeCommandBuffers(device, commandPool, pCmds);
+        }
+        vkDestroyDescriptorPool(device, descriptorPool, null);
+        descriptorPool = NULL;
+        slots = new Slot[0];
+        nextSlot = 0;
+    }
+
+    /**
+     * Leases the next slot round-robin. If that slot's previous
+     * submission is still in flight, waits for it first — that wait is
+     * the ring's backpressure, so at most {@link #pipelineDepth()}
+     * submissions are ever outstanding per program.
+     */
+    public SlotLease leaseSlot() {
+        if (closed) {
+            throw new IllegalStateException("program is closed");
+        }
+        int idx;
+        synchronized (this) {
+            idx = nextSlot;
+            nextSlot = (nextSlot + 1) % slots.length;
+        }
+        awaitSlot(idx);
+        return new SlotLease(idx);
+    }
+
+    private void awaitSlot(int slot) {
+        Slot s = slots[slot];
+        if (!s.inFlight) {
+            return;
+        }
+        try (MemoryStack stack = stackPush()) {
+            checkVk(vkWaitForFences(device, stack.longs(s.fence), true, Long.MAX_VALUE),
+                    "vkWaitForFences");
+        }
+        s.inFlight = false;
+    }
+
+    private boolean isSlotComplete(int slot) {
+        Slot s = slots[slot];
+        if (!s.inFlight) {
+            return true;
+        }
+        int status = vkGetFenceStatus(device, s.fence);
+        if (status == VK_SUCCESS) {
+            s.inFlight = false;
+            return true;
+        }
+        if (status != VK_NOT_READY) {
+            checkVk(status, "vkGetFenceStatus");
+        }
+        return false;
+    }
+
+    /** Waits for every in-flight submission on this program. */
+    public void awaitAllSlots() {
+        for (int i = 0; i < slots.length; i++) {
+            awaitSlot(i);
+        }
+    }
+
+    private Submission submitToSlot(int slotIdx, int groupsX, VkComputeProgram second, int secondGroupsX) {
+        Slot s = slots[slotIdx];
+        try (MemoryStack stack = stackPush()) {
+            if (second == null) {
+                writeDescriptors(s.descriptorSet, buffers.toArray(new Buffer[0]), stack);
+            }
+            VkCommandBuffer cmd = s.cmd;
+            checkVk(vkResetCommandBuffer(cmd, 0), "vkResetCommandBuffer");
+            VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+            checkVk(vkBeginCommandBuffer(cmd, beginInfo), "vkBeginCommandBuffer");
+
+            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout,
+                    0, stack.longs(s.descriptorSet), null);
+            vkCmdDispatch(cmd, groupsX, 1, 1);
+
+            if (second != null) {
+                VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
+                barrier.get(0)
+                        .sType(VK_STRUCTURE_TYPE_MEMORY_BARRIER)
+                        .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+                        .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+                vkCmdPipelineBarrier(cmd,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                        0,
+                        barrier, null, null);
+
+                Slot s2 = second.slots[slotIdx];
+                vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipeline);
+                vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipelineLayout,
+                        0, stack.longs(s2.descriptorSet), null);
+                vkCmdDispatch(cmd, secondGroupsX, 1, 1);
+            }
+
+            checkVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
+
+            LongBuffer pFence = stack.longs(s.fence);
+            checkVk(vkResetFences(device, pFence), "vkResetFences");
+            VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                    .pCommandBuffers(stack.pointers(cmd));
+            checkVk(vkQueueSubmit(VkComputeBackend.getQueue(), submit, s.fence), "vkQueueSubmit");
+            s.inFlight = true;
+            return new Submission(this, slotIdx);
+        }
+    }
+
+    private void writeDescriptors(long set, Buffer[] bindings, MemoryStack stack) {
+        VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(bindings.length, stack);
+        for (int i = 0; i < bindings.length; i++) {
+            Buffer b = bindings[i];
+            VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
+            info.get(0)
+                    .buffer(b.buffer)
+                    .offset(0)
+                    .range(b.size);
+            writes.get(i)
+                    .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                    .dstSet(set)
+                    .dstBinding(i)
+                    .descriptorCount(1)
+                    .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                    .pBufferInfo(info);
+        }
+        vkUpdateDescriptorSets(device, writes, null);
     }
 
     /** Compiles GLSL compute source (entry point "main") into a pipeline. */
@@ -182,26 +496,6 @@ public final class VkComputeProgram implements AutoCloseable {
                     "vkCreateComputePipelines");
             long pipeline = pPipeline.get(0);
 
-            VkDescriptorPoolSize.Buffer poolSize = VkDescriptorPoolSize.calloc(1, stack);
-            poolSize.get(0)
-                    .type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                    .descriptorCount(storageBufferCount);
-            VkDescriptorPoolCreateInfo poolInfo = VkDescriptorPoolCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO)
-                    .pPoolSizes(poolSize)
-                    .maxSets(1);
-            LongBuffer pPool = stack.mallocLong(1);
-            checkVk(vkCreateDescriptorPool(device, poolInfo, null, pPool), "vkCreateDescriptorPool");
-            long pool = pPool.get(0);
-
-            VkDescriptorSetAllocateInfo allocInfo = VkDescriptorSetAllocateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO)
-                    .descriptorPool(pool)
-                    .pSetLayouts(stack.longs(setLayout));
-            LongBuffer pSet = stack.mallocLong(1);
-            checkVk(vkAllocateDescriptorSets(device, allocInfo, pSet), "vkAllocateDescriptorSets");
-            long set = pSet.get(0);
-
             VkCommandPoolCreateInfo cmdPoolInfo = VkCommandPoolCreateInfo.calloc(stack)
                     .sType(VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO)
                     .flags(VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT)
@@ -210,22 +504,10 @@ public final class VkComputeProgram implements AutoCloseable {
             checkVk(vkCreateCommandPool(device, cmdPoolInfo, null, pCmdPool), "vkCreateCommandPool");
             long cmdPool = pCmdPool.get(0);
 
-            VkCommandBufferAllocateInfo cmdAlloc = VkCommandBufferAllocateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                    .commandPool(cmdPool)
-                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                    .commandBufferCount(1);
-            PointerBuffer pCmd = stack.mallocPointer(1);
-            checkVk(vkAllocateCommandBuffers(device, cmdAlloc, pCmd), "vkAllocateCommandBuffers");
-            VkCommandBuffer reusableCmd = new VkCommandBuffer(pCmd.get(0), device);
-
-            LongBuffer pFence = stack.mallocLong(1);
-            checkVk(vkCreateFence(device, VkFenceCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence), "vkCreateFence");
-            long reusableFence = pFence.get(0);
-
-            return new VkComputeProgram(device, module, setLayout, pipelineLayout, pipeline,
-                    pool, set, cmdPool, reusableCmd, reusableFence);
+            VkComputeProgram program = new VkComputeProgram(device, module, setLayout,
+                    pipelineLayout, pipeline, cmdPool, storageBufferCount);
+            program.initSlots(1);
+            return program;
         } finally {
             MemoryUtil.memFree(spirv);
         }
@@ -319,80 +601,42 @@ public final class VkComputeProgram implements AutoCloseable {
         MemoryUtil.memCopy(source.mappedAddress, MemoryUtil.memAddress(dst), dst.remaining());
     }
 
-    /** Updates this program's descriptor set bindings explicitly (supports shared buffers). */
+    /**
+     * Updates every slot's descriptor set bindings explicitly (supports
+     * shared buffers used by all slots).
+     */
     public void updateDescriptors(Buffer... bindings) {
         if (closed) {
             throw new IllegalStateException("program is closed");
         }
         try (MemoryStack stack = stackPush()) {
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(bindings.length, stack);
-            for (int i = 0; i < bindings.length; i++) {
-                Buffer b = bindings[i];
-                VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
-                info.get(0)
-                        .buffer(b.buffer)
-                        .offset(0)
-                        .range(b.size);
-                writes.get(i)
-                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstSet(descriptorSet)
-                        .dstBinding(i)
-                        .descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                        .pBufferInfo(info);
+            for (Slot s : slots) {
+                writeDescriptors(s.descriptorSet, bindings, stack);
             }
-            vkUpdateDescriptorSets(device, writes, null);
+        }
+    }
+
+    /** Updates one slot's descriptor set bindings (per-slot buffer sets). */
+    public void updateDescriptors(int slot, Buffer... bindings) {
+        if (closed) {
+            throw new IllegalStateException("program is closed");
+        }
+        try (MemoryStack stack = stackPush()) {
+            writeDescriptors(slots[slot].descriptorSet, bindings, stack);
         }
     }
 
     /**
      * Dispatches {@code this} followed by a compute shader memory barrier and
-     * {@code second} in a single command buffer and queue submission. Both
-     * programs must have their descriptor sets already updated via
-     * {@link #updateDescriptors}.
+     * {@code second} in a single command buffer and queue submission, and
+     * waits for completion. Both programs must have their descriptor sets
+     * already updated via {@link #updateDescriptors}.
      */
     public void dispatchChained(int firstGroupsX, VkComputeProgram second, int secondGroupsX) {
         if (closed || second.closed) {
             throw new IllegalStateException("program is closed");
         }
-        try (MemoryStack stack = stackPush()) {
-            checkVk(vkResetCommandBuffer(reusableCmd, 0), "vkResetCommandBuffer");
-            VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
-                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-            checkVk(vkBeginCommandBuffer(reusableCmd, beginInfo), "vkBeginCommandBuffer");
-
-            vkCmdBindPipeline(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            vkCmdBindDescriptorSets(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout,
-                    0, stack.longs(descriptorSet), null);
-            vkCmdDispatch(reusableCmd, firstGroupsX, 1, 1);
-
-            VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
-            barrier.get(0)
-                    .sType(VK_STRUCTURE_TYPE_MEMORY_BARRIER)
-                    .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
-                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
-            vkCmdPipelineBarrier(reusableCmd,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                    0,
-                    barrier, null, null);
-
-            vkCmdBindPipeline(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipeline);
-            vkCmdBindDescriptorSets(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipelineLayout,
-                    0, stack.longs(second.descriptorSet), null);
-            vkCmdDispatch(reusableCmd, secondGroupsX, 1, 1);
-
-            checkVk(vkEndCommandBuffer(reusableCmd), "vkEndCommandBuffer");
-
-            LongBuffer pFence = stack.longs(reusableFence);
-            checkVk(vkResetFences(device, pFence), "vkResetFences");
-            VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
-                    .pCommandBuffers(stack.pointers(reusableCmd));
-            checkVk(vkQueueSubmit(VkComputeBackend.getQueue(), submit, reusableFence), "vkQueueSubmit");
-            checkVk(vkWaitForFences(device, pFence, true, Long.MAX_VALUE), "vkWaitForFences");
-        }
+        leaseSlot().submitChained(firstGroupsX, second, secondGroupsX).awaitCompletion();
     }
 
     /**
@@ -404,60 +648,7 @@ public final class VkComputeProgram implements AutoCloseable {
         if (closed) {
             throw new IllegalStateException("program is closed");
         }
-        try (MemoryStack stack = stackPush()) {
-            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(buffers.size(), stack);
-            for (int i = 0; i < buffers.size(); i++) {
-                Buffer b = buffers.get(i);
-                VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
-                info.get(0)
-                        .buffer(b.buffer)
-                        .offset(0)
-                        .range(b.size);
-                writes.get(i)
-                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
-                        .dstSet(descriptorSet)
-                        .dstBinding(i)
-                        .descriptorCount(1)
-                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
-                        .pBufferInfo(info);
-            }
-            vkUpdateDescriptorSets(device, writes, null);
-
-            VkCommandBufferAllocateInfo cmdAlloc = VkCommandBufferAllocateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
-                    .commandPool(commandPool)
-                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
-                    .commandBufferCount(1);
-            PointerBuffer pCmd = stack.mallocPointer(1);
-            checkVk(vkAllocateCommandBuffers(device, cmdAlloc, pCmd), "vkAllocateCommandBuffers");
-            VkCommandBuffer cmd = new VkCommandBuffer(pCmd.get(0), device);
-
-            VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
-                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
-            checkVk(vkBeginCommandBuffer(cmd, beginInfo), "vkBeginCommandBuffer");
-            vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
-            vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout,
-                    0, stack.longs(descriptorSet), null);
-            vkCmdDispatch(cmd, groupCountX, 1, 1);
-            checkVk(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
-
-            LongBuffer pFence = stack.mallocLong(1);
-            checkVk(vkCreateFence(device, org.lwjgl.vulkan.VkFenceCreateInfo.calloc(stack)
-                    .sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence), "vkCreateFence");
-            long fence = pFence.get(0);
-            try {
-                VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
-                        .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
-                        .pCommandBuffers(stack.pointers(cmd));
-                checkVk(vkQueueSubmit(VkComputeBackend.getQueue(), submit, fence), "vkQueueSubmit");
-                checkVk(vkWaitForFences(device, stack.longs(fence), true, Long.MAX_VALUE),
-                        "vkWaitForFences");
-            } finally {
-                vkDestroyFence(device, fence, null);
-                vkFreeCommandBuffers(device, commandPool, pCmd);
-            }
-        }
+        leaseSlot().submit(groupCountX).awaitCompletion();
     }
 
     @Override
@@ -475,9 +666,8 @@ public final class VkComputeProgram implements AutoCloseable {
             vkFreeMemory(device, b.memory, null);
         }
         buffers.clear();
-        vkDestroyFence(device, reusableFence, null);
+        destroySlots();
         vkDestroyCommandPool(device, commandPool, null);
-        vkDestroyDescriptorPool(device, descriptorPool, null);
         vkDestroyPipeline(device, pipeline, null);
         vkDestroyPipelineLayout(device, pipelineLayout, null);
         vkDestroyDescriptorSetLayout(device, descriptorSetLayout, null);

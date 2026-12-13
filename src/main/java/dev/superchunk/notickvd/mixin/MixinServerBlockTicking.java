@@ -18,16 +18,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * class; {@link PlayerChunkMapEntry#sendToPlayers()} is the single sending
  * point, so the duplicate-suppression gate is hung there instead.
  *
- * <p>TODO(1122): in 1.21 the cancel only suppressed the <em>second</em>
- * (block-ticking-stage) send, leaving the accessible-stage send intact. In
- * 1.12.2 sendToPlayers is the only send, so cancelling it unconditionally
- * when {@code ensureChunkCorrectness=false} would break delivery entirely.
- * The gate is therefore recorded here but must be reconciled with the
- * no-tick sending path (see MixinServerAccessibleChunkSending) at
- * integration time: the correct 1.12.2 form is "skip the vanilla
- * player-tracking send for chunks the no-tick loader already sent", which
- * needs the loader's sent-set, not a blanket cancel. Kept cancellable-ready
- * but currently non-cancelling on purpose.
+ * <p>Resolution (q-superchunk-port-0277, status separation): the feared
+ * duplicate send cannot occur in 1.12.2. The no-tick loader only loads and
+ * force-keeps chunks; it never sends chunk data (there is no loader
+ * sent-set to reconcile against), and {@code sendToPlayers} on a
+ * PlayerChunkMapEntry is the single send point, reached only for chunks a
+ * player entry watches, which no-tick-only chunks by definition are not.
+ * The Sending status is therefore vanilla's own entry path, and this gate
+ * is non-cancelling permanently, not as a placeholder: cancelling here
+ * would break the only delivery path. The handler is kept as the named
+ * seat in case a future sending path is ever added to the loader, at
+ * which point the loader's sent-set belongs in this check.
  */
 @Pseudo
 @Mixin(PlayerChunkMapEntry.class)
@@ -38,9 +39,8 @@ public abstract class MixinServerBlockTicking {
     @Inject(method = "sendToPlayers", at = @At("HEAD"), cancellable = true)
     private void superchunk$preventDuplicateChunkSending(CallbackInfoReturnable<Boolean> cir) {
         if (!Config.ensureChunkCorrectness) {
-            // TODO(1122): see class Javadoc - do NOT ci.cancel() here until
-            // the no-tick sending path is integrated; upstream cancelled its duplicate send at
-            // this exact point in the pipeline.
+            // See class Javadoc (q-0277 resolution): the loader never sends,
+            // so there is no duplicate to suppress; do NOT ci.cancel() here.
         }
     }
 }

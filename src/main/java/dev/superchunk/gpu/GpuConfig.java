@@ -11,7 +11,9 @@ public record GpuConfig(
         int batchWindowMicros,
         int coalesceThreshold,
         int coalesceDwellMs,
-        int coalesceCap
+        int coalesceCap,
+        int batchPipelineDepth,
+        boolean asyncReadback
 ) {
     public static GpuConfig defaults() {
         // enabled stays false by default (GPU offload is opt-in). Since Phase 2C
@@ -39,6 +41,19 @@ public record GpuConfig(
         // gave K median 8 (threshold-trigger dominated, 82/147),
         // B=0.676ms/chunk, GEN 32.823s vs CPU 34.676s (-1.853s, third
         // consecutive GEN<CPU pair), urgent-single 15 -> 18 only.
-        return new GpuConfig(false, FpMode.FP64, "", 128, 500, 8, 1200, 64);
+        // Multi-slot pipeline (q-superchunk-port-0281, the VK adaptation of
+        // upstream gpu.batchPipelineDepth / gpu.asyncReadback): batchPipelineDepth
+        // is the number of independent in-flight dispatch slots in
+        // VkComputeProgram (own command buffer + fence + descriptor set +
+        // buffer set each); asyncReadback lets the Overworld collector issue
+        // a batch into a free slot and complete the readback later, at first
+        // use, instead of parking on the fence inside the dispatch call.
+        // Upstream defaults depth 2 / asyncReadback true, measured on its
+        // OpenCL DFC chain; the 1.12.2 VK terrain path keeps depth 1 /
+        // blocking readback as the default because every 1.12.2 measurement
+        // on record (q-0237, RX 6400) is the serialised shape, and the
+        // mechanism is bit-identical at any depth (same kernels, per-slot
+        // buffers), so raising it is a pure overlap opt-in.
+        return new GpuConfig(false, FpMode.FP64, "", 128, 500, 8, 1200, 64, 1, false);
     }
 }

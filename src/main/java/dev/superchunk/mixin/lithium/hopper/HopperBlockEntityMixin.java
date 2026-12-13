@@ -7,17 +7,20 @@ import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
 // not the 0246 branch's DETACHED empty stub (upstream.common.block.entity): the sleeping mixins implement
 // this branch's interface, so the instanceof checks below only work against it.
 import dev.superchunk.lithium.blockentity.SleepingBlockEntity;
-// TODO(verify): InventoryChangeListener/Tracker, ComparatorTracker, Sectioned*EntityMovementTracker and
-// PlatformModCompat are transcribed by other categories (tracking / inventory-change-tracking); assumed
-// packages below. Sectioned trackers rely on EntitySection which does not exist in 1.12.2 - see notes.
+// TODO(verify): InventoryChangeListener/Tracker, ComparatorTracker and PlatformModCompat are
+// transcribed by other categories (inventory-change-tracking); assumed packages below.
+// Sectioned*EntityMovementTracker is the adapted implementation in
+// dev.superchunk.lithium.tracking.entity (q-superchunk-port-0280; Chunk entity lists
+// stand in for the EntitySections 1.12.2 does not have).
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeListener;
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
 import dev.superchunk.lithium.hopper.*;
 import dev.superchunk.lithium.upstream.common.services.PlatformModCompat;
+import dev.superchunk.lithium.tracking.entity.EntityTrackingSupport;
+import dev.superchunk.lithium.tracking.entity.SectionedInventoryEntityMovementTracker;
+import dev.superchunk.lithium.tracking.entity.SectionedItemEntityMovementTracker;
 import dev.superchunk.lithium.upstream.common.tracking.entity.SectionedEntityMovementListener;
-import dev.superchunk.lithium.upstream.common.tracking.entity.SectionedInventoryEntityMovementTracker;
-import dev.superchunk.lithium.upstream.common.tracking.entity.SectionedItemEntityMovementTracker;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockHopper;
 import net.minecraft.block.state.IBlockState;
@@ -32,6 +35,7 @@ import net.minecraft.tileentity.TileEntityHopper;
 import net.minecraft.util.EnumFacing;
 import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -64,11 +68,14 @@ import java.util.Objects;
  *  - setBlockState(state)                               -> no 1.12.2 TileEntity equivalent-method;
  *        facing-change invalidation moved to a TODO inject on update() (see below)
  *  - worldPosition/level                                -> TileEntity.pos / world fields
- *  - sleeping (SleepingBlockEntity)                     -> other category; EntitySection-based
- *        trackers (SectionedItemEntityMovementTracker etc.) have NO 1.12.2 equivalent: 1.12.2 movement
- *        tracking is Chunk entity lists without sections. Entity-inventory and item-entity fast paths
- *        therefore fall back to vanilla scans (getSourceInventory / getCaptureItems) with TODO(verify);
- *        the upstream tracker logic is preserved in comments in init*Tracker methods.
+ *  - sleeping (SleepingBlockEntity)                     -> other category; the EntitySection-based
+ *        trackers (SectionedItemEntityMovementTracker etc.) are adapted in
+ *        q-superchunk-port-0280 to the 1.12.2 seats that do exist: Chunk entity lists
+ *        (chunk + Y slice as the section) fed by Chunk#addEntity / removeEntityAtIndex,
+ *        World#updateEntityWithOptionalForce and Entity#setLocationAndAngles hooks
+ *        (dev.superchunk.lithium.tracking.entity). Entity-inventory and item-entity
+ *        fast paths consult those trackers and fall back to vanilla scans whenever
+ *        tracking is inactive (config off / CubicChunks stand-down).
  */
 @Mixin(value = TileEntityHopper.class, priority = 950)
 public abstract class HopperBlockEntityMixin extends TileEntity implements UpdateReceiver, LithiumInventory, InventoryChangeListener, SectionedEntityMovementListener {
@@ -147,10 +154,55 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
             return blockInventory;
         }
 
-        // TODO(verify): NO 1.12.2 EQUIVALENT for SectionedInventoryEntityMovementTracker (EntitySection
-        // absent). Upstream: consult tracker, shortcut to null when unchanged since last failed search,
-        // else pick a random tracked inventory entity from the box above. 1.12.2 fallback: vanilla scan.
-        return getSourceInventory(hopper);
+        // q-superchunk-port-0280: entity half via the adapted
+        // SectionedInventoryEntityMovementTracker (see the helper below).
+        return hopperBlockEntity.superchunk$getExtractEntityInventory(world);
+    }
+
+    /**
+     * Entity half of extract resolution: upstream's tracker logic verbatim
+     * (shortcut to null when unchanged since the last failed search, the
+     * failed-search watermark advancing to tickedGameTime on shortcut and
+     * on empty results, random pick among tracked inventory entities, and
+     * lithium-inventory caching of the pick so the optimized extract loop
+     * can change-count it). Falls back to the full vanilla scan whenever
+     * tracking is inactive (config off / CubicChunks stand-down).
+     */
+    private IInventory superchunk$getExtractEntityInventory(World world) {
+        if (world.isRemote) {
+            return getSourceInventory((net.minecraft.tileentity.IHopper) (Object) this);
+        }
+        if (this.extractInventoryEntityTracker == null) {
+            this.initExtractInventoryTracker(world);
+        }
+        SectionedInventoryEntityMovementTracker<IInventory> tracker = this.extractInventoryEntityTracker;
+        if (tracker == null) {
+            return getSourceInventory((net.minecraft.tileentity.IHopper) (Object) this);
+        }
+        if (tracker.isUnchangedSince(this.extractInventoryEntityFailedSearchTime)) {
+            this.extractInventoryEntityFailedSearchTime = this.tickedGameTime;
+            return null;
+        }
+        this.extractInventoryEntityFailedSearchTime = Long.MIN_VALUE;
+        this.shouldCheckSleep = false;
+
+        List<IInventory> entities = tracker.getEntities();
+        if (entities.isEmpty()) {
+            this.extractInventoryEntityFailedSearchTime = this.tickedGameTime;
+            //only set unchanged when no entity present. this allows shortcutting this case
+            //shortcutting the entity present case requires checking its change counter
+            return null;
+        }
+        IInventory inventory = entities.get(world.rand.nextInt(entities.size()));
+        if (inventory instanceof LithiumInventory optimizedInventory) {
+            LithiumStackList extractInventoryStackList = InventoryHelper.getLithiumStackList(optimizedInventory);
+            if (inventory != this.extractInventory || this.extractStackList != extractInventoryStackList) {
+                //not caching the inventory (NO_BLOCK_INVENTORY prevents it)
+                //make change counting on the entity inventory possible, without caching it as block inventory
+                this.cacheExtractLithiumInventory(optimizedInventory);
+            }
+        }
+        return inventory;
     }
 
     /**
@@ -162,7 +214,10 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
     @Inject(method = "transferItemsOut", at = @At("HEAD"), cancellable = true, require = 0)
     private void superchunk$lithiumInsert(CallbackInfoReturnable<Boolean> cir) {
         TileEntityHopper hopperBlockEntity = (TileEntityHopper) (Object) this;
-        IInventory insertInventory = this.getInventoryForHopperTransfer();
+        // q-superchunk-port-0280: resolve through getInsertInventory (cached
+        // block inventory + insert entity tracker) instead of the raw vanilla
+        // getter, so the insert tracker is on the production path.
+        IInventory insertInventory = this.getInsertInventory(this.getWorld());
         if (insertInventory == null || this instanceof ISidedInventory) {
             return; //call the vanilla code to allow other mods inject features
         }
@@ -322,18 +377,56 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
     }
 
     // upstream redirected getAttachedContainer in ejectItems; 1.12.2 transferItemsOut() calls the
-    // private instance getInventoryForHopperTransfer(), shadowed above and used by lithiumInsert.
+    // private instance getInventoryForHopperTransfer(), shadowed above. q-superchunk-port-0280:
+    // the vanilla body's own call is redirected to getInsertInventory as well, so the cached
+    // block inventory and the insert entity tracker serve both the optimized inject above and
+    // the vanilla fallback body (mirrors the extract side's redirect design).
+    @Redirect(method = "transferItemsOut", at = @At(value = "INVOKE", target = "Lnet/minecraft/tileentity/TileEntityHopper;getInventoryForHopperTransfer()Lnet/minecraft/inventory/IInventory;"), require = 0)
+    private IInventory superchunk$redirectInsertInventory(TileEntityHopper hopper) {
+        return this.getInsertInventory(hopper.getWorld());
+    }
 
     // item-entity collection: upstream redirected getItemsAtAndAbove in suckInItems with a
-    // SectionedItemEntityMovementTracker. NO 1.12.2 EQUIVALENT tracker (no EntitySection); the
-    // redirect below therefore delegates to vanilla getCaptureItems. Original logic preserved:
-    //   if tracker unchanged since attemptTime (or was empty and own modCount unchanged) return emptyList;
-    //   else mark attempt, return tracker.getEntities(collectItemEntityBox).
+    // SectionedItemEntityMovementTracker. q-superchunk-port-0280 wires the adapted tracker
+    // (Chunk entity lists as sections) with upstream's shortcut verbatim: skip the scan
+    // when the tracker is unchanged since the last attempt AND (the last attempt found
+    // nothing OR this hopper's own inventory is untouched since then, so a previously
+    // un-capturable item is still un-capturable). Minecart hoppers and inactive
+    // tracking keep the vanilla scan.
     @Redirect(method = "pullItems", at = @At(value = "INVOKE", target = "Lnet/minecraft/tileentity/TileEntityHopper;getCaptureItems(Lnet/minecraft/world/World;DDD)Ljava/util/List;"), require = 0)
     private static List<EntityItem> superchunk$lithiumGetInputItemEntities(World world, double x, double y, double z) {
-        // TODO(verify): wire SectionedItemEntityMovementTracker equivalent when the tracking
-        // category lands; vanilla scan meanwhile.
+        if (!world.isRemote) {
+            TileEntity tileEntity = world.getTileEntity(new BlockPos(MathHelper.floor(x), MathHelper.floor(y), MathHelper.floor(z)));
+            if (tileEntity instanceof HopperBlockEntityMixin hopperMixin) {
+                return hopperMixin.superchunk$getCapturedItemEntities(world, x, y, z);
+            }
+        }
         return TileEntityHopper.getCaptureItems(world, x, y, z);
+    }
+
+    private List<EntityItem> superchunk$getCapturedItemEntities(World world, double x, double y, double z) {
+        if (this.collectItemEntityTracker == null) {
+            this.initCollectItemEntityTracker();
+        }
+        SectionedItemEntityMovementTracker<EntityItem> tracker = this.collectItemEntityTracker;
+        if (tracker == null) {
+            return TileEntityHopper.getCaptureItems(world, x, y, z);
+        }
+        long modCount = InventoryHelper.getLithiumStackList(this).getModCount();
+        if ((this.collectItemEntityTrackerWasEmpty || this.myModCountAtLastItemCollect == modCount)
+                && tracker.isUnchangedSince(this.collectItemEntityAttemptTime)) {
+            this.collectItemEntityAttemptTime = this.tickedGameTime;
+            return Collections.emptyList();
+        }
+        this.myModCountAtLastItemCollect = modCount;
+        this.shouldCheckSleep = false;
+
+        List<EntityItem> entities = tracker.getEntities();
+        this.collectItemEntityAttemptTime = this.tickedGameTime;
+        this.collectItemEntityTrackerWasEmpty = entities.isEmpty();
+        //set unchanged so that if this extract fails and there is no other change to hoppers or items, extracting
+        // items can be skipped.
+        return entities;
     }
 
     private void cacheInsertBlockInventory(IInventory insertInventory) {
@@ -481,31 +574,91 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
         if (blockInventory != null) {
             return blockInventory;
         }
-        // TODO(verify): NO 1.12.2 equivalent for SectionedInventoryEntityMovementTracker; upstream
-        // consulted insertInventoryEntityTracker (unchanged-since shortcut, random pick from box).
-        // 1.12.2 fallback: vanilla getInventoryForHopperTransfer() entity scan.
-        return this.getInventoryForHopperTransfer();
+        // q-superchunk-port-0280: entity half via the adapted
+        // SectionedInventoryEntityMovementTracker, upstream's logic verbatim
+        // (unchanged-since shortcut with the watermark advancing to
+        // tickedGameTime, random pick, lithium-inventory caching of the
+        // pick). Falls back to the vanilla getter when tracking is off.
+        if (world.isRemote) {
+            return this.getInventoryForHopperTransfer();
+        }
+        if (this.insertInventoryEntityTracker == null) {
+            this.initInsertInventoryTracker(world);
+        }
+        SectionedInventoryEntityMovementTracker<IInventory> tracker = this.insertInventoryEntityTracker;
+        if (tracker == null) {
+            return this.getInventoryForHopperTransfer();
+        }
+        if (tracker.isUnchangedSince(this.insertInventoryEntityFailedSearchTime)) {
+            this.insertInventoryEntityFailedSearchTime = this.tickedGameTime;
+            return null;
+        }
+        this.insertInventoryEntityFailedSearchTime = Long.MIN_VALUE;
+        this.shouldCheckSleep = false;
+
+        List<IInventory> entities = tracker.getEntities();
+        if (entities.isEmpty()) {
+            this.insertInventoryEntityFailedSearchTime = this.tickedGameTime;
+            //Remember failed entity search timestamp. This allows shortcutting if no entity movement happens.
+            return null;
+        }
+        IInventory inventory = entities.get(world.rand.nextInt(entities.size()));
+        if (inventory instanceof LithiumInventory optimizedInventory) {
+            LithiumStackList insertInventoryStackList = InventoryHelper.getLithiumStackList(optimizedInventory);
+            if (inventory != this.insertInventory || this.insertStackList != insertInventoryStackList) {
+                this.cacheInsertLithiumInventory(optimizedInventory);
+            }
+        }
+        return inventory;
     }
 
     private void initCollectItemEntityTracker() {
-        // upstream: inputBox = getSuckAabb().move(worldPosition); tracker = SectionedItemEntityMovementTracker.registerAt(serverLevel, inputBox, ItemEntity.class)
-        // 1.12.2 getCaptureItems scans getEntitiesWithinAABB directly; box kept for a future tracker port.
-        BlockPos p = this.getPos();
-        AxisAlignedBB inputBox = new AxisAlignedBB(p.getX() - 0.5D, p.getY() + 0.5D, p.getZ() - 0.5D, p.getX() + 1.5D, p.getY() + 1.5D, p.getZ() + 1.5D);
+        // q-superchunk-port-0280: the box is vanilla's capture box, built from
+        // the same IHopper position values getCaptureItems receives:
+        // (x-0.5, y, z-0.5)-(x+0.5, y+1.5, z+0.5). (The transcribed box here
+        // was offset by (+1, +0.5, +1) against vanilla and is corrected.)
+        net.minecraft.tileentity.IHopper self = (net.minecraft.tileentity.IHopper) (Object) this;
+        AxisAlignedBB inputBox = new AxisAlignedBB(self.getXPos() - 0.5D, self.getYPos(), self.getZPos() - 0.5D,
+                self.getXPos() + 0.5D, self.getYPos() + 1.5D, self.getZPos() + 0.5D);
         this.collectItemEntityBox = inputBox;
         this.collectItemEntityAttemptTime = Long.MIN_VALUE;
+        if (this.world != null && !this.world.isRemote && EntityTrackingSupport.isActive()) {
+            this.collectItemEntityTracker = SectionedItemEntityMovementTracker.registerAt(this.world, inputBox, EntityItem.class);
+        }
     }
 
     private void initExtractInventoryTracker(World world) {
-        BlockPos pos = this.getPos().up();
-        this.extractInventoryEntityBox = new AxisAlignedBB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1);
+        // q-superchunk-port-0280: vanilla's entity box for the extract side is
+        // the entity half of getInventoryAtPosition(world, x, y+1, z):
+        // (x-0.5, y+0.5, z-0.5)-(x+0.5, y+1.5, z+0.5) in IHopper position
+        // values. Because IHopper positions are block centres (+0.5), that
+        // scan box is exactly the block box of the position above, matching
+        // upstream's tracker box.
+        net.minecraft.tileentity.IHopper self = (net.minecraft.tileentity.IHopper) (Object) this;
+        this.extractInventoryEntityBox = new AxisAlignedBB(self.getXPos() - 0.5D, self.getYPos() + 0.5D, self.getZPos() - 0.5D,
+                self.getXPos() + 0.5D, self.getYPos() + 1.5D, self.getZPos() + 0.5D);
         this.extractInventoryEntityFailedSearchTime = Long.MIN_VALUE;
+        if (!world.isRemote && EntityTrackingSupport.isActive()) {
+            this.extractInventoryEntityTracker = SectionedInventoryEntityMovementTracker.registerAt(world, this.extractInventoryEntityBox, IInventory.class);
+        }
     }
 
     private void initInsertInventoryTracker(World world) {
-        BlockPos pos = this.getPos().offset(this.lithium$facing());
-        this.insertInventoryEntityBox = new AxisAlignedBB(pos.getX(), pos.getY(), pos.getZ(), pos.getX() + 1, pos.getY() + 1, pos.getZ() + 1);
+        // q-superchunk-port-0280: vanilla's entity box for the insert side is
+        // the entity half of getInventoryAtPosition at the transfer position
+        // (IHopper position + facing offset), i.e. that point +-0.5 on every
+        // axis; as on the extract side this equals the transfer block's
+        // block box, matching upstream's tracker box.
+        EnumFacing facing = this.lithium$facing();
+        net.minecraft.tileentity.IHopper self = (net.minecraft.tileentity.IHopper) (Object) this;
+        double tx = self.getXPos() + (double) facing.getXOffset();
+        double ty = self.getYPos() + (double) facing.getYOffset();
+        double tz = self.getZPos() + (double) facing.getZOffset();
+        this.insertInventoryEntityBox = new AxisAlignedBB(tx - 0.5D, ty - 0.5D, tz - 0.5D, tx + 0.5D, ty + 0.5D, tz + 0.5D);
         this.insertInventoryEntityFailedSearchTime = Long.MIN_VALUE;
+        if (!world.isRemote && EntityTrackingSupport.isActive()) {
+            this.insertInventoryEntityTracker = SectionedInventoryEntityMovementTracker.registerAt(world, this.insertInventoryEntityBox, IInventory.class);
+        }
     }
 
     // upstream: @Inject setBlockState HEAD - invalidate caches when facing changes.
@@ -531,8 +684,10 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
     }
 
     private void invalidateInsertionData() {
-        // upstream unregistered insertInventoryEntityTracker on ServerLevel; NO 1.12.2 tracker (TODO above)
+        // upstream unregistered insertInventoryEntityTracker on ServerLevel;
+        // q-superchunk-port-0280 does the same against the adapted tracker.
         if (this.insertInventoryEntityTracker != null) {
+            this.insertInventoryEntityTracker.unRegister();
             this.insertInventoryEntityTracker = null;
             this.insertInventoryEntityBox = null;
             this.insertInventoryEntityFailedSearchTime = 0L;
@@ -556,11 +711,13 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
 
     private void invalidateExtractionData() {
         if (this.extractInventoryEntityTracker != null) {
+            this.extractInventoryEntityTracker.unRegister();
             this.extractInventoryEntityTracker = null;
             this.extractInventoryEntityBox = null;
             this.extractInventoryEntityFailedSearchTime = 0L;
         }
         if (this.collectItemEntityTracker != null) {
+            this.collectItemEntityTracker.unRegister();
             this.collectItemEntityTracker = null;
             this.collectItemEntityBox = null;
             this.collectItemEntityTrackerWasEmpty = false;
@@ -671,17 +828,26 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
                 }
                 if (listenToInsertEntities) {
                     if (this.insertInventoryEntityTracker == null) {
+                        this.initInsertInventoryTracker(this.world);
+                    }
+                    if (this.insertInventoryEntityTracker == null) {
                         return;
                     }
                     this.insertInventoryEntityTracker.listenToEntityMovementOnce(this);
                 }
                 if (listenToExtractEntities) {
                     if (this.extractInventoryEntityTracker == null) {
+                        this.initExtractInventoryTracker(this.world);
+                    }
+                    if (this.extractInventoryEntityTracker == null) {
                         return;
                     }
                     this.extractInventoryEntityTracker.listenToEntityMovementOnce(this);
                 }
                 if (listenToItemEntities) {
+                    if (this.collectItemEntityTracker == null) {
+                        this.initCollectItemEntityTracker();
+                    }
                     if (this.collectItemEntityTracker != null) {
                         this.collectItemEntityTracker.listenToEntityMovementOnce(this);
                     } else {

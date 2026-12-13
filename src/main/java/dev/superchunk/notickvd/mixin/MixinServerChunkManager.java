@@ -13,12 +13,17 @@ import org.spongepowered.asm.mixin.Mixin;
  * still visited to flush pending broadcasts, and filtered the entity tick
  * list to simulation-distance chunks.
  *
- * <p>TODO(1122): neither hook has a 1.12.2 counterpart point. 1.12.2 block
- * ticking runs inside {@link WorldServer} tick/updateEntities over loaded
- * chunks with no ticking/full distinction, and there is no simulation
- * distance to filter entities by (PlayerChunkMapEntry listeners are the only
- * proximity notion). The upstream decision logic is retained below as a
- * helper for the integration stage; no injection is registered from it yet.
+ * <p>Resolution (q-superchunk-port-0277, status separation): neither hook
+ * needs a 1.12.2 counterpart point in this class. The entity-tick filter is
+ * realized at the per-object tick funnels instead
+ * ({@code MixinWorldStatusGates}: entities and tile entities of no-tick-only
+ * chunks do not tick), and the block-tick half at the polling iterable
+ * ({@code MixinWorldServerStatusFilter}). The broadcast-flush half has no
+ * 1.12.2 substance: block-change broadcasts for a chunk are delivered
+ * through its PlayerChunkMapEntry, and a no-tick-only chunk by definition
+ * has no entry and no watchers, so there is never a pending broadcast to
+ * flush for it. The upstream decision logic is retained below as a helper
+ * documenting the shape; no injection is registered from it.
  */
 @Mixin(WorldServer.class)
 public abstract class MixinServerChunkManager {

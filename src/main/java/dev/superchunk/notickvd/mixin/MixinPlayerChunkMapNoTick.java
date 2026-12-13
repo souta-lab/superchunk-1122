@@ -123,6 +123,20 @@ public abstract class MixinPlayerChunkMapNoTick implements ChunkTicketManagerExt
     }
 
     @Override
+    public boolean c2me$isNoTickOnlyChunk(int x, int z) {
+        if (this.superchunk$noTickSystem == null) {
+            return false;
+        }
+        // A player entry means vanilla watches (and ticks) this chunk; the
+        // entry check comes first so a stale loader snapshot can never
+        // suppress a watched chunk.
+        if (((PlayerChunkMap) (Object) this).getEntry(x, z) != null) {
+            return false;
+        }
+        return this.superchunk$noTickSystem.isManagedChunk(x, z);
+    }
+
+    @Override
     public void c2me$closeNoTickVD() {
         if (this.superchunk$noTickSystem != null) {
             this.superchunk$noTickSystem.close();

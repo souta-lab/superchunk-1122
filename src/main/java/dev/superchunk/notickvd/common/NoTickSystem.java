@@ -158,6 +158,11 @@ public class NoTickSystem {
     }
 
     /** Diagnostic gauge: size of the no-tick ring for this world. */
+    /** q-superchunk-port-0277: whether the no-tick loader holds this chunk. */
+    public boolean isManagedChunk(int x, int z) {
+        return this.playerNoTickLoader.isManagedChunk(ChunkPos.asLong(x, z));
+    }
+
     public int getManagedChunksCount() {
         return this.playerNoTickLoader.getManagedChunksCount();
     }
