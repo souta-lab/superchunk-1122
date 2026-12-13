@@ -38,7 +38,7 @@ public abstract class EntityDataAccessorMixin {
         Entity entity = (Entity) (Object) this;
         if (entity instanceof EntityItem) {
             Object changeListener = ((EntityAccessor) entity).getChangeListener();
-            if (changeListener instanceof dev.superchunk.lithium.common.tracking.entity.ToggleableMovementTracker) { dev.superchunk.lithium.common.tracking.entity.ToggleableMovementTracker tracker = (dev.superchunk.lithium.common.tracking.entity.ToggleableMovementTracker) changeListener;
+            if (changeListener instanceof dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker) { dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker tracker = (dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker) changeListener;
                 tracker.lithium$onMove();
             }
             // TODO(verify): upstream called changeListener.onMove() via EntityInLevelCallback.

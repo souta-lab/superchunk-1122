@@ -6,10 +6,10 @@
 // does not notify subscribers by itself, so occupied/full counters rely on set()/add()/remove() paths only - TODO(verify).
 package dev.superchunk.lithium.hopper;
 
-import dev.superchunk.lithium.api.inventory.LithiumDefaultedList;
-import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
-import dev.superchunk.lithium.common.util.change_tracking.ChangePublisher;
-import dev.superchunk.lithium.common.util.change_tracking.ChangeSubscriber;
+import dev.superchunk.lithium.upstream.api.inventory.LithiumDefaultedList;
+import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
+import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangePublisher;
+import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangeSubscriber;
 import dev.superchunk.mixin.lithium.hopper.NonNullListAccessor;
 import net.minecraft.util.NonNullList;
 import net.minecraft.util.math.MathHelper;

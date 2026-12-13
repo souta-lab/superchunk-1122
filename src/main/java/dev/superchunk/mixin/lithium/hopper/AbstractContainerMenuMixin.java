@@ -1,7 +1,7 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.api.inventory.LithiumInventory;
+import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
 import dev.superchunk.lithium.hopper.InventoryHelper;
 import net.minecraft.inventory.Container;
 import net.minecraft.inventory.IInventory;

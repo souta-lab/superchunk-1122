@@ -2,8 +2,8 @@
 package dev.superchunk.lithium.hopper;
 
 // TODO(verify): LithiumTransferConditionInventory / LithiumInventory etc. are transcribed by the
-// api/inventory category; package dev.superchunk.lithium.api.inventory is the assumed 1.12.2 home.
-import dev.superchunk.lithium.api.inventory.LithiumTransferConditionInventory;
+// api/inventory category; package dev.superchunk.lithium.upstream.api.inventory (q-0263: unified to the 0246 branch placement).
+import dev.superchunk.lithium.upstream.api.inventory.LithiumTransferConditionInventory;
 import net.minecraft.block.Block;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.inventory.ISidedInventory;

@@ -2,7 +2,7 @@
 // NO 1.12.2 EQUIVALENT: ChiseledBookShelfBlockEntity does not exist in 1.12.2 (added 1.20).
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.api.inventory.LithiumTransferConditionInventory;
+import dev.superchunk.lithium.upstream.api.inventory.LithiumTransferConditionInventory;
 import net.minecraft.tileentity.TileEntity;
 import org.spongepowered.asm.mixin.Mixin;
 

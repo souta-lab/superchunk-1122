@@ -1,7 +1,7 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.common.block.entity.ShapeUpdateHandlingBlockBehaviour;
+import dev.superchunk.lithium.upstream.common.block.entity.ShapeUpdateHandlingBlockBehaviour;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.EnumFacing;

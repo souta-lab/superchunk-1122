@@ -2,8 +2,7 @@
 // 1.12.2 mapping: CompoundContainer -> InventoryLargeChest (CompoundContainerAccessor: upperChest/lowerChest).
 package dev.superchunk.lithium.hopper;
 
-import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
-import dev.superchunk.mixin.lithium.hopper.InventoryLargeChestAccessor;
+import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import net.minecraft.inventory.InventoryLargeChest;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.item.ItemStack;
