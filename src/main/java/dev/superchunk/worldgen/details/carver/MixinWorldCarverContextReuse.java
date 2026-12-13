@@ -7,6 +7,16 @@
 // below, including the unresolved wrap overlap with
 // MixinWorldCarverEllipsoidScratch). Re-register only after the wrap is
 // re-targeted at verified per-site signatures and re-measured.
+//
+// CLOSED — premise absent (sc-partial2-1213, AUDIT §18): the firing audit
+// (§16.2 #6/#7) established from the decompiled 1.12.2 sources that the
+// ONLY MutableBlockPos allocation in MapGenCaves/MapGenRavine is the
+// dead local already wrapped by MixinWorldCarverEllipsoidScratch
+// ordinal 0. The 1.12.2 carvers make no per-candidate-block cursor
+// allocation, so there is no allocation stream for this reuse to save:
+// the upstream mechanism's premise does not exist in 1.12.2 (same class
+// of finding as MixinWorldCarverLavaState). This file stays detached
+// permanently; do not re-register it.
 package dev.superchunk.worldgen.details.carver;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;

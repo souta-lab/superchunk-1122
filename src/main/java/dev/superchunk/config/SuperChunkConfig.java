@@ -281,8 +281,13 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                // q-superchunk-port-0243: populate defaults (off, dynamic count).
-                false,
+                // q-superchunk-port-0243: populate defaults (dynamic count).
+                // Default ON since the held-submission dedup fix
+                // (PopulatePool.submitHeld): the re-submission churn that
+                // kept this opt-in (~75M no-op executions per session) is
+                // gone; the real-run gate for the ON form is recorded in
+                // superchunk-partial2-1213/RESULT-2026-12-13.md.
+                true,
                 defaultWorkerCount(),
                 // q-superchunk-port-0272 re-review: lithium.fluidFlow default on.
                 true,
