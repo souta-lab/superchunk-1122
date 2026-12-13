@@ -668,9 +668,11 @@ public record SuperChunkConfig(
         int coalesceThreshold = parseInt(props, "gpu.coalesceThreshold", def.gpuConfig().coalesceThreshold(), 0, 128);
         int coalesceDwellMs = parseInt(props, "gpu.coalesceDwellMs", def.gpuConfig().coalesceDwellMs(), 0, 10_000);
         int coalesceCap = parseInt(props, "gpu.coalesceCap", def.gpuConfig().coalesceCap(), 1, 1024);
+        int batchPipelineDepth = parseInt(props, "gpu.batchPipelineDepth", def.gpuConfig().batchPipelineDepth(), 1, 8);
+        boolean asyncReadback = parseBool(props, "gpu.asyncReadback", def.gpuConfig().asyncReadback());
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
-                coalesceThreshold, coalesceDwellMs, coalesceCap);
+                coalesceThreshold, coalesceDwellMs, coalesceCap, batchPipelineDepth, asyncReadback);
 
         // dist.* (distribution): predictive generation, upstream player.predictiveGen.*
         boolean distPredicted = parseBool(props, "dist.predictiveGen", def.distConfig().predictiveGenEnabled());
@@ -823,6 +825,14 @@ public record SuperChunkConfig(
                 # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
+                # Multi-slot dispatch pipeline (q-superchunk-port-0281):
+                # batchPipelineDepth 1-8 in-flight dispatch slots in the VK
+                # backend (1 = the serialised shape every measurement on
+                # record used); asyncReadback lets the Overworld collector
+                # complete a submitted batch's readback at first use
+                # instead of parking on the fence inside the dispatch.
+                gpu.batchPipelineDepth=%d
+                gpu.asyncReadback=%s
 
                 # Distribution (delivery): predictive generation ahead of
                 # fast-moving players (upstream player.predictiveGen.*).
@@ -912,6 +922,8 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().coalesceThreshold(),
                 cfg.gpuConfig().coalesceDwellMs(),
                 cfg.gpuConfig().coalesceCap(),
+                cfg.gpuConfig().batchPipelineDepth(),
+                cfg.gpuConfig().asyncReadback(),
                 cfg.distConfig().predictiveGenEnabled(),
                 cfg.distConfig().lookaheadSeconds(),
                 cfg.distConfig().maxPredictedChunks(),
