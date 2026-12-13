@@ -27,6 +27,7 @@
     "lithium.WalkNodeProcessorMixin",
     "lithium.BlockCollisionShapeMixin",
     "lithium.BlockLightHookMixin",
+    "lithium.BlockDynamicLiquidFlowMixin",
     "dist.MixinPlayerChunkMapPredictiveGen",
     "dist.MixinPlayerChunkMapFullSpeed",
     "dist.MixinPlayerChunkMapLatencyMetrics",
