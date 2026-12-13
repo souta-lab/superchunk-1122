@@ -1,3 +1,14 @@
+// DETACHED (2026-12-13, firing audit): unregistered from
+// mixins.superchunk.worldgen-details.json. The 1.12.2 premise does not exist:
+// vanilla MapGenCaves already caches the lava state in the static final
+// BLK_LAVA (Blocks.LAVA.getDefaultState(), MapGenCaves line 15), so there is
+// no per-call createLegacyBlock() cost to remove. The only lava
+// getDefaultState() INVOKE sits in <clinit>; the wrap's remaining in-method
+// site (MapGenCaves' top.getBlock().getDefaultState()) is a pass-through for
+// non-lava instances by the handler's own check. On top of that, MixinExtras
+// wrap annotations receive no refmap entries in this build, so the MCP-named
+// INVOKE target could not match under the SRG runtime anyway (audit probe:
+// zero hits). Re-register only if a real per-call lava-state site appears.
 package dev.superchunk.worldgen.details.carver;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;

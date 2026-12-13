@@ -25,9 +25,14 @@ import java.util.List;
  *
  * <p>// PORT-NOTE: upstream injects HEAD of {@code ChunkMap.tick()V} (once per server tick
  * per world). 1.12.2 PlayerChunkMap has no per-tick method called on that cadence; its
- * per-tick entry point is {@code updatePlayerPosition(EntityPlayerMP)}, invoked per player
- * per tick. The hook therefore injects there and de-duplicates to once per world tick via
- * {@code world.getTotalWorldTime()} (tracker.tick would otherwise advance once per player).
+ * per-player entry point is {@code updateMovingPlayer(EntityPlayerMP)}, invoked per player
+ * per tick from PlayerList. The hook therefore injects there and de-duplicates to once per
+ * world tick via {@code world.getTotalWorldTime()} (tracker.tick would otherwise advance
+ * once per player).
+ * // FIRING-AUDIT 2026-12-13: this hook originally named {@code updatePlayerPosition},
+ * a method that does not exist anywhere in 1.12.2 (the transcription invented it from the
+ * upstream name); with require = 0 the injector was silently skipped and PredictiveGen
+ * never ticked in production. Corrected to the real 1.12.2 name below.
  * {@code require = 0} keeps a renamed/absent target non-fatal, matching upstream's
  * defensive stance, and @Inject (no @Overwrite) avoids collisions with mods that also hook
  * chunk-send paths (VintageFix/LoliASM/UniversalTweaks/StellarCore/Pulsar/Alfheim).
@@ -57,7 +62,7 @@ public abstract class MixinPlayerChunkMapPredictiveGen {
     @Unique
     private long superchunk$lastTickTime = Long.MIN_VALUE;
 
-    @Inject(method = "updatePlayerPosition", at = @At("HEAD"), require = 0)
+    @Inject(method = "updateMovingPlayer", at = @At("HEAD"), require = 0)
     private void superchunk$predictiveTick(EntityPlayerMP player, CallbackInfo ci) {
         if (!PredictiveGen.ENABLED) return;
         PredictiveGen.refresh();

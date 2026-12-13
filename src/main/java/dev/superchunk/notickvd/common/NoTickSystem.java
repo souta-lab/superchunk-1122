@@ -21,9 +21,10 @@ import java.util.concurrent.ThreadFactory;
  * the upstream single-scheduler-thread discipline for the loader).
  *
  * <p>Upstream also carried SuperChunk's predictiveGen corridor loader
- * (fed from a ChunkMap tick mixin in another module). That consumer is not
- * part of this transcription and depends on the separate delivery work, so
- * the predictive feed methods below keep the upstream signatures as no-ops.
+ * (fed from a ChunkMap tick mixin in another module). In the 1.12.2 tree the
+ * ported tracker publishes directly to its own loader (see the predictive
+ * feeds section below), so those feed methods keep the upstream signatures
+ * as deliberate no-ops.
  */
 public class NoTickSystem {
 
@@ -64,27 +65,28 @@ public class NoTickSystem {
     }
 
     // ===== Predictive feeds (upstream SuperChunk player.predictiveGen) =====
-    // TODO(1122): upstream forwarded these to a PredictiveChunkLoader sharing
-    // this scheduler queue and the mainBeforeTicketTicks queue. The predictive
-    // tracker/loader lives in a separate ported module (not transcribed in
-    // q-superchunk-port-0247, and its delivery work is handled elsewhere), so
-    // the feeds are retained as no-ops to preserve the upstream API shape.
-    // Wire them to that loader when it lands in the 1.12.2 tree.
+    // Resolved (peripheral wiring pass): upstream forwarded these to a
+    // PredictiveChunkLoader sharing this scheduler queue and the
+    // mainBeforeTicketTicks queue. In the 1.12.2 tree the ported
+    // PredictiveGenTracker is driven by MixinPlayerChunkMapPredictiveGen and
+    // publishes directly to its own PredictiveChunkLoader on the server
+    // thread, so nothing calls these methods; they are retained as no-ops
+    // purely to preserve the upstream API shape.
 
     public void superchunk$predictiveUpdate(UUID playerId, double x, double z, double vxPerTick, double vzPerTick) {
-        // TODO(1122): see above - no predictive loader in the 1.12.2 tree yet.
+        // Intentionally a no-op; see the section comment above.
     }
 
     public void superchunk$predictivePosition(UUID playerId, double x, double z) {
-        // TODO(1122): see above - no predictive loader in the 1.12.2 tree yet.
+        // Intentionally a no-op; see the section comment above.
     }
 
     public void superchunk$predictiveRemove(UUID playerId) {
-        // TODO(1122): see above - no predictive loader in the 1.12.2 tree yet.
+        // Intentionally a no-op; see the section comment above.
     }
 
     public void superchunk$predictivePurge(UUID playerId) {
-        // TODO(1122): see above - no predictive loader in the 1.12.2 tree yet.
+        // Intentionally a no-op; see the section comment above.
     }
 
     /**

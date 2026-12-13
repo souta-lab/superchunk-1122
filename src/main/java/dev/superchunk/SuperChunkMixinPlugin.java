@@ -30,8 +30,10 @@ import java.util.Set;
  *   genuine conflict, so SuperChunk stands down its whole chunkio group when UT is present.</li>
  *   <li>Alfheim and Pulsar are full lighting engines: they {@code @Overwrite} Chunk lighting
  *   methods, cancel vanilla lighting entry points, and hook Chunk construction. SuperChunk's
- *   {@code ChunkFastBuilderMixin} rewrites Chunk construction from the primer, so it stands
- *   down when a lighting engine is present and lets that engine own chunk semantics.</li>
+ *   {@code ChunkFastBuilderMixin} rewrites Chunk construction from the primer, so it
+ *   originally stood down when a lighting engine was present. The stand-down was later
+ *   re-grained per engine (Pulsar coexists, rivals still stand it down); the current
+ *   contract is the lighting-layering bullet below.</li>
  *   <li>VintageFix (Chunk.getBlockState overwrite, ChunkProviderServer chunk-map swap) and
  *   StellarCore (Chunk TE-cache / alternate-constructor hooks) were audited and have no
  *   injection-point collision with SuperChunk; no stand-down is applied for them.</li>
@@ -44,17 +46,33 @@ import java.util.Set;
  *   when OTG is present, in every world, rather than risking interference in the
  *   worlds OTG does not own. Chunk IO and the server prefetch pool do not touch
  *   generator semantics and stay enabled.</li>
- *   <li>Lighting is delegated to Pulsar (q-superchunk-port-0239, decided
- *   2026-12-13, replacing the q-0219 hybrid rule): SuperChunk ships no
- *   lighting engine of its own — its former native engine and the
- *   {@code mixin.lighting} group were removed, and lighting optimization
- *   is Pulsar's job. Pulsar is a hard dependency
- *   ({@code required-after:pulsar}): SuperChunk does not load without
- *   it. The external-lighting
- *   detection set (Pulsar / Alfheim / Phosphor / Hesperus) is kept
- *   because those engines own Chunk construction semantics, so
- *   {@code ChunkFastBuilderMixin} still stands down when any of them is
- *   present. UniversalTweaks' smooth-lighting tweak was checked against
+ *   <li>Lighting layering on top of Pulsar (q-superchunk-port-0239 as
+ *   amended by q-superchunk-port-0262, decided 2026-12-13): Pulsar is
+ *   the base lighting engine and a hard dependency
+ *   ({@code required-after:pulsar}) — SuperChunk does not load without
+ *   it, and SuperChunk ships no propagation engine of its own (the
+ *   q-0219 native engine stays removed: Pulsar owns the propagation
+ *   entry points, e.g. it cancels {@code World.checkLightFor} and the
+ *   vanilla Chunk lighting bookkeeping at HEAD, so a second engine at
+ *   the same entry points would be a rival replacement, not a layer).
+ *   What SuperChunk stacks on top of that base is feed- and query-side
+ *   only: (a) {@code ChunkFastBuilderMixin}, the primer-to-storage
+ *   conversion that feeds chunks into Pulsar's pipeline, and
+ *   (b) {@code BlockLightHookMixin}, which serves the Forge
+ *   position-aware light hooks from {@code StateFlagCache} for blocks
+ *   that do not override them. Pulsar's own jar (0.7.7-beta, audited
+ *   2026-12-13) was checked for (a): its Chunk injections are a
+ *   {@code <init>(World, int, int)} RETURN initialiser plus
+ *   read/onLoad/onUnload hooks, and its vanilla-lighting cancellations
+ *   ({@code generateSkylightMap} and friends) run after the fill loop
+ *   either way — nothing touches the primer constructor or its fill
+ *   loop, so the builder coexists with Pulsar and no longer stands
+ *   down for it. The rival engines (Alfheim / Phosphor / Hesperus)
+ *   keep the {@code ChunkFastBuilderMixin} stand-down: their Chunk
+ *   construction hooks were not re-audited to that depth, and
+ *   compatibility wins ties. If a rival engine is present alongside
+ *   Pulsar, the rival stand-down still applies.
+ *   UniversalTweaks' smooth-lighting tweak was checked against
  *   the co-load jar (2026-12-13): it targets client
  *   {@code BlockModelRenderer} ambient occlusion, not the light engine,
  *   so it is not part of this set.</li>
@@ -77,7 +95,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Mixin");
 
     private boolean hasCubicChunks;
-    private boolean hasExternalLightingMod;
+    private boolean hasPulsar;
+    private boolean hasRivalLightingEngine;
     private boolean hasUniversalTweaks;
     private boolean hasOpenTerrainGenerator;
     private boolean hasLoliASM;
@@ -88,10 +107,17 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     @Override
     public void onLoad(String mixinPackage) {
         this.hasCubicChunks = isClassPresent("io.github.opencubicchunks.cubicchunks.core.CubicChunks");
-        this.hasExternalLightingMod =
+        // Pulsar is the required base lighting engine (required-after:pulsar):
+        // it is always present in a loadable SuperChunk install, and the
+        // SuperChunk layers are designed to stack on top of it, so its
+        // presence alone stands nothing down (q-superchunk-port-0262).
+        this.hasPulsar = isClassPresent("com.sumirelabs.pulsar.core.RgbMixinSelection");
+        // Rival lighting engines (Phosphor lineage): full Chunk-construction
+        // owners whose primer-constructor surface was not re-audited; the
+        // ChunkFastBuilder stand-down is kept for them (compat first).
+        this.hasRivalLightingEngine =
                 isClassPresent("dev.redstudio.alfheim.Alfheim")
                         || isClassPresent("me.jellysquid.mods.phosphor.mod.PhosphorMod")
-                        || isClassPresent("com.sumirelabs.pulsar.core.RgbMixinSelection")
                         // Hesperus (Phosphor fork). Several entry-class
                         // spellings are probed because the exact main class
                         // differs between builds; the package is stable.
@@ -102,8 +128,13 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasCubicChunks) {
             LOGGER.info("Detected CubicChunks; standing down SuperChunk chunk-storage mixins.");
         }
-        if (this.hasExternalLightingMod) {
-            LOGGER.info("Detected Alfheim/Phosphor/Pulsar/Hesperus; standing down SuperChunk ChunkFastBuilder mixin.");
+        if (this.hasPulsar) {
+            LOGGER.info("Detected Pulsar (required base lighting engine); SuperChunk layers stay enabled on top of it.");
+            LOGGER.info("Detected Pulsar; standing down SuperChunk MixinHeightmapPrimeFast (Pulsar's MixinChunkVanillaLighting owns Chunk#generateSkylightMap; firing audit 2026-12-13).");
+        }
+        if (this.hasRivalLightingEngine) {
+            LOGGER.info("Detected Alfheim/Phosphor/Hesperus; standing down SuperChunk ChunkFastBuilder mixin.");
+            LOGGER.info("Detected rival lighting engine; standing down SuperChunk MixinHeightmapPrimeFast (Chunk#generateSkylightMap is the lighting engine's seat; firing audit 2026-12-13).");
         }
         // LoliASM marker verified against the co-load jar (loliasm-5.32,
         // 2026-12-13 census): zone.rong.loliasm.core.LoliMixinPlugin is the
@@ -261,8 +292,24 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 && !distToggle(() -> dev.superchunk.clientlink.ClientLinkConfig.ENABLED)) {
             return false;
         }
-        if (this.hasExternalLightingMod
+        if (shouldStandDownChunkFastBuilder(this.hasPulsar, this.hasRivalLightingEngine)
                 && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
+            return false;
+        }
+        // Firing audit (2026-12-13): MixinHeightmapPrimeFast hooks
+        // Chunk#generateSkylightMap, which the lighting engines own.
+        // Pulsar's MixinChunkVanillaLighting does that method's whole job
+        // (its own heightmap descent included) in a HEAD cancellable inject
+        // and cancels; same-priority callbacks registered after it never run,
+        // so the fast descent could not fire in the production co-load at
+        // all — and out-prioritising Pulsar would break the lighting
+        // delegation (q-superchunk-port-0239). Unlike ChunkFastBuilder
+        // (which stacks on Pulsar and stands down only for rivals), this
+        // hook's seat is the cancelled method itself, so it stands down
+        // for Pulsar AND the rival engines alike; it stays live only in
+        // lighting-engine-free configurations.
+        if ((this.hasPulsar || this.hasRivalLightingEngine)
+                && mixinClassName.equals("dev.superchunk.worldgen.details.heightmap.MixinHeightmapPrimeFast")) {
             return false;
         }
         // q-superchunk-port-0241: LoliASM's data-structure/bugfix surface is
@@ -346,6 +393,20 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+    }
+
+    /**
+     * ChunkFastBuilder stand-down contract under the layering policy
+     * (q-superchunk-port-0262, 2026-12-13): the builder stands down only
+     * for a rival lighting engine (Alfheim / Phosphor / Hesperus). Pulsar
+     * is the required base engine and was audited to coexist with the
+     * builder (see the class javadoc), so Pulsar's presence alone never
+     * stands it down; with both present, the rival stand-down wins.
+     * {@code hasPulsar} is part of the signature so the contract is
+     * stated — and testable — in full, not because it changes the result.
+     */
+    static boolean shouldStandDownChunkFastBuilder(boolean hasPulsar, boolean hasRivalLightingEngine) {
+        return hasRivalLightingEngine;
     }
 
     /** dist.* config gate read: any trouble applying the mixin is worse than a no-op hook. */

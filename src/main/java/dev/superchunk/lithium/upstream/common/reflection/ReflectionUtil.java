@@ -51,11 +51,18 @@ public class ReflectionUtil {
     //How to find the remapped methods:
     //1) Run in the debugger: System.out.println(FabricLoader.getInstance().getMappingResolver().getNamespaceData("intermediary").methodNames)
     //2) Ctrl+F for the method name, in this case "onEntityCollision". Make sure to find the correct one.
-    // 1.12.2 adaptation (q-0263): 1.21 BlockState#entityInside(BlockState, Level, BlockPos, Entity)
-    // corresponds to Block#onEntityCollidedWithBlock(World, BlockPos, IBlockState, Entity).
-    // TODO(1122): the name is the MCP name; resolving the runtime (SRG) name needs a
-    // PlatformMappingInformation implementation, which this port does not register yet.
-    private static final String REMAPPED_ON_ENTITY_COLLISION = "onEntityCollidedWithBlock";
+    // 1.12.2 adaptation (q-0263, resolved in the peripheral wiring pass): 1.21
+    // BlockState#entityInside(BlockState, Level, BlockPos, Entity) corresponds to
+    // Block#onEntityCollision(World, BlockPos, IBlockState, Entity) in the 1.12.2
+    // (MCP/Cleanroom) namespace, SRG name func_180634_a (mcp_stable 39 methods.csv,
+    // verified against the RFG srg-mcp.srg for net/minecraft/block/Block). The runtime
+    // name is resolved through the registered PlatformMappingInformation service
+    // (dev.superchunk.lithium.forge1122.ForgeMappingInformation): MCP in a
+    // deobfuscated environment, SRG in production.
+    private static final String REMAPPED_ON_ENTITY_COLLISION = PlatformMappingInformation.INSTANCE.mapMethodName(
+            "srg", "net/minecraft/block/Block", "func_180634_a",
+            "(Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/block/state/IBlockState;Lnet/minecraft/entity/Entity;)V",
+            "onEntityCollision");
     private static final WeakHashMap<Class<?>, Boolean> CACHED_IS_ENTITY_TOUCHABLE = new WeakHashMap<>();
     public static boolean isBlockStateEntityTouchable(IBlockState operand) {
         Class<? extends Block> blockClazz = operand.getBlock().getClass();

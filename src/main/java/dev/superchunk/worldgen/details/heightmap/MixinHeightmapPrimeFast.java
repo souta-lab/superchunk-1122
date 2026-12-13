@@ -1,238 +1,306 @@
 package dev.superchunk.worldgen.details.heightmap;
 
-import dev.superchunk.worldgen.detailsimpl.heightmap.TopHolder;
-
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectList;
-import it.unimi.dsi.fastutil.objects.ObjectListIterator;
-import java.lang.reflect.Field;
-import java.util.function.Predicate;
-import net.minecraft.block.state.IBlockState;
-import net.minecraft.init.Blocks;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.World;
+import net.minecraft.world.WorldType;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * SuperChunk: section-direct heightmap priming (runs twice per chunk — at surface prime
- * and again at full status).
+ * SuperChunk: section-direct heightmap priming inside 1.12.2
+ * {@code Chunk#generateSkylightMap}.
  *
- * <p><b>Why.</b> Vanilla descends each of the 256 columns calling
- * {@code chunk.getBlockState(mutablePos)} PER BLOCK — full bounds-check + section-index
- * + {@code hasOnlyAir} + palette decode — including through long air runs above terrain.
+ * <p><b>Why.</b> {@code generateSkylightMap} is the universal priming entry point —
+ * every generated chunk runs it (all four vanilla generators call it), and its first
+ * phase descends each of the 256 columns calling {@code getBlockLightOpacity(x, y, z)}
+ * per block from the top filled segment down: a full {@code getBlockState} (bounds
+ * check + section index + palette decode) per step, including through long air runs.
  *
- * <p><b>What changes (and what must NOT).</b> ONLY the y-descent's block source:
- * sections are hoisted per 16-y run; {@code hasOnlyAir()} sections are skipped wholesale
- * (for a ProtoChunk, vanilla's read returns the canonical AIR state there, which fails
- * the {@code !state.is(AIR)} test → provably zero iterator interactions and zero
- * writes); non-empty sections read {@code section.getBlockState(x, y&15, z)} — the exact
- * value vanilla's ProtoChunk read resolves to for in-bounds y. Everything else,
- * INCLUDING vanilla's deliberately quirky growing-list/iterator/{@code back(i)}
- * machinery (it has observable stateful semantics), is replicated verbatim. All reads
- * are in-bounds by construction (scan starts at highestSectionPosition+15).
+ * <p><b>What changes (and what must NOT).</b> Only the descent's traversal shape:
+ * sections that are absent ({@code null} storage) or empty ({@code isEmpty()}, i.e.
+ * blockRefCount == 0, hence all-air) are skipped wholesale — every block in them reads
+ * as canonical AIR, whose light opacity is 0, so vanilla's per-block test cannot stop
+ * there: skipping is bit-exact. Inside a non-empty section the descent calls the
+ * shadowed vanilla {@code getBlockLightOpacity(int, int, int)} per block, so the test
+ * itself (including its not-yet-loaded {@code getLightOpacity()} branch) is vanilla's
+ * own. The skylight fill that follows the descent in the same method is replicated
+ * statement-for-statement (same loop shape, same {@code setSkyLight} /
+ * {@code notifyLightSet} calls), as are the {@code precipitationHeightMap = -999}
+ * reset, the {@code heightMapMinimum} tracking and the final {@code dirty = true}.
  *
- * <p>Exact-class {@code ProtoChunk} gate — {@code LevelChunk} (debug-world branch) and
- * {@code ImposterProtoChunk}/modded chunks fall through to vanilla.
- * Disable with {@code -Dsuperchunk.worldgen.primeHeightmapsFast=false}.
+ * <p>Exact-class {@code Chunk} gate: subclasses (e.g. {@code EmptyChunk}) fall through
+ * to vanilla, as do debug worlds ({@code DEBUG_ALL_BLOCK_STATES} makes
+ * {@code getBlockState} synthesize states instead of reading the storage arrays, which
+ * the section-direct reads bypass).
+ * Disable with {@code -Dsuperchunk.worldgen.primeHeightmapsFast=false};
+ * cross-check the fast descent against vanilla's on every call (fast path computed
+ * into scratch, vanilla left to run, results compared) with
+ * {@code -Dsuperchunk.worldgen.primeHeightmapsFast.verify=true}.
  *
- * <p><b>1.12.2 transcription notes.</b> 1.12.2 has no {@code Heightmap} class, no
- * {@code primeHeightmaps(ChunkAccess, Set<Types>)}, no {@code ProtoChunk} and no
- * per-type heightmaps: a {@link Chunk} carries the single {@code int[256]} heightMap
- * (field {@code heightMap}/{@code field_76634_f}), primed from the block storage array
- * when the chunk is built. The section-direct descent transcribes onto
- * {@code Chunk.getBlockStorageArray()} + {@code ExtendedBlockStorage.getBlockState(x, y&15, z)};
- * the exact-class gate becomes exact-{@code Chunk} (the {@code EmptyChunk} subclass falls
- * through to vanilla); and the per-type {@code isOpaque} predicates collapse to the one
- * heightmap test (see {@link #superchunk$isHeightBlock}). The growing-list/iterator
- * machinery is kept verbatim with a one-element type list, per upstream's "replicate
- * verbatim" contract.
+ * <p><b>Firing-audit note (2026-12-13).</b> This unit went through two dead forms
+ * before this one. (1) The original transcription wrapped a method named
+ * {@code calculateInitialHeightmap} via MixinExtras {@code @WrapMethod}: that method
+ * does not exist in 1.12.2 and wrap annotations receive no refmap entries in this
+ * build, so it could never fire. (2) A conversion to {@code Chunk#generateHeightMap}
+ * (the {@code onLoad} priming method) applied cleanly but still never fired on a
+ * dedicated server across fresh-generation and disk-reload boots — that method is
+ * {@code @SideOnly(Side.CLIENT)} and does not execute in the dedicated-server
+ * environment. {@code generateSkylightMap} is the seat that actually runs on both
+ * sides, so the fast descent lives here now, with a first-fire log line so a future
+ * silent death is visible in the boot log.
+ *
+ * <p><b>Lighting-engine stand-down.</b> In the production co-load this hook still
+ * does not run — deliberately. Pulsar (a hard dependency, q-superchunk-port-0239)
+ * owns {@code generateSkylightMap}: its {@code MixinChunkVanillaLighting} performs
+ * the method's whole job, heightmap descent included, in a HEAD cancellable inject
+ * and cancels, and later same-priority callbacks never execute (verified against
+ * the Pulsar 0.7.7-beta jar and the audit's co-load runs, where this mixin applied
+ * but its handler was never reached). {@code SuperChunkMixinPlugin} therefore
+ * stands this mixin down whenever an external lighting engine (Pulsar / Alfheim /
+ * Phosphor / Hesperus) is present, the same rule as {@code ChunkFastBuilderMixin}.
+ * The hook is live — and was verify-proven bit-exact — in lighting-engine-free
+ * configurations only. Audit §16 classifies the unit accordingly.
  */
-// 1122-ADAPT: upstream's foreign-hook scan is dev.superchunk.worldgen.ForeignHooks over
-// "net.minecraft.world.level.levelgen.Heightmap#primeHeightmaps". Neither ForeignHooks nor
-// MixinTargetScan exists in this 1.12.2 tree; following the details/flat precedent
-// (MixinFlatLevelSourceFill), the probe is transcribed as a stand-down check that currently
-// always reports CLEAR (UNKNOWN=0 / CLEAR=1 kept numerically identical), with the upstream
-// call shape preserved in the comment at SUPERCHUNK$HOOKS below.
 @Mixin(Chunk.class)
 public abstract class MixinHeightmapPrimeFast {
+
+    @Unique
+    private static final Logger SUPERCHUNK$LOGGER = LogManager.getLogger("SuperChunk-Worldgen");
 
     @Unique
     private static final boolean SUPERCHUNK$ENABLED =
             Boolean.parseBoolean(System.getProperty("superchunk.worldgen.primeHeightmapsFast", "true"));
 
-    /** Stand down when another mod hooks the replaced method ({@code ForeignHooks}). */
     @Unique
-    private static byte superchunk$hooks;
-    // Upstream state: ForeignHooks.UNKNOWN / CLEAR / hooked, probed via
-    // ForeignHooks.state("The heightmap priming replica (Heightmap.primeHeightmaps)",
-    // "net.minecraft.world.level.levelgen.Heightmap#primeHeightmaps").
-    // 1122-ADAPT: stubbed CLEAR until a 1.12.2 ForeignHooks port exists; the 1.12.2 site a
-    // future probe would name is the Chunk heightmap priming method (see SUPERCHUNK$PRIME_METHOD).
+    private static final boolean SUPERCHUNK$VERIFY =
+            Boolean.parseBoolean(System.getProperty("superchunk.worldgen.primeHeightmapsFast.verify", "false"));
 
     @Unique
-    private static boolean superchunk$unhooked() {
-        byte state = superchunk$hooks;
-        if (state == 0) { // == ForeignHooks.UNKNOWN: upstream probes ForeignHooks; stubbed CLEAR
-            state = 1;    // == ForeignHooks.CLEAR
-            superchunk$hooks = state;
-        }
-        return state == 1;
+    private static final AtomicBoolean SUPERCHUNK$LOGGED = new AtomicBoolean();
+
+    @Unique
+    private static final AtomicLong SUPERCHUNK$CHECKS = new AtomicLong();
+
+    @Unique
+    private static final AtomicLong SUPERCHUNK$BAD = new AtomicLong();
+
+    @Shadow
+    private int[] heightMap;
+
+    @Shadow
+    private int[] precipitationHeightMap;
+
+    @Shadow
+    private int heightMapMinimum;
+
+    @Shadow
+    private boolean dirty;
+
+    @Shadow
+    private World world;
+
+    @Shadow
+    private ExtendedBlockStorage[] storageArrays;
+
+    @Shadow
+    public int x;
+
+    @Shadow
+    public int z;
+
+    @Shadow
+    public abstract int getTopFilledSegment();
+
+    @Shadow
+    private int getBlockLightOpacity(int x, int y, int z) {
+        throw new AssertionError();
     }
 
-    // 1122-ADAPT: upstream wrapped Heightmap#primeHeightmaps(ChunkAccess, Set<Types>) via
-    // @WrapMethod. 1.12.2 Chunk has no such method; its heightmap is primed inside the chunk
-    // construction path. The method name below is the MCP candidate for that priming entry
-    // point and is NOT verified in this batch, hence require = 0 (degrades to vanilla if the
-    // name/site moves, same contract as upstream). The load-bearing logic is superchunk$primeFast
-    // below, kept as a standalone static helper operating on a Chunk.
-    // 1122-ADAPT: the MCP name of the Chunk heightmap array, read reflectively (same field
-    // candidates the port's MinableRunsTest uses: "heightMap" / SRG "field_76634_f").
+    /** Verify-mode scratch: the fast descent's result for the in-flight call. */
     @Unique
-    private static final String SUPERCHUNK$PRIME_METHOD = "calculateInitialHeightmap";
+    private int[] superchunk$verifyHeights;
 
     @Unique
-    private static final Field SUPERCHUNK$HEIGHT_MAP = superchunk$heightMapField();
+    private int superchunk$verifyMin;
 
     @Unique
-    private static Field superchunk$heightMapField() {
-        try {
-            Field f;
-            try {
-                f = Chunk.class.getDeclaredField("heightMap");
-            } catch (NoSuchFieldException missing) {
-                f = Chunk.class.getDeclaredField("field_76634_f");
-            }
-            f.setAccessible(true);
-            return f;
-        } catch (Throwable t) {
-            return null;
-        }
-    }
+    private boolean superchunk$verifyArmed;
 
-    // @WrapMethod rather than a HEAD-cancel @Inject: same fast-path effect, but the
-    // fallthrough paths compose with other mods' wraps/overwrites of the priming method
-    // instead of pre-empting them at HEAD.
-    @WrapMethod(method = SUPERCHUNK$PRIME_METHOD, require = 0)
-    private void superchunk$primeFastWrapped(Operation<Void> original) {
-        Chunk chunk = (Chunk) (Object) this;
-        if (!SUPERCHUNK$ENABLED || chunk.getClass() != Chunk.class || !superchunk$unhooked()) {
-            original.call();
-            return;
+    @Unique
+    private boolean superchunk$eligible() {
+        if (!SUPERCHUNK$ENABLED) {
+            return false;
         }
-        if (!superchunk$primeFast(chunk)) {
-            original.call();
+        if (((Chunk) (Object) this).getClass() != Chunk.class) {
+            return false; // exact-class gate: subclasses keep vanilla
         }
+        return this.world != null && this.world.getWorldType() != WorldType.DEBUG_ALL_BLOCK_STATES;
     }
 
     /**
-     * The section-direct descent, transcribed statement-for-statement. Returns false when the
-     * chunk cannot be primed this way (vanilla handles it verbatim — upstream's pathological
-     * non-16-aligned-height fallthrough, collapsed here since 1.12.2 height is fixed).
-     *
-     * <p>1122-ADAPT: upstream's {@code j0 = getHighestSectionPosition() + 16} /
-     * {@code minBuild} / {@code getSectionIndex(y)} / {@code SectionPos.sectionToBlockCoord(...)}
-     * become the fixed 1.12.2 geometry: height 256, minY 0, section index {@code y >> 4},
-     * section bottom {@code (y >> 4) << 4}. The {@code j0 > getMaxBuildHeight()} pathological
-     * branch therefore cannot trigger in 1.12.2 and is dropped (noted, not silently rewritten).
+     * The section-direct descent. Writes (or, when {@code out} is non-null, records)
+     * the height each column's descent lands on: {@code out[k << 4 | j]} receives
+     * {@code found + 1} for hit columns and stays 0 for no-hit columns. Returns the
+     * resulting heightMapMinimum (Integer.MAX_VALUE when nothing was hit).
      */
     @Unique
-    private static boolean superchunk$primeFast(Chunk chunk) {
-        if (SUPERCHUNK$HEIGHT_MAP == null) {
-            return false;
-        }
-        final int[] heightMap;
-        try {
-            heightMap = (int[]) SUPERCHUNK$HEIGHT_MAP.get(chunk);
-        } catch (IllegalAccessException e) {
-            return false;
-        }
-        if (heightMap == null || heightMap.length < 256) {
-            return false;
-        }
-        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
-        // 1122-ADAPT: upstream built one Heightmap sink per requested Types entry, each carrying
-        // its own isOpaque predicate (IHeightmapAccess#superchunk$isOpaque) and setHeight invoker
-        // (IHeightmapAccess#superchunk$setHeight) — neither IHeightmapAccess nor Heightmap exists
-        // in 1.12.2. The single 1.12.2 heightMap is the one sink; the growing-list machinery
-        // below runs over the one-element list [heightMap] with the one heightmap test, and
-        // "setHeight(k, l, y + 1)" becomes heightMap[l << 4 | k] = y + 1.
-        int i = 1;
-        ObjectList<int[]> objectlist = new ObjectArrayList<>(i);
-        ObjectListIterator<int[]> iterator = objectlist.iterator();
-        int j = 256;
-        int minBuild = 0;
-
-        for (int k = 0; k < 16; k++) {
-            for (int l = 0; l < 16; l++) {
-                objectlist.add(heightMap);
-
-                int y = j - 1;
-                columnDone:
-                while (y >= minBuild) {
-                    int sIdx = y >> 4;
-                    ExtendedBlockStorage sec = sIdx < sections.length ? sections[sIdx] : null;
-                    int secBottom = sIdx << 4;
-                    if (sec == null) {
-                        // 1122-ADAPT: hasOnlyAir() -> sec == null. In 1.12.2 a section is only
-                        // allocated on a non-air write, so a null section reads as canonical AIR
-                        // throughout vanilla's descent (zero iterator interactions, zero writes),
-                        // exactly upstream's skip argument. Whether an allocated-but-empty section
-                        // can occur here (all blocks removed) is not uniquely determined;
-                        // allocated sections are read per-block below regardless, which stays
-                        // correct either way.
-                        // whole run reads as canonical AIR in vanilla -> zero effect; skip it
-                        y = secBottom - 1;
-                        continue;
+    private int superchunk$descend(int top, int[] out) {
+        int min = Integer.MAX_VALUE;
+        for (int j = 0; j < 16; ++j) {
+            for (int k = 0; k < 16; ++k) {
+                int found = -1;
+                for (int s = (top - 1) >> 4; s >= 0; --s) {
+                    ExtendedBlockStorage sec = this.storageArrays[s];
+                    if (sec == null || sec.isEmpty()) {
+                        continue; // all-air run: vanilla's opacity test cannot stop here
                     }
-                    int yStop = Math.max(secBottom, minBuild);
-                    for (; y >= yStop; y--) {
-                        IBlockState blockstate = sec.get(k, y & 15, l);
-                        if (!superchunk$isAir(blockstate)) {
-                            while (iterator.hasNext()) {
-                                int[] sink = iterator.next();
-                                if (superchunk$isHeightBlock(blockstate)) {
-                                    sink[l << 4 | k] = y + 1;
-                                    iterator.remove();
-                                }
-                            }
+                    int yTop = Math.min(top, (s << 4) + 16) - 1;
+                    int yBot = s << 4;
+                    for (int y = yTop; y >= yBot; --y) {
+                        if (this.getBlockLightOpacity(j, y, k) != 0) {
+                            found = y;
+                            break;
+                        }
+                    }
+                    if (found >= 0) {
+                        break;
+                    }
+                }
+                if (found >= 0) {
+                    int l = found + 1;
+                    if (out != null) {
+                        out[k << 4 | j] = l;
+                    } else {
+                        this.heightMap[k << 4 | j] = l;
+                    }
+                    if (l < min) {
+                        min = l;
+                    }
+                }
+            }
+        }
+        return min;
+    }
 
-                            if (objectlist.isEmpty()) {
-                                break columnDone;
-                            }
+    @Inject(method = "generateSkylightMap", at = @At("HEAD"), cancellable = true, require = 0)
+    private void superchunk$primeFast(CallbackInfo ci) {
+        if (!superchunk$eligible()) {
+            return; // vanilla runs
+        }
+        if (SUPERCHUNK$LOGGED.compareAndSet(false, true)) {
+            SUPERCHUNK$LOGGER.info("[primefast] section-direct heightmap priming active (verify={})",
+                    SUPERCHUNK$VERIFY);
+        }
+        final int top = this.getTopFilledSegment() + 16;
 
-                            iterator.back(i);
+        if (SUPERCHUNK$VERIFY) {
+            // Observational: compute the fast descent into scratch, let vanilla run,
+            // and compare in the RETURN handler. Nothing is written here.
+            if (this.superchunk$verifyHeights == null) {
+                this.superchunk$verifyHeights = new int[256];
+            } else {
+                java.util.Arrays.fill(this.superchunk$verifyHeights, 0);
+            }
+            this.superchunk$verifyMin = superchunk$descend(top, this.superchunk$verifyHeights);
+            this.superchunk$verifyArmed = true;
+            return;
+        }
+
+        this.heightMapMinimum = Integer.MAX_VALUE;
+        for (int j = 0; j < 16; ++j) {
+            for (int k = 0; k < 16; ++k) {
+                this.precipitationHeightMap[j + (k << 4)] = -999;
+            }
+        }
+        int min = superchunk$descend(top, null);
+        if (min != Integer.MAX_VALUE) {
+            this.heightMapMinimum = min;
+        }
+
+        // Vanilla skylight fill, verbatim (Chunk.generateSkylightMap, second phase).
+        if (this.world.provider.hasSkyLight()) {
+            final int i = top - 16;
+            for (int j = 0; j < 16; ++j) {
+                for (int k = 0; k < 16; ++k) {
+                    int k1 = 15;
+                    int i1 = i + 16 - 1;
+
+                    while (true) {
+                        int j1 = this.getBlockLightOpacity(j, i1, k);
+
+                        if (j1 == 0 && k1 != 15) {
+                            j1 = 1;
+                        }
+
+                        k1 -= j1;
+
+                        if (k1 > 0) {
+                            ExtendedBlockStorage extendedblockstorage = this.storageArrays[i1 >> 4];
+
+                            if (extendedblockstorage != null) {
+                                extendedblockstorage.setSkyLight(j, i1 & 15, k, k1);
+                                this.world.notifyLightSet(new BlockPos((this.x << 4) + j, i1, (this.z << 4) + k));
+                            }
+                        }
+
+                        --i1;
+
+                        if (i1 <= 0 || k1 <= 0) {
+                            break;
                         }
                     }
                 }
             }
         }
-        return true;
+
+        this.dirty = true;
+        ci.cancel();
     }
 
-    // 1122-ADAPT: BlockState#is(Blocks.AIR) -> block identity against Blocks.AIR.
-    @Unique
-    private static boolean superchunk$isAir(IBlockState state) {
-        return state == null || state.getBlock() == Blocks.AIR;
-    }
-
-    // 1122-ADAPT: Heightmap.Types#isOpaque (a Predicate<BlockState>) has no single exact
-    // successor in 1.12.2: Chunk's lone heightMap tracks the highest block passing its update
-    // test. The transcribed test is the motion-blocking, non-liquid, non-air test this port
-    // already uses for the 1.12.2 surface-heightmap equivalent in FlatFill
-    // (details/flat/FlatFill.Column). Whether vanilla 1.12.2's Chunk heightMap update uses
-    // exactly this test is NOT uniquely determined by the upstream code; flagged for the
-    // compile/verify pass. (The unused Predicate import mirrors upstream's predicate shape:
-    // SUPERCHUNK$IS_OPAQUE would be this test as a Predicate<IBlockState>.)
-    @Unique
-    private static final Predicate<IBlockState> SUPERCHUNK$IS_OPAQUE =
-            state -> state != null && !state.getMaterial().isLiquid()
-                    && state.getBlock() != Blocks.AIR && state.getMaterial().blocksMovement();
-
-    @Unique
-    private static boolean superchunk$isHeightBlock(IBlockState state) {
-        return SUPERCHUNK$IS_OPAQUE.test(state);
+    @Inject(method = "generateSkylightMap", at = @At("RETURN"), require = 0)
+    private void superchunk$verifyPrime(CallbackInfo ci) {
+        if (!SUPERCHUNK$VERIFY || !this.superchunk$verifyArmed) {
+            return;
+        }
+        this.superchunk$verifyArmed = false;
+        long n = SUPERCHUNK$CHECKS.incrementAndGet();
+        int[] scratch = this.superchunk$verifyHeights;
+        for (int idx = 0; idx < 256; ++idx) {
+            int expected = scratch[idx];
+            // Vanilla only writes on a hit; no-hit columns keep their previous value
+            // in both implementations, so only hit columns are comparable.
+            if (expected != 0 && this.heightMap[idx] != expected) {
+                long bad = SUPERCHUNK$BAD.incrementAndGet();
+                if (bad <= 8) {
+                    SUPERCHUNK$LOGGER.error(
+                            "[primefast] VERIFY MISMATCH chunk ({},{}) column idx={} fast={} vanilla={} (check #{})",
+                            this.x, this.z, idx, expected, this.heightMap[idx], n);
+                }
+            }
+        }
+        if (this.superchunk$verifyMin != Integer.MAX_VALUE
+                && this.heightMapMinimum != this.superchunk$verifyMin) {
+            long bad = SUPERCHUNK$BAD.incrementAndGet();
+            if (bad <= 8) {
+                SUPERCHUNK$LOGGER.error(
+                        "[primefast] VERIFY MISMATCH chunk ({},{}) heightMapMinimum fast={} vanilla={} (check #{})",
+                        this.x, this.z, this.superchunk$verifyMin, this.heightMapMinimum, n);
+            }
+        }
+        if (n == 1 || n % 64 == 0) {
+            SUPERCHUNK$LOGGER.info("[primefast] VERIFY: chunks checked={} MISMATCHES={}",
+                    n, SUPERCHUNK$BAD.get());
+        }
     }
 }

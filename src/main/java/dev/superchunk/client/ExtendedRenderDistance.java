@@ -20,13 +20,13 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
  *       {@code GameSettings.renderDistanceSetting} field.</li>
  *   <li>The NeoForge {@code PacketDistributor} send becomes the Forge
  *       SimpleNetworkWrapper send in {@link ServerExtNetworking}.</li>
- *   <li>TODO(1122): upstream also widened the render-distance option's
- *       slider cap via a separate options mixin ({@code IntRange} cap 32).
- *       1.12.2 GameSettings clamps renderDistanceSetting to 2..32 in its
- *       setter/GUI cycle, so values above 32 need that options-side widening
- *       (not part of the transcribed file set) before the slider can even
- *       hold them; until then this class only fires when the setting is
- *       already &gt; 32 by other means.</li>
+ *   <li>Options slider cap (peripheral wiring pass): upstream widened the
+ *       render-distance option's cap via a separate options mixin
+ *       ({@code IntRange} cap 32). 1.12.2's {@code GameSettings} constructor
+ *       sets {@code Options.RENDER_DISTANCE}'s value max to 32 (64-bit) and
+ *       nothing else ever raises it, so {@link #init()} raises it to
+ *       {@link #maxRenderDistance()} directly through the public
+ *       {@code setValueMax} instead of a mixin.</li>
  *   <li>TODO(1122): upstream checked channel presence on the connection
  *       before sending. Forge 1.12.2 SimpleNetworkWrapper has no equivalent
  *       query on the client handler here, so the send is attempted and
@@ -58,6 +58,12 @@ public final class ExtendedRenderDistance {
 
     /** Called from the mod entry point, client dist only. */
     public static void init() {
+        // Widen the render distance slider cap beyond vanilla's 32 so the
+        // configured maximum can actually be selected in the GUI (see the
+        // class Javadoc). Runs in preInit, after GameSettings construction,
+        // and nothing resets the value afterwards.
+        net.minecraft.client.settings.GameSettings.Options.RENDER_DISTANCE
+                .setValueMax((float) maxRenderDistance());
         MinecraftForge.EVENT_BUS.register(new ExtendedRenderDistance());
     }
 

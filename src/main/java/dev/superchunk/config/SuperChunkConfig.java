@@ -62,6 +62,9 @@ public record SuperChunkConfig(
         // end for the integrate/full-port-1213 union merge).
         boolean populateParallel,
         int populateThreads,
+        // q-superchunk-port-0272 re-review (2026-12-13): Lithium block.fluid.flow
+        // adapted to BlockDynamicLiquid (BFS + diamond state cache).
+        boolean lithiumFluidFlow,
         // C2ME chunk system (2026-12-13): status-scheduled chunk pipeline
         // (worldgen.chunkSystem). Appended at the end like the bundles above.
         boolean chunkSystemEnabled
@@ -112,7 +115,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true);
+                false, defaultWorkerCount(), true, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -281,6 +284,8 @@ public record SuperChunkConfig(
                 // q-superchunk-port-0243: populate defaults (off, dynamic count).
                 false,
                 defaultWorkerCount(),
+                // q-superchunk-port-0272 re-review: lithium.fluidFlow default on.
+                true,
                 // C2ME chunk system default: on (eligible providers only;
                 // worldgen.chunkSystem=false is the kill switch).
                 true
@@ -652,6 +657,7 @@ public record SuperChunkConfig(
         boolean lithiumShapes = parseBool(props, "lithium.shapes", def.lithiumShapes());
         boolean populateParallel = parseBool(props, "worldgen.populateParallel", def.populateParallel());
         int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
+        boolean lithiumFluidFlow = parseBool(props, "lithium.fluidFlow", def.lithiumFluidFlow());
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
@@ -709,7 +715,7 @@ public record SuperChunkConfig(
                 distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
-                clientMaxRenderDistance, populateParallel, populateThreads, chunkSystemEnabled);
+                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -778,12 +784,16 @@ public record SuperChunkConfig(
                 # to fall back to the prefetch/populate wiring above.
                 worldgen.chunkSystem=%s
 
-                # Lighting: SuperChunk ships no lighting engine of its own
-                # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
-                # delegated to the Pulsar mod, which is a required
-                # dependency: SuperChunk does not load without Pulsar
-                # installed. There are no lighting.* keys anymore; keys
-                # left over from older versions are ignored.
+                # Lighting: Pulsar is the base lighting engine and a
+                # required dependency: SuperChunk does not load without
+                # Pulsar installed, and ships no propagation engine of
+                # its own (q-superchunk-port-0239). On top of that base,
+                # SuperChunk stacks its own feed/query layers
+                # (q-superchunk-port-0262): the primer-to-chunk builder
+                # (worldgen.fastChunkBuilder) runs alongside Pulsar, and
+                # lithium.blockStateFlags below serves the Forge light
+                # hooks from a per-state cache. There are no lighting.*
+                # keys; keys left over from older versions are ignored.
 
                 # Lithium-original features (q-superchunk-port-0218). Each
                 # feature is individually toggleable; features whose domain
@@ -791,6 +801,10 @@ public record SuperChunkConfig(
                 lithium.blockStateFlags=%s
                 lithium.aiPathing=%s
                 lithium.shapes=%s
+                # Fluid flow search (Lithium block.fluid.flow adapted to
+                # BlockDynamicLiquid): BFS + cached block states instead of
+                # the vanilla recursive slope search (q-0272 re-review).
+                lithium.fluidFlow=%s
 
                 # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -889,6 +903,7 @@ public record SuperChunkConfig(
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),
+                cfg.lithiumFluidFlow(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),
