@@ -208,6 +208,18 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // q-superchunk-port-0247: No-Tick VD gate (upstream notickvd
+        // MixinPlugin): module enable + ext-render-distance protocol flags,
+        // read from superchunk.properties before preInit loads SuperChunkConfig.
+        // CubicChunks replaces chunk storage entirely, so notickvd stands
+        // down with the other chunk-storage mixins there too.
+        if (mixinClassName.contains(".notickvd.")) {
+            if (this.hasCubicChunks) {
+                return false;
+            }
+            return dev.superchunk.notickvd.MixinPlugin.shouldApplyNoTickVd(mixinClassName);
+        }
+
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
                 || mixinClassName.contains(".mixin.server.")

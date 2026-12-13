@@ -48,7 +48,16 @@ public record SuperChunkConfig(
         int distClientLinkMaxInFlightChunks,
         int distClientLinkMaxInFlightMillis,
         boolean distClientLinkCameraOrder,
-        double distClientLinkTickBudgetMillis
+        double distClientLinkTickBudgetMillis,
+        // q-superchunk-port-0247: No-Tick View Distance transcription toggles
+        // (upstream notickvd Config keys, unified into superchunk.properties).
+        // Appended at the end for the integrate/full-port-1213 union merge.
+        boolean noTickVdEnabled,
+        int noTickVdMaxConcurrentChunkLoads,
+        boolean noTickVdCompatibilityMode,
+        boolean noTickVdEnableExtRenderDistanceProtocol,
+        boolean noTickVdEnsureChunkCorrectness,
+        int clientMaxRenderDistance
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -230,8 +239,39 @@ public record SuperChunkConfig(
                 // ClientLinkConfig).
                 false, 64, 10,
                 false,
-                true, 256, 1024, 250, true, 8.0
+                true, 256, 1024, 250, true, 8.0,
+                // q-superchunk-port-0247: No-Tick VD defaults (upstream values).
+                defaultNoTickVdEnabled(),
+                defaultNoTickVdMaxConcurrentChunkLoads(),
+                defaultNoTickVdCompatibilityMode(),
+                defaultNoTickVdEnableExtRenderDistanceProtocol(),
+                defaultNoTickVdEnsureChunkCorrectness(),
+                defaultClientMaxRenderDistance()
         );
+    }
+
+    public static boolean defaultNoTickVdEnabled() {
+        return true;
+    }
+
+    public static int defaultNoTickVdMaxConcurrentChunkLoads() {
+        return defaultWorkerCount() + 1;
+    }
+
+    public static boolean defaultNoTickVdCompatibilityMode() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnableExtRenderDistanceProtocol() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnsureChunkCorrectness() {
+        return false;
+    }
+
+    public static int defaultClientMaxRenderDistance() {
+        return 32;
     }
 
     public static int defaultWorkerCount() {
@@ -611,11 +651,25 @@ public record SuperChunkConfig(
         int distClInFlightMs = parseInt(props, "dist.clientLink.maxInFlightMillis", def.distClientLinkMaxInFlightMillis(), 50, 30000);
         boolean distClCamera = parseBool(props, "dist.clientLink.cameraOrder", def.distClientLinkCameraOrder());
         double distClBudget = parseDouble(props, "dist.clientLink.tickBudgetMillis", def.distClientLinkTickBudgetMillis(), 0.0, 40.0);
+        boolean noTickVdEnabled = parseBool(props, "notickvd.enabled", def.noTickVdEnabled());
+        int noTickVdMaxConcurrentChunkLoads = parseInt(props, "notickvd.maxConcurrentChunkLoads",
+                def.noTickVdMaxConcurrentChunkLoads(), 1, 1024);
+        boolean noTickVdCompatibilityMode = parseBool(props, "notickvd.compatibilityMode",
+                def.noTickVdCompatibilityMode());
+        boolean noTickVdEnableExtRenderDistanceProtocol = parseBool(props,
+                "notickvd.enableExtRenderDistanceProtocol", def.noTickVdEnableExtRenderDistanceProtocol());
+        boolean noTickVdEnsureChunkCorrectness = parseBool(props, "notickvd.ensureChunkCorrectness",
+                def.noTickVdEnsureChunkCorrectness());
+        int clientMaxRenderDistance = parseInt(props, "client.maxRenderDistance",
+                def.clientMaxRenderDistance(), 32, 512);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo, existingRegionLookup, directChunkEncode,
                 prefetchEnabled, prefetchRadius,
                 lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu, dist,
                 distFullSpeed, distFullSpeedChunks, distFullSpeedUnacked, distLatency,
-                distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget);
+                distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
+                noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
+                noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
+                clientMaxRenderDistance);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -732,6 +786,25 @@ public record SuperChunkConfig(
                 dist.clientLink.maxInFlightMillis=%d
                 dist.clientLink.cameraOrder=%s
                 dist.clientLink.tickBudgetMillis=%s
+
+                # No-Tick View Distance (q-superchunk-port-0247 transcription of
+                # upstream C2ME notickvd; unified into superchunk.properties).
+                # Loads/sends the view ring beyond simulation distance without
+                # ticking those chunks. notickvd.enabled gates every notickvd
+                # mixin at plugin time.
+                notickvd.enabled=%s
+                # Max concurrent no-tick chunk loads per world (1-1024).
+                notickvd.maxConcurrentChunkLoads=%d
+                # Compatibility chunk-sending mode (upstream semantics; see
+                # notickvd MixinThreadedAnvilChunkStorage TODO(1122)).
+                notickvd.compatibilityMode=%s
+                # Extended render distance protocol (client.maxRenderDistance > 32).
+                notickvd.enableExtRenderDistanceProtocol=%s
+                # Send chunks twice (once no-tick, once vanilla) for correctness;
+                # increases network load.
+                notickvd.ensureChunkCorrectness=%s
+                # Client-side slider cap for extended render distance (32-512).
+                client.maxRenderDistance=%d
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
@@ -775,7 +848,13 @@ public record SuperChunkConfig(
                 cfg.distClientLinkMaxInFlightChunks(),
                 cfg.distClientLinkMaxInFlightMillis(),
                 cfg.distClientLinkCameraOrder(),
-                Double.toString(cfg.distClientLinkTickBudgetMillis())
+                Double.toString(cfg.distClientLinkTickBudgetMillis()),
+                cfg.noTickVdEnabled(),
+                cfg.noTickVdMaxConcurrentChunkLoads(),
+                cfg.noTickVdCompatibilityMode(),
+                cfg.noTickVdEnableExtRenderDistanceProtocol(),
+                cfg.noTickVdEnsureChunkCorrectness(),
+                cfg.clientMaxRenderDistance()
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);
