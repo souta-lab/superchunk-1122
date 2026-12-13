@@ -1,4 +1,4 @@
-package dev.superchunk.worldgen.details.flat;
+package dev.superchunk.worldgen.detailsimpl.flat;
 
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;

@@ -1,5 +1,9 @@
 package dev.superchunk.worldgen.details.flat;
 
+import dev.superchunk.worldgen.detailsimpl.flat.FlatFill;
+
+import dev.superchunk.worldgen.detailsimpl.flat.FlatClimateIndex;
+
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import java.lang.reflect.Field;

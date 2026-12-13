@@ -1,5 +1,7 @@
 package dev.superchunk.worldgen.details.surface;
 
+import dev.superchunk.worldgen.detailsimpl.surface.SurfaceTiming;
+
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.world.biome.Biome;

@@ -1,4 +1,4 @@
-package dev.superchunk.worldgen.details.heightmap;
+package dev.superchunk.worldgen.detailsimpl.heightmap;
 
 /**
  * The heightmap cache contract, transcribed from upstream's {@code OreRuns.TopHolder}.

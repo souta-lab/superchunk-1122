@@ -1,5 +1,7 @@
 package dev.superchunk.worldgen.details.surface;
 
+import dev.superchunk.worldgen.detailsimpl.surface.SurfaceColumn;
+
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.ChunkPrimer;

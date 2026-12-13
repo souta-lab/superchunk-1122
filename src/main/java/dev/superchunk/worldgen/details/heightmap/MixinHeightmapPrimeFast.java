@@ -1,5 +1,7 @@
 package dev.superchunk.worldgen.details.heightmap;
 
+import dev.superchunk.worldgen.detailsimpl.heightmap.TopHolder;
+
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;

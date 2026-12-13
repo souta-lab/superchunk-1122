@@ -1,4 +1,4 @@
-package dev.superchunk.worldgen.details.flat;
+package dev.superchunk.worldgen.detailsimpl.flat;
 
 import dev.superchunk.worldgen.FastChunkBuilder;
 import java.util.Arrays;

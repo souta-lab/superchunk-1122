@@ -1,4 +1,4 @@
-package dev.superchunk.worldgen.details.surface;
+package dev.superchunk.worldgen.detailsimpl.surface;
 
 // 1122-ADAPT: transcribed from upstream dev.superchunk.worldgen.SurfaceColumn. Upstream it implements the
 // 1.21 BlockColumn interface over a ProtoChunk; 1.12.2 has no BlockColumn, no ProtoChunk and no sections at

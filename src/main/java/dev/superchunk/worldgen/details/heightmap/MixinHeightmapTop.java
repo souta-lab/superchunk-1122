@@ -1,5 +1,7 @@
 package dev.superchunk.worldgen.details.heightmap;
 
+import dev.superchunk.worldgen.detailsimpl.heightmap.TopHolder;
+
 import net.minecraft.world.chunk.Chunk;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
