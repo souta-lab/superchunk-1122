@@ -86,6 +86,8 @@ public record SuperChunkConfig(
         public static DistConfig defaults() {
             return new DistConfig(true, 4.0, 64, 8.0, 8, 5, 10, 10.0, false, true, true);
         }
+    }
+
     // q-0243: pre-q-0243 positional signature kept as a delegating constructor
     // (populate off, dynamic default thread count; every later bundle at its
     // default) so existing callers/tests that build a config positionally keep
