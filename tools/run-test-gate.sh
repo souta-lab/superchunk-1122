@@ -13,7 +13,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   86 tests / 0 failures / 0 errors / 5 skipped / 20 suites
+#   98 tests / 0 failures / 0 errors / 5 skipped / 23 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -87,8 +87,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 86, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 86 / skipped 5 / 20 suites)
+expected = {"tests": 98, "failures": 0, "errors": 0, "skipped": 5}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 98 / skipped 5 / 23 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
@@ -103,6 +103,9 @@ expected_suites = {
     "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": (2, 2),
     "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": (3, 0),
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 0),
+    "dev.superchunk.lighting.LightEngineTest": (6, 0),
+    "dev.superchunk.lithium.PathNodeTypeCacheTest": (3, 0),
+    "dev.superchunk.lithium.StateFlagCacheTest": (3, 0),
     "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (18, 0),
     "dev.superchunk.worldgen.EndIslandCacheTest": (2, 0),
     "dev.superchunk.worldgen.FastNoiseCacheTest": (2, 0),
@@ -111,7 +114,7 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 86 件、skipped True は 5 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 98 件、skipped True は 5 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.SuperChunkDiagLeadTest": {
@@ -188,6 +191,24 @@ expected_cases = {
         ("captureUsesVanillaGridCoordinates()", False),
         ("chunkKeyIsPositionUnique()", False),
     },
+    "dev.superchunk.lighting.LightEngineTest": {
+        ("blockLightAfterRandomEditsMatchesFixpoint()", False),
+        ("blockLightFromDarkMatchesFixpoint()", False),
+        ("rawLightRules()", False),
+        ("skyLightAfterCeilingEditMatchesFixpoint()", False),
+        ("skyLightFromDarkMatchesFixpoint()", False),
+        ("unloadedAreaReturnsFalseAndChangesNothing()", False),
+    },
+    "dev.superchunk.lithium.PathNodeTypeCacheTest": {
+        ("hookOverridingBlocksAreExcluded()", False),
+        ("storeLookupRoundTrips()", False),
+        ("vanillaBlocksAreCacheable()", False),
+    },
+    "dev.superchunk.lithium.StateFlagCacheTest": {
+        ("cachedValuesMatchStateValues()", False),
+        ("overridingBlockIsExcludedAndServedByHook()", False),
+        ("vanillaBlocksAreCacheable()", False),
+    },
     "dev.superchunk.scheduler.TerrainPrefetchPoolTest": {
         ("batchFailureCountsPerPositionAndDoesNotPoisonPool()", False),
         ("batchPartialResultLeavesMissingPositionsReschedulable()", False),
@@ -254,5 +275,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 86 tests / 0 failures / 0 errors / 5 skipped / 20 suites reproduced")
+print("[gate] PASS: 98 tests / 0 failures / 0 errors / 5 skipped / 23 suites reproduced")
 PYEOF

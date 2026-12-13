@@ -14,7 +14,9 @@
     "chunkio.AnvilChunkLoaderMixin",
     "server.ChunkProviderServerMixin",
     "worldgen.NoiseGeneratorOctavesMixin",
-    "chunkio.RegionFileMixin"
+    "chunkio.RegionFileMixin",
+    "lighting.WorldLightMixin",
+    "lithium.WalkNodeProcessorMixin"
   ],
   "client": [],
   "server": []

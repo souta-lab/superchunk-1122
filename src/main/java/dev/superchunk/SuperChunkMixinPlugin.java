@@ -38,6 +38,30 @@ import java.util.Set;
  *   when OTG is present, in every world, rather than risking interference in the
  *   worlds OTG does not own. Chunk IO and the server prefetch pool do not touch
  *   generator semantics and stay enabled.</li>
+ *   <li>Native lighting engine (q-superchunk-port-0219, hybrid rule decided
+ *   2026-12-12): SuperChunk's {@code mixin.lighting} group routes
+ *   {@code World.checkLightFor} through its own engine. Pulsar, Alfheim,
+ *   Phosphor and Hesperus are replacement lighting engines that own the
+ *   same entry points (Pulsar/Alfheim {@code @Overwrite} Chunk lighting
+ *   methods, Phosphor/Hesperus rewrite {@code World.checkLightFor}), so
+ *   the whole lighting group stands down when any of them is detected and
+ *   only runs standalone — the same detection set that already stands
+ *   down {@code ChunkFastBuilderMixin}. UniversalTweaks' smooth-lighting
+ *   tweak was checked against the co-load jar (2026-12-13): it targets
+ *   client {@code BlockModelRenderer} ambient occlusion, not the light
+ *   engine, so it is not part of this set.</li>
+ *   <li>Lithium-original features (q-superchunk-port-0218): the
+ *   {@code mixin.lithium} group (path-node-type cache) has no stand-down
+ *   entry. The LoliASM 5.32 jar was censused directly (2026-12-13,
+ *   closing the q-0213 residual): its mixin configs target client
+ *   rendering, crash hardening, data structures and bugfixes, and its
+ *   refmap contains no lighting, pathfinding or light-hook targets, so
+ *   there is no overlap to stand down from. Features whose domains
+ *   LoliASM does cover (BlockPos hashing, entity bugfix surface) are
+ *   excluded from the port scope in PLAN §4.1 instead, and both caches
+ *   self-exclude any block that overrides the relevant vanilla hooks, so
+ *   custom semantics are never frozen. LoliASM presence is still detected
+ *   and logged so a future overlapping feature has its trigger ready.</li>
  * </ul>
  */
 public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
@@ -48,6 +72,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private boolean hasExternalLightingMod;
     private boolean hasUniversalTweaks;
     private boolean hasOpenTerrainGenerator;
+    private boolean hasLoliASM;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -55,13 +80,29 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         this.hasExternalLightingMod =
                 isClassPresent("dev.redstudio.alfheim.Alfheim")
                         || isClassPresent("me.jellysquid.mods.phosphor.mod.PhosphorMod")
-                        || isClassPresent("com.sumirelabs.pulsar.core.RgbMixinSelection");
+                        || isClassPresent("com.sumirelabs.pulsar.core.RgbMixinSelection")
+                        // Hesperus (Phosphor fork). Several entry-class
+                        // spellings are probed because the exact main class
+                        // differs between builds; the package is stable.
+                        || isClassPresent("org.embeddedt.hesperus.HesperusMod")
+                        || isClassPresent("org.embeddedt.hesperus.Hesperus")
+                        || isClassPresent("org.embeddedt.hesperus.HesperusPlugin");
 
         if (this.hasCubicChunks) {
             LOGGER.info("Detected CubicChunks; standing down SuperChunk chunk-storage mixins.");
         }
         if (this.hasExternalLightingMod) {
-            LOGGER.info("Detected Alfheim/Phosphor/Pulsar; standing down SuperChunk ChunkFastBuilder mixin.");
+            LOGGER.info("Detected Alfheim/Phosphor/Pulsar/Hesperus; standing down SuperChunk ChunkFastBuilder and lighting mixins.");
+        }
+        // LoliASM marker verified against the co-load jar (loliasm-5.32,
+        // 2026-12-13 census): zone.rong.loliasm.core.LoliMixinPlugin is the
+        // plugin class named by every LoliASM mixin config. Detection is
+        // logged for the record; per the census in the class javadoc no
+        // current SuperChunk feature overlaps LoliASM, so nothing stands
+        // down on this signal today.
+        this.hasLoliASM = isClassPresent("zone.rong.loliasm.core.LoliMixinPlugin");
+        if (this.hasLoliASM) {
+            LOGGER.info("Detected LoliASM; no SuperChunk feature overlaps it (q-superchunk-port-0218 census), nothing stands down.");
         }
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
@@ -96,7 +137,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             return false;
         }
         if (this.hasExternalLightingMod
-                && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
+                && (mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")
+                || mixinClassName.contains(".mixin.lighting."))) {
             return false;
         }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
