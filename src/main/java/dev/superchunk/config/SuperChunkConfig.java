@@ -650,12 +650,16 @@ public record SuperChunkConfig(
                 # (q-superchunk-port-0106); once stamped, an explicit 1 is kept.
                 worldgen.prefetchRadius=%d
 
-                # Lighting: SuperChunk ships no lighting engine of its own
-                # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
-                # delegated to the Pulsar mod, which is a required
-                # dependency: SuperChunk does not load without Pulsar
-                # installed. There are no lighting.* keys anymore; keys
-                # left over from older versions are ignored.
+                # Lighting: Pulsar is the base lighting engine and a
+                # required dependency: SuperChunk does not load without
+                # Pulsar installed, and ships no propagation engine of
+                # its own (q-superchunk-port-0239). On top of that base,
+                # SuperChunk stacks its own feed/query layers
+                # (q-superchunk-port-0262): the primer-to-chunk builder
+                # (worldgen.fastChunkBuilder) runs alongside Pulsar, and
+                # lithium.blockStateFlags below serves the Forge light
+                # hooks from a per-state cache. There are no lighting.*
+                # keys; keys left over from older versions are ignored.
 
                 # Lithium-original features (q-superchunk-port-0218). Each
                 # feature is individually toggleable; features whose domain
