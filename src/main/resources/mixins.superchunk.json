@@ -57,6 +57,7 @@
     "threading.MinecraftServerAsyncCatcherMixin",
     "threading.ChunkProviderServerAsyncCatcherMixin",
     "threading.AnvilChunkLoaderAsyncCatcherMixin",
+    "worldgen.ChunkDecorationFrameMixin",
     "worldgen.ChunkGeneratorOverworldDecorationBiomesMixin",
     "worldgen.BiomeDecoratorDecorationStepCacheMixin",
     "worldgen.ProbeBiomeLookupMixin",
