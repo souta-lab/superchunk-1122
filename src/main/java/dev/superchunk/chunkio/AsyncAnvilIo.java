@@ -51,6 +51,26 @@ import java.util.concurrent.atomic.AtomicLong;
  * Minecraft sources), so concurrent reads would be safe per region file; they
  * are simply not useful in the current call shape. Revisit if a genuinely
  * multi-threaded load caller (e.g. a prefetch-side loader) appears.
+ *
+ * <p>Closure of the async-load unit (q-superchunk-port-0249, schedcore
+ * closure 2026-12-13; port audit §11 addendum in
+ * {@code superchunk-integrate-1213/AUDIT-2026-12-13.md}): the judgement above
+ * is final for 1.12.2, for one additional platform reason. Forge 1.12.2
+ * already ships the async chunk loading body that upstream's
+ * {@code ReadFromDiskAsync} provides for 1.21:
+ * {@code net.minecraftforge.common.chunkio.ChunkIOExecutor} /
+ * {@code ChunkIOProvider} run stage 1 ({@code loadChunk__Async}: region read
+ * plus NBT-to-Chunk construction) on Forge's IO pool and stage 2
+ * ({@code loadEntities}) on the server thread,
+ * {@code ForgeChunkManager.asyncChunkLoading} defaults to {@code true}, and
+ * {@code ChunkProviderServer.loadChunk(int, int, Runnable)} already routes
+ * callback callers to {@code ChunkIOExecutor.queueChunkLoad} (all verified
+ * against the patched Minecraft sources). A SuperChunk-owned queue for the
+ * same {@code loadChunk__Async} would race Forge's {@code loadingChunks}
+ * guard, its dormant-chunk restore and the {@code ChunkDataEvent.Load}
+ * stage-2 ordering, so — compat first — SuperChunk does not duplicate it.
+ * SuperChunk's read-side hooks stay as they are: the
+ * {@code chunkio.existingRegionLookup} redirect and this pool's write side.
  */
 public final class AsyncAnvilIo {
 
