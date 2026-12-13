@@ -29,8 +29,24 @@ public record SuperChunkConfig(
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
-        GpuConfig gpuConfig
+        GpuConfig gpuConfig,
+        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+        boolean populateParallel,
+        int populateThreads
 ) {
+    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+    // Pre-q-0243 signature kept as a delegating constructor (populate off,
+    // dynamic default thread count) so existing callers/tests that build a
+    // config positionally keep compiling unchanged.
+    public SuperChunkConfig(boolean loggingVerbose, int worldgenThreads, boolean fastChunkBuilder,
+                            boolean fastNoise, boolean threadLocalIntCache, boolean asyncChunkIo,
+                            boolean prefetchEnabled, int prefetchRadius,
+                            boolean lithiumBlockStateFlags, boolean lithiumAiPathing,
+                            GpuConfig gpuConfig) {
+        this(loggingVerbose, worldgenThreads, fastChunkBuilder, fastNoise, threadLocalIntCache,
+                asyncChunkIo, prefetchEnabled, prefetchRadius, lithiumBlockStateFlags,
+                lithiumAiPathing, gpuConfig, false, defaultWorkerCount());
+    }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
     /**
@@ -177,7 +193,10 @@ public record SuperChunkConfig(
                 // q-superchunk-port-0218: Lithium-original feature toggles.
                 true,
                 true,
-                GpuConfig.defaults()
+                GpuConfig.defaults(),
+                // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+                false,
+                defaultWorkerCount()
         );
     }
 
@@ -479,6 +498,9 @@ public record SuperChunkConfig(
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
         boolean lithiumAiPathing = parseBool(props, "lithium.aiPathing", def.lithiumAiPathing());
+        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+        boolean populateParallel = parseBool(props, "worldgen.populateParallel", def.populateParallel());
+        int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -493,15 +515,23 @@ public record SuperChunkConfig(
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius,
-                lithiumBlockStateFlags, lithiumAiPathing, gpu);
+                lithiumBlockStateFlags, lithiumAiPathing, gpu, populateParallel, populateThreads);
     }
 
     private static int parseThreads(Properties props, int def) {
-        String raw = props.getProperty("worldgen.threads");
+        return parseAutoInt(props, "worldgen.threads", def, 1, 64);
+    }
+
+    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+    // "auto" resolves to the supplied dynamic default on every load (same
+    // contract as worldgen.threads, q-superchunk-port-0108); a plain number
+    // is an explicit pin clamped to [min, max].
+    private static int parseAutoInt(Properties props, String key, int def, int min, int max) {
+        String raw = props.getProperty(key);
         if (raw != null && raw.trim().equalsIgnoreCase("auto")) {
             return def;
         }
-        return parseInt(props, "worldgen.threads", def, 1, 64);
+        return parseInt(props, key, def, min, max);
     }
 
     public static void writeDefaultFile(Path path, SuperChunkConfig cfg) throws IOException {
@@ -510,6 +540,9 @@ public record SuperChunkConfig(
         // freezing; a non-default cfg keeps its explicit pin.
         String threadsToken = cfg.worldgenThreads() == defaultWorkerCount()
                 ? "auto" : Integer.toString(cfg.worldgenThreads());
+        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+        String populateThreadsToken = cfg.populateThreads() == defaultWorkerCount()
+                ? "auto" : Integer.toString(cfg.populateThreads());
         String content = """
                 # SuperChunk 1.12.2 (Cleanroom) configuration
                 # Delete this file to regenerate defaults.
@@ -533,6 +566,14 @@ public record SuperChunkConfig(
                 # Pre-version files with the old default 1 are migrated to 2 once
                 # (q-superchunk-port-0106); once stamped, an explicit 1 is kept.
                 worldgen.prefetchRadius=%d
+                # Parallel populate (q-0243, opt-in, default off): run chunk
+                # decoration (populate) on a worker pool instead of the server
+                # thread, joined in provideChunk when the chunk is used.
+                # Only affects the prefetch consumption path. Thread count:
+                # "auto" = same dynamic default as worldgen.threads; a plain
+                # number pins it (clamped to 1-64).
+                worldgen.populateParallel=%s
+                worldgen.populateThreads=%s
 
                 # Lighting: SuperChunk ships no lighting engine of its own
                 # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
@@ -574,6 +615,8 @@ public record SuperChunkConfig(
                 cfg.asyncChunkIo(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
+                cfg.populateParallel(),
+                populateThreadsToken,
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.gpuConfig().enabled(),
