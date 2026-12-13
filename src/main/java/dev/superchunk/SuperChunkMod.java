@@ -1,14 +1,21 @@
 package dev.superchunk;
 
+import dev.superchunk.command.ScCommand;
+import dev.superchunk.com.ishland.c2me.base.common.threadstate.ThreadStateWatchdog;
 import dev.superchunk.config.SuperChunkConfig;
+import dev.superchunk.diag.ChunkCensus;
+import dev.superchunk.diag.GcAdvisory;
+import dev.superchunk.diag.LogQuieter;
 import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
+import dev.superchunk.pregen.PregenMemoryGate;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
+import net.minecraftforge.fml.common.event.FMLServerStartingEvent;
 import net.minecraftforge.fml.common.event.FMLServerStoppingEvent;
 import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
 import org.apache.logging.log4j.LogManager;
@@ -50,9 +57,25 @@ public final class SuperChunkMod {
         Path configPath = event.getModConfigurationDirectory().toPath().resolve("superchunk.properties");
         config = SuperChunkConfig.loadOrCreate(configPath);
 
+        // Diag wiring, same order as upstream SuperChunk's constructor
+        // (q-superchunk-port-0248): quiet the mod's own INFO logs first, then the
+        // opt-in chunk census, then the one-time GC advisory. LogQuieter must run
+        // after the config load above because verbose() reads logging.verbose.
+        LogQuieter.install();
+        ChunkCensus.start();
+        GcAdvisory.setConfigDir(event.getModConfigurationDirectory().toPath());
+        GcAdvisory.maybeAdvise();
+
         // Pulsar is a hard dependency (required-after:pulsar), so it is
         // guaranteed to be loaded by the time preInit runs.
         LOGGER.info("Pulsar detected; lighting is handled by Pulsar (SuperChunk ships no lighting engine).");
+
+        // PregenMemoryGate (q-superchunk-port-0248, transcribed from upstream's
+        // Chunky mixin wiring): arm the heap-pressure gate and log one
+        // status line. Upstream hooks Chunky's GenerationTask before its
+        // semaphore acquire; 1.12.2 has no Chunky, so the gate is instead
+        // consulted by TerrainPrefetchPool's generation entry points.
+        PregenMemoryGate.init();
 
         if (config.loggingVerbose()) {
             LOGGER.info("{} {} loaded (gpu.enabled={}, gpu.desiredFp={}, worldgen.threads={}, chunkio.async={})",
@@ -63,7 +86,20 @@ public final class SuperChunkMod {
                     config.asyncChunkIo());
         }
 
+        ThreadStateWatchdog.start();
         MinecraftForge.EVENT_BUS.register(this);
+    }
+
+    /**
+     * Registers {@code /sc} (q-superchunk-port-0248): the 1.12.2 CommandBase
+     * equivalent of upstream's Brigadier {@code /c2me} tree
+     * (C2MECommands.register, permission level 2). Also re-logs the
+     * PregenMemoryGate status so each server start shows the gate is armed.
+     */
+    @Mod.EventHandler
+    public void onServerStarting(FMLServerStartingEvent event) {
+        event.registerServerCommand(new ScCommand());
+        PregenMemoryGate.init();
     }
 
     @Mod.EventHandler

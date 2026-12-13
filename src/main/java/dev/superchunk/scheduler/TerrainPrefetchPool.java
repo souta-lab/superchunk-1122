@@ -1,6 +1,7 @@
 package dev.superchunk.scheduler;
 
 import dev.superchunk.SuperChunkDiag;
+import dev.superchunk.pregen.PregenMemoryGate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -455,6 +456,10 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     }
 
     private void runSingle(int x, int z, long key, CompletableFuture<T> future) {
+        // q-superchunk-port-0248: heap-pressure gate (upstream hooks Chunky's
+        // GenerationTask before its semaphore acquire; 1.12.2 has no Chunky,
+        // so prefetch generation entry points consult the gate instead).
+        PregenMemoryGate.await();
         try {
             T chunk = generator.generate(x, z);
             if (chunk == null) {
@@ -749,6 +754,8 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
     }
 
     private void runBatch(List<int[]> positions, List<Long> keys, List<CompletableFuture<T>> futures) {
+        // q-superchunk-port-0248: see runSingle — one gate check per batch.
+        PregenMemoryGate.await();
         Map<Long, T> results;
         try {
             results = batchGenerator.generate(positions);
