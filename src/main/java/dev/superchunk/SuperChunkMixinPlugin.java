@@ -42,8 +42,9 @@ import java.util.Set;
  *   2026-12-13, replacing the q-0219 hybrid rule): SuperChunk ships no
  *   lighting engine of its own — its former native engine and the
  *   {@code mixin.lighting} group were removed, and lighting optimization
- *   is Pulsar's job (a required companion for the lighting slot; without
- *   Pulsar, vanilla lighting applies unchanged). The external-lighting
+ *   is Pulsar's job. Pulsar is a hard dependency
+ *   ({@code required-after:pulsar}): SuperChunk does not load without
+ *   it. The external-lighting
  *   detection set (Pulsar / Alfheim / Phosphor / Hesperus) is kept
  *   because those engines own Chunk construction semantics, so
  *   {@code ChunkFastBuilderMixin} still stands down when any of them is

@@ -536,10 +536,10 @@ public record SuperChunkConfig(
 
                 # Lighting: SuperChunk ships no lighting engine of its own
                 # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
-                # delegated to the Pulsar mod: install Pulsar for optimized
-                # lighting; without it, vanilla lighting applies unchanged.
-                # There are no lighting.* keys anymore; keys left over from
-                # older versions are ignored.
+                # delegated to the Pulsar mod, which is a required
+                # dependency: SuperChunk does not load without Pulsar
+                # installed. There are no lighting.* keys anymore; keys
+                # left over from older versions are ignored.
 
                 # Lithium-original features (q-superchunk-port-0218). Each
                 # feature is individually toggleable; features whose domain

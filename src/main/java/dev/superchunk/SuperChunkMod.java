@@ -6,7 +6,6 @@ import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
-import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
@@ -21,17 +20,16 @@ import java.nio.file.Path;
  * SuperChunk 1.12.2 (Cleanroom) entry point.
  *
  * <p>Lighting is delegated to Pulsar (q-superchunk-port-0239, decided
- * 2026-12-13): SuperChunk ships no lighting engine of its own. Pulsar is
- * the required companion for the lighting slot — the {@code after:pulsar}
- * dependency only pins load order, so without Pulsar the game still runs
- * and vanilla lighting applies unchanged.
+ * 2026-12-13): SuperChunk ships no lighting engine of its own, and Pulsar
+ * is a hard FML dependency ({@code required-after:pulsar}) — without
+ * Pulsar installed, SuperChunk itself does not load.
  */
 @Mod(
         modid = SuperChunkMod.MOD_ID,
         name = SuperChunkMod.MOD_NAME,
         version = SuperChunkMod.VERSION,
         acceptableRemoteVersions = "*",
-        dependencies = "after:pulsar"
+        dependencies = "required-after:pulsar"
 )
 public final class SuperChunkMod {
 
@@ -52,11 +50,9 @@ public final class SuperChunkMod {
         Path configPath = event.getModConfigurationDirectory().toPath().resolve("superchunk.properties");
         config = SuperChunkConfig.loadOrCreate(configPath);
 
-        if (Loader.isModLoaded("pulsar")) {
-            LOGGER.info("Pulsar detected; lighting is handled by Pulsar (SuperChunk ships no lighting engine).");
-        } else {
-            LOGGER.info("Pulsar not detected; vanilla lighting applies (SuperChunk ships no lighting engine — install Pulsar for optimized lighting).");
-        }
+        // Pulsar is a hard dependency (required-after:pulsar), so it is
+        // guaranteed to be loaded by the time preInit runs.
+        LOGGER.info("Pulsar detected; lighting is handled by Pulsar (SuperChunk ships no lighting engine).");
 
         if (config.loggingVerbose()) {
             LOGGER.info("{} {} loaded (gpu.enabled={}, gpu.desiredFp={}, worldgen.threads={}, chunkio.async={})",

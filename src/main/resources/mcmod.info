@@ -2,7 +2,7 @@
   {
     "modid": "superchunk",
     "name": "SuperChunk 1.12.2",
-    "description": "High-throughput chunk generation, async chunk IO, and Vulkan GPU terrain offload for Minecraft 1.12.2 (Cleanroom). Lighting is delegated to the Pulsar mod (no built-in lighting engine).",
+    "description": "High-throughput chunk generation, async chunk IO, and Vulkan GPU terrain offload for Minecraft 1.12.2 (Cleanroom). Lighting is delegated to the Pulsar mod, which is a required dependency (no built-in lighting engine).",
     "version": "${version}",
     "mcversion": "${mcversion}",
     "url": "https://github.com/souta-lab/superchunk-1122",
