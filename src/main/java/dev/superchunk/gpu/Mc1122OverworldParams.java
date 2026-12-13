@@ -2,6 +2,7 @@ package dev.superchunk.gpu;
 
 import dev.superchunk.worldgen.FastRandom;
 
+import java.util.Objects;
 import java.util.Random;
 
 /**
@@ -88,16 +89,84 @@ public final class Mc1122OverworldParams {
 
     /**
      * Packed permutation bytes ({@code 56 * 256}) and {@code xCoord/yCoord/zCoord} offsets
-     * ({@code 56 * 3}) for the 4 Overworld octave noise generators.
+     * ({@code 56 * 3}) for the 4 Overworld octave noise generators, together with widened
+     * doubled permutation and gradient lookup tables for the CPU path.
      */
-    public record OctaveTables(byte[] perms, double[] coords) {
-        public OctaveTables {
+    public static final class OctaveTables {
+        private static final double[] GRAD_X = {1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -1.0, 0.0};
+        private static final double[] GRAD_Y = {1.0, 1.0, -1.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0, 1.0, -1.0};
+        private static final double[] GRAD_Z = {0.0, 0.0, 0.0, 0.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 0.0, 1.0, 0.0, -1.0};
+
+        private final byte[] perms;
+        private final double[] coords;
+
+        /** Per-octave doubled unsigned permutation tables [56][512] (no & 0xFF needed). */
+        final int[][] perms512;
+        /** Per-octave pre-indexed gradient components [56][512] for branchless 1-hop grad lookup. */
+        final double[][] gradX512;
+        final double[][] gradY512;
+        final double[][] gradZ512;
+
+        public OctaveTables(byte[] perms, double[] coords) {
             if (perms.length != TOTAL_OCTAVES * 256) {
                 throw new IllegalArgumentException("Expected " + (TOTAL_OCTAVES * 256) + " perm bytes, got " + perms.length);
             }
             if (coords.length != TOTAL_OCTAVES * 3) {
                 throw new IllegalArgumentException("Expected " + (TOTAL_OCTAVES * 3) + " coords, got " + coords.length);
             }
+            this.perms = perms;
+            this.coords = coords;
+            this.perms512 = new int[TOTAL_OCTAVES][512];
+            this.gradX512 = new double[TOTAL_OCTAVES][512];
+            this.gradY512 = new double[TOTAL_OCTAVES][512];
+            this.gradZ512 = new double[TOTAL_OCTAVES][512];
+            for (int o = 0; o < TOTAL_OCTAVES; o++) {
+                int base = o << 8;
+                int[] p = this.perms512[o];
+                double[] gx = this.gradX512[o];
+                double[] gy = this.gradY512[o];
+                double[] gz = this.gradZ512[o];
+                for (int i = 0; i < 256; i++) {
+                    int v = perms[base + i] & 0xFF;
+                    p[i] = v;
+                    p[i + 256] = v;
+                    int g = v & 15;
+                    double x = GRAD_X[g];
+                    double y = GRAD_Y[g];
+                    double z = GRAD_Z[g];
+                    gx[i] = x;
+                    gx[i + 256] = x;
+                    gy[i] = y;
+                    gy[i + 256] = y;
+                    gz[i] = z;
+                    gz[i + 256] = z;
+                }
+            }
+        }
+
+        public byte[] perms() {
+            return perms;
+        }
+
+        public double[] coords() {
+            return coords;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            if (this == obj) return true;
+            if (!(obj instanceof OctaveTables other)) return false;
+            return Objects.equals(perms, other.perms) && Objects.equals(coords, other.coords);
+        }
+
+        @Override
+        public int hashCode() {
+            return Objects.hash(perms, coords);
+        }
+
+        @Override
+        public String toString() {
+            return "OctaveTables[perms=" + perms + ", coords=" + coords + "]";
         }
 
         /**
