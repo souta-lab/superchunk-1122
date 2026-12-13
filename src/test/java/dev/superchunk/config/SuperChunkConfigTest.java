@@ -293,8 +293,12 @@ class SuperChunkConfigTest {
         // writeDefaultFile with a non-default cfg keeps the explicit pin.
         Path pinFile = tempDir.resolve("pin.properties");
         SuperChunkConfig pinCfg = new SuperChunkConfig(false, 64, true, true, true, true, true, 2,
-                true, true,
-                GpuConfig.defaults());
+                true, true, true,
+                GpuConfig.defaults(),
+                SuperChunkConfig.DistConfig.defaults(),
+                false, 64, 10,
+                false,
+                true, 256, 1024, 250, true, 8.0);
         SuperChunkConfig.writeDefaultFile(pinFile, pinCfg);
         String written = Files.readString(pinFile);
         assertTrue(written.contains("worldgen.threads=64\n"), written);
