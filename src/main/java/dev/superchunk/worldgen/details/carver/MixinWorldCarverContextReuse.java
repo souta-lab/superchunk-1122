@@ -8,7 +8,7 @@
 // MixinWorldCarverEllipsoidScratch). Re-register only after the wrap is
 // re-targeted at verified per-site signatures and re-measured.
 //
-// CLOSED — premise absent (sc-partial2-1213, AUDIT §18): the firing audit
+// CLOSED — premise absent (sc-partial2-1213, AUDIT §19): the firing audit
 // (§16.2 #6/#7) established from the decompiled 1.12.2 sources that the
 // ONLY MutableBlockPos allocation in MapGenCaves/MapGenRavine is the
 // dead local already wrapped by MixinWorldCarverEllipsoidScratch

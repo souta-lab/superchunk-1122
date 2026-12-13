@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 //   isBlockLoaded(pos,false) && worldBorder.contains(pos)
 // before ((ITickable)tile).update(). Null-pos guard preserved.
 //
-// MERGED (sc-partial2-1213, AUDIT §18): the chunk_tickable optimisation
+// MERGED (sc-partial2-1213, AUDIT §19): the chunk_tickable optimisation
 // (upstream world.chunk_tickable: cache the last chunk position that
 // answered "tickable" and answer repeat queries for the same chunk
 // without re-walking the chunk map) used to live in
