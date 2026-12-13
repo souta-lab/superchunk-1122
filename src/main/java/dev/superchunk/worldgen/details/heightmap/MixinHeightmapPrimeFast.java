@@ -187,7 +187,7 @@ public abstract class MixinHeightmapPrimeFast {
                     }
                     int yStop = Math.max(secBottom, minBuild);
                     for (; y >= yStop; y--) {
-                        IBlockState blockstate = sec.getBlockState(k, y & 15, l);
+                        IBlockState blockstate = sec.get(k, y & 15, l);
                         if (!superchunk$isAir(blockstate)) {
                             while (iterator.hasNext()) {
                                 int[] sink = iterator.next();

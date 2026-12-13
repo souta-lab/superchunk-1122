@@ -135,7 +135,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.server."))) {
+                || mixinClassName.contains(".mixin.server.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         if (this.hasExternalLightingMod
@@ -156,7 +157,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
             return false;
         }
-        if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
+        if (this.hasOpenTerrainGenerator && (mixinClassName.contains(".mixin.worldgen.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         return true;

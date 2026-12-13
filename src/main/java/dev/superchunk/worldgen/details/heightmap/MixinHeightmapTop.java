@@ -12,8 +12,9 @@ import org.spongepowered.asm.mixin.Unique;
  * {@code dev.superchunk.worldgen.MinableRuns}, which has no cached-top concept yet. The holder
  * therefore targets {@link Chunk} (the class that carries the 1.12.2 heightMap array) and the
  * {@code Top}/{@code TopHolder} pair upstream borrows from {@code OreRuns} is transcribed here
- * as nested types. The accessor names and the "goes when the heightmap does" lifetime argument
- * are upstream's verbatim.
+ * ({@code Top} nested, {@code TopHolder} as a top-level type in this package since q-0260 —
+ * javac 8 rejects a class implementing its own nested interface). The accessor names and the
+ * "goes when the heightmap does" lifetime argument are upstream's verbatim.
  */
 // 1122-ADAPT: upstream's Top carried (long[] raw, int highest) — the raw words of the packed
 // 1.21 heightmap bit storage plus its highest getFirstAvailable. 1.12.2's heightMap is a plain
@@ -23,15 +24,7 @@ import org.spongepowered.asm.mixin.Unique;
 // file is mapped. Whether MinableRuns grows a TopHolder/`highest` consumer is not uniquely
 // determined by the upstream code.
 @Mixin(Chunk.class)
-public abstract class MixinHeightmapTop implements MixinHeightmapTop.TopHolder {
-
-    /** The heightmap cache contract, transcribed from upstream's {@code OreRuns.TopHolder}. */
-    public interface TopHolder {
-
-        Top superchunk$top();
-
-        void superchunk$setTop(Top top);
-    }
+public abstract class MixinHeightmapTop implements TopHolder {
 
     /**
      * A heightmap's highest column value, and a copy of the raw words it was read from.

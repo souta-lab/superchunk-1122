@@ -6,7 +6,7 @@ import java.lang.reflect.Field;
 import java.util.List;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.world.chunk.ChunkPrimer;
-import net.minecraft.world.gen.ChunkProviderFlat;
+import net.minecraft.world.gen.ChunkGeneratorFlat;
 import net.minecraft.world.gen.FlatGeneratorInfo;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -17,13 +17,13 @@ import org.spongepowered.asm.mixin.Unique;
  *
  * <p><b>1.12.2 transcription notes.</b> Upstream wraps {@code FlatLevelSource.fillFromNoise(...)} (1.21:
  * {@code CompletableFuture<ChunkAccess>}, layers from {@code settings().getLayers()}). The 1.12.2 flat
- * generator is {@code ChunkProviderFlat.generateChunk(int, int)} returning a {@link ChunkPrimer}, with the
+ * generator is {@code ChunkGeneratorFlat.generateChunk(int, int)} returning a {@link ChunkPrimer}, with the
  * layer list held by its {@link FlatGeneratorInfo}; there is no Blender/RandomState/StructureManager and
  * no heightmap updates inside the fill (1.12.2-ADAPT). The control flow is otherwise upstream's verbatim:
  * kill-switch check, foreign-hook stand-down, cached column, verify branch, fast fill, else original.
- * This class is <b>not</b> registered as a mixin in this batch (ordinary class in the details/flat
- * package, per the task); {@code @Mixin}/{@code @WrapMethod} are kept with the 1.12.2 target/method
- * names so registering it later is a one-line config change.
+ * Registered as a mixin by q-0260 in {@code mixins.superchunk.worldgen-details.json}; the
+ * 1.12.2 target class is {@code ChunkGeneratorFlat} (the batch's original
+ * {@code ChunkProviderFlat} name does not exist in 1.12.2 MCP).
  */
 // 1122-ADAPT: upstream's foreign-hook scan is dev.superchunk.MixinTargetScan/ForeignHooks over
 // ProtoChunk#setBlockState, LevelChunkSection#setBlockState, PalettedContainer#getAndSet(...),
@@ -31,7 +31,7 @@ import org.spongepowered.asm.mixin.Unique;
 // stage (no ForeignHooks file has been ported). The scan is therefore transcribed as a stand-down
 // check that currently always reports CLEAR, with the upstream call shape preserved in the comment
 // at SUPERCHUNK$HOOKS below, rather than inventing a 1.12.2 hook inventory.
-@Mixin(ChunkProviderFlat.class)
+@Mixin(ChunkGeneratorFlat.class)
 public abstract class MixinFlatLevelSourceFill {
 
     /** The column of this generator's layers, for the world height it was last used at. */
@@ -46,7 +46,7 @@ public abstract class MixinFlatLevelSourceFill {
     // "PalettedContainer#getAndSetUnchecked", "Heightmap#update".
     // 1122-ADAPT: values UNKNOWN=0 / CLEAR=1 kept numerically identical; the probe is stubbed to
     // CLEAR (see class notes) until a 1.12.2 ForeignHooks port exists. The 1.12.2 sites a future
-    // probe would name are "ChunkProviderFlat#generateChunk" and "ChunkPrimer#setBlockState".
+    // probe would name are "ChunkGeneratorFlat#generateChunk" and "ChunkPrimer#setBlockState".
 
     @WrapMethod(method = "generateChunk", require = 0)
     private ChunkPrimer superchunk$layerFill(int chunkX, int chunkZ, Operation<ChunkPrimer> original) {
@@ -62,9 +62,9 @@ public abstract class MixinFlatLevelSourceFill {
             return original.call(chunkX, chunkZ);
         }
         // 1122-ADAPT: ((FlatLevelSource)(Object)this).settings().getLayers()
-        // -> the FlatGeneratorInfo of this ChunkProviderFlat, read reflectively because its MCP
+        // -> the FlatGeneratorInfo of this ChunkGeneratorFlat, read reflectively because its MCP
         // field name is not part of this batch's verified surface (tried in order below).
-        List<IBlockState> layers = superchunk$layersOf((ChunkProviderFlat) (Object) this);
+        List<IBlockState> layers = superchunk$layersOf((ChunkGeneratorFlat) (Object) this);
         if (layers == null) {
             return original.call(chunkX, chunkZ);
         }
@@ -99,17 +99,30 @@ public abstract class MixinFlatLevelSourceFill {
     // deliberately NOT assumed -- this batch did not verify the field's SRG name, hence the
     // try-each-name approach and the null -> original-loop stand-down above).
     @Unique
-    private static List<IBlockState> superchunk$layersOf(ChunkProviderFlat generator) {
+    private static List<IBlockState> superchunk$layersOf(ChunkGeneratorFlat generator) {
         String[] names = {"flatGeneratorSettings", "generatorSettings", "settings", "info", "field_185079_c"};
         for (int i = 0; i < names.length; i++) {
             try {
-                Field f = findField(ChunkProviderFlat.class, names[i]);
+                Field f = findField(ChunkGeneratorFlat.class, names[i]);
                 if (f == null) {
                     continue;
                 }
                 Object info = f.get(generator);
                 if (info instanceof FlatGeneratorInfo) {
-                    return ((FlatGeneratorInfo) info).getFlatLayers();
+                    // 1122-ADAPT (q-0260): 1.12.2 getFlatLayers() returns
+                    // List<FlatLayerInfo> (state + count), while FlatFill consumes the
+                    // per-Y List<IBlockState> shape upstream's getLayers() produced.
+                    // Expand each layer info into its per-Y states.
+                    java.util.List<net.minecraft.world.gen.FlatLayerInfo> infos =
+                            ((FlatGeneratorInfo) info).getFlatLayers();
+                    java.util.List<IBlockState> layers = new java.util.ArrayList<IBlockState>();
+                    for (net.minecraft.world.gen.FlatLayerInfo layerInfo : infos) {
+                        IBlockState state = layerInfo.getLayerMaterial();
+                        for (int y = 0; y < layerInfo.getLayerCount(); y++) {
+                            layers.add(state);
+                        }
+                    }
+                    return layers;
                 }
             } catch (IllegalAccessException e) {
                 // fall through to the next candidate / stand-down

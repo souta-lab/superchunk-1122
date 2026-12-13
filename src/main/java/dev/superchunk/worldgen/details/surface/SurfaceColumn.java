@@ -60,7 +60,9 @@ public final class SurfaceColumn {
 
     /** Vanilla's {@code pos.setX(x).setZ(z)} at the start of a column; forgets the last column. */
     public void moveTo(int x, int z) {
-        this.pos.setX(x).setZ(z);
+        // 1122-ADAPT (q-0260): 1.12.2 MutableBlockPos has no setX/setZ (1.13+); setPos
+        // with the current y is the equivalent.
+        this.pos.setPos(x, this.pos.getY(), z);
         this.epoch++;
         java.util.Arrays.fill(this.firstAvailable, Integer.MIN_VALUE);
     }

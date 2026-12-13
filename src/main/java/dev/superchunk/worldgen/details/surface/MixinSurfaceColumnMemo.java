@@ -128,15 +128,18 @@ public abstract class MixinSurfaceColumnMemo {
 
     @Unique
     private static boolean superchunk$sectionsUnhooked() {
+        // 1122-ADAPT (q-0260): upstream probes dev.superchunk.worldgen.ForeignHooks.state(...)
+        // over "ProtoChunk#getBlockState", "ChunkAccess#getSection" and
+        // "LevelChunkSection#hasOnlyAir". No ForeignHooks port exists in this 1.12.2 tree;
+        // like the sibling details mixins (MixinFlatLevelSourceFill, MixinHeightmapPrimeFast)
+        // the probe is stubbed to CLEAR with the numeric values kept identical
+        // (UNKNOWN=0 / CLEAR=1).
         byte state = superchunk$sectionHooks;
-        if (state == dev.superchunk.worldgen.ForeignHooks.UNKNOWN) {
-            state = dev.superchunk.worldgen.ForeignHooks.state("The surface column memo's section reads (ProtoChunk.getBlockState)",
-                    "net.minecraft.world.level.chunk.ProtoChunk#getBlockState",
-                    "net.minecraft.world.level.chunk.ChunkAccess#getSection",
-                    "net.minecraft.world.level.chunk.LevelChunkSection#hasOnlyAir");
+        if (state == 0) { // == ForeignHooks.UNKNOWN: stubbed CLEAR (see above)
+            state = 1;    // == ForeignHooks.CLEAR
             superchunk$sectionHooks = state;
         }
-        return state == dev.superchunk.worldgen.ForeignHooks.CLEAR;
+        return state == 1; // == ForeignHooks.CLEAR
     }
 
     /**
