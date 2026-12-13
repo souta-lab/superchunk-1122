@@ -8,7 +8,6 @@
     "worldgen.IntCacheMixin",
     "worldgen.ChunkFastBuilderMixin",
     "worldgen.ChunkGeneratorEndMixin",
-    "worldgen.ChunkGeneratorHellMixin",
     "worldgen.ChunkGeneratorOverworldMixin",
     "worldgen.WorldGenMinableMixin",
     "chunkio.AnvilChunkLoaderMixin",

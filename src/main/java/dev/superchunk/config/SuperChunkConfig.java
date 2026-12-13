@@ -562,7 +562,7 @@ public record SuperChunkConfig(
                 lithium.blockStateFlags=%s
                 lithium.aiPathing=%s
 
-                # OpenCL GPU terrain offload (opt-in; falls back to CPU if unavailable)
+                # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
                 # fp64 / fp32 / auto (true=fp64, false=auto); unknown -> fp64.
                 gpu.desiredFp=%s

@@ -25,9 +25,9 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 import static org.lwjgl.vulkan.VK10.*;
 
 /**
- * Static Vulkan-compute backend manager — the Vulkan successor of
- * {@link OpenCLBackend} (migration design q-superchunk-port-0214, first
- * implementation q-superchunk-port-0215).
+ * Static Vulkan-compute backend manager (migration design
+ * q-superchunk-port-0214, first implementation q-superchunk-port-0215;
+ * sole GPU backend since the OpenCL retirement, q-superchunk-port-0216).
  *
  * <p>Standalone bootstrap: creates its own instance and a compute-only
  * logical device. It deliberately does <b>not</b> share a {@code VkDevice}
@@ -35,7 +35,7 @@ import static org.lwjgl.vulkan.VK10.*;
  * same physical device keeps device-lost / recreation lifecycles isolated
  * (design §4).
  *
- * <p>Degrade contract is identical to the OpenCL backend: any failure
+ * <p>Degrade contract: any failure
  * (no loader, no ICD, no compute queue, missing shaderFloat64 when FP64
  * is required) leaves {@link #isAvailable()} == {@code false} and never
  * throws to the caller.
@@ -119,7 +119,7 @@ public final class VkComputeBackend {
                         continue;
                     }
                     // Prefer fp64-capable, then discrete GPUs (mirrors the
-                    // OpenCL backend's fp64-first selection, design §3).
+                    // the retired OpenCL backend's fp64-first selection, design §3).
                     int score = (hasFp64 ? 2 : 0)
                             + (props.deviceType() == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 1 : 0);
                     if (score > pickedScore) {

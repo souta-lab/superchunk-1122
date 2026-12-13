@@ -1,9 +1,8 @@
 package dev.superchunk;
 
 import dev.superchunk.config.SuperChunkConfig;
-import dev.superchunk.gpu.OpenCLBackend;
-import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
+import dev.superchunk.gpu.VkComputeBackend;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -59,13 +58,13 @@ public final class SuperChunkMod {
     @Mod.EventHandler
     public void onServerAboutToStart(FMLServerAboutToStartEvent event) {
         if (config.gpuConfig().enabled()) {
-            OpenCLBackend.init(config.gpuConfig());
-            if (OpenCLBackend.isAvailable()) {
-                LOGGER.info("SuperChunk OpenCL GPU backend ready: {} (mode={})",
-                        OpenCLBackend.getDevice().describe(),
-                        OpenCLBackend.isFp32() ? "fp32" : "fp64");
+            VkComputeBackend.init(config.gpuConfig());
+            if (VkComputeBackend.isAvailable()) {
+                LOGGER.info("SuperChunk Vulkan GPU backend ready: {} (fp64={})",
+                        VkComputeBackend.deviceName(),
+                        VkComputeBackend.isFp64());
             } else {
-                LOGGER.warn("SuperChunk GPU offload requested but no compatible OpenCL device is available; falling back to CPU.");
+                LOGGER.warn("SuperChunk GPU offload requested but no compatible Vulkan device is available; falling back to CPU.");
             }
         }
     }
@@ -73,13 +72,11 @@ public final class SuperChunkMod {
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
         OverworldGpuTerrain.unload(event.getWorld());
-        NetherEndGpuTerrain.unload(event.getWorld());
     }
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
         OverworldGpuTerrain.shutdown();
-        NetherEndGpuTerrain.shutdown();
-        OpenCLBackend.shutdown();
+        VkComputeBackend.shutdown();
     }
 }

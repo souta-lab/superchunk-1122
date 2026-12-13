@@ -11,7 +11,7 @@ import dev.superchunk.gpu.Mc1122OverworldParams.Settings;
  * <p>Serves two roles:
  * <ol>
  *   <li>Golden oracle for fp64 bit-exact GPU parity verification ({@link Mc1122NoiseParity}).</li>
- *   <li>Zero-dependency CPU fallback inside {@link GpuTerrainBatcher} when OpenCL is unavailable.</li>
+ *   <li>Zero-dependency CPU fallback inside {@link GpuTerrainBatcher} when the Vulkan GPU path is unavailable.</li>
  * </ol>
  */
 public final class Mc1122CpuReference {

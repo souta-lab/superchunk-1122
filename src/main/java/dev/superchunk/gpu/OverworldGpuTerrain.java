@@ -134,8 +134,8 @@ public final class OverworldGpuTerrain {
                 && consumePrecomputed(generator, x, z, primer)) {
             return true;
         }
-        if (!SuperChunkMod.config().gpuConfig().enabled() || !OpenCLBackend.isAvailable()
-                || OpenCLBackend.isFp32() || generator.getClass() != ChunkGeneratorOverworld.class
+        if (!SuperChunkMod.config().gpuConfig().enabled() || !VkComputeBackend.isAvailable()
+                || !VkComputeBackend.isFp64() || generator.getClass() != ChunkGeneratorOverworld.class
                 || primer.getClass() != ChunkPrimer.class) {
             return false;
         }
@@ -183,7 +183,7 @@ public final class OverworldGpuTerrain {
     private static boolean generate(ChunkGeneratorOverworld generator, int x, int z, ChunkPrimer primer) {
         Pending request;
         synchronized (BATCH_LOCK) {
-            if (disabled || !OpenCLBackend.isAvailable()) return false;
+            if (disabled || !VkComputeBackend.isAvailable()) return false;
             if (genLockHeld() && pending.isEmpty()) {
                 // Nobody can join under genLock: this would be a K=1 dispatch
                 // after a full window wait. Vanilla CPU wins; skip both.
@@ -246,7 +246,7 @@ public final class OverworldGpuTerrain {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                 closeLocked();
                 disabled = true;
-                OpenCLBackend.LOGGER.warn("Overworld GPU integration disabled for this server", e);
+                VkComputeBackend.LOGGER.warn("Overworld GPU integration disabled for this server", e);
                 return false;
             }
         }
@@ -309,11 +309,11 @@ public final class OverworldGpuTerrain {
         if (positions == null || positions.size() < GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS
                 || generator.getClass() != ChunkGeneratorOverworld.class
                 || !SuperChunkMod.config().gpuConfig().enabled()
-                || OpenCLBackend.isFp32()) {
+                || !VkComputeBackend.isFp64()) {
             return false;
         }
         synchronized (BATCH_LOCK) {
-            if (disabled || !OpenCLBackend.isAvailable()) return false;
+            if (disabled || !VkComputeBackend.isAvailable()) return false;
             try {
                 if (!ensureBatcherLocked(generator)) return false;
 
@@ -368,17 +368,17 @@ public final class OverworldGpuTerrain {
                 }
                 if (!dispatched) {
                     dispatched = true;
-                    OpenCLBackend.LOGGER.info(
-                            "Overworld fp64 OpenCL terrain generation active (batch prefetch, {} chunks)", n);
+                    VkComputeBackend.LOGGER.info(
+                            "Overworld fp64 Vulkan terrain generation active (batch prefetch, {} chunks)", n);
                 }
                 return true;
             } catch (ReflectiveOperationException | LinkageError e) {
                 closeLocked();
                 disabled = true;
-                OpenCLBackend.LOGGER.warn("Overworld GPU batch prefetch disabled for this server", e);
+                VkComputeBackend.LOGGER.warn("Overworld GPU batch prefetch disabled for this server", e);
                 return false;
             } catch (RuntimeException e) {
-                OpenCLBackend.LOGGER.warn("Overworld GPU batch prefetch failed; falling back per-position", e);
+                VkComputeBackend.LOGGER.warn("Overworld GPU batch prefetch failed; falling back per-position", e);
                 return false;
             }
         }
@@ -387,11 +387,11 @@ public final class OverworldGpuTerrain {
     /** One generateBatch call with failure folded to null. Caller holds BATCH_LOCK. */
     private static GpuTerrainBatcher.BatchResult dispatchLocked(int[] coords, float[] baseHeights,
             float[] variations, char stoneId, char oceanId) {
-        OpenCLBackend.LOGGER.info("Overworld GPU batch dispatch K={}", coords.length / 2);
+        VkComputeBackend.LOGGER.info("Overworld GPU batch dispatch K={}", coords.length / 2);
         try {
             return batcher.generateBatch(coords, baseHeights, variations, stoneId, oceanId);
         } catch (RuntimeException | LinkageError e) {
-            OpenCLBackend.LOGGER.warn("Overworld GPU batch dispatch failed ({} chunks)",
+            VkComputeBackend.LOGGER.warn("Overworld GPU batch dispatch failed ({} chunks)",
                     coords.length / 2, e);
             return null;
         }
@@ -452,7 +452,7 @@ public final class OverworldGpuTerrain {
         }
         if (result != null && !dispatched) {
             dispatched = true;
-            OpenCLBackend.LOGGER.info("Overworld fp64 OpenCL terrain generation active (batched, {} chunks)", n);
+            VkComputeBackend.LOGGER.info("Overworld fp64 Vulkan terrain generation active (batched, {} chunks)", n);
         }
         BATCH_LOCK.notifyAll();
     }

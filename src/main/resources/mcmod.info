@@ -2,7 +2,7 @@
   {
     "modid": "superchunk",
     "name": "SuperChunk 1.12.2",
-    "description": "High-throughput chunk generation, async chunk IO, and OpenCL GPU terrain offload for Minecraft 1.12.2 (Cleanroom).",
+    "description": "High-throughput chunk generation, async chunk IO, and Vulkan GPU terrain offload for Minecraft 1.12.2 (Cleanroom).",
     "version": "${version}",
     "mcversion": "${mcversion}",
     "url": "https://github.com/souta-lab/superchunk-1122",

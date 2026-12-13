@@ -1,0 +1,42 @@
+package dev.superchunk.gpu;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Classpath loader for SuperChunk 1.12.2 GLSL compute kernel sources
+ * (Vulkan path, q-superchunk-port-0216; counterpart of
+ * the retired {@code Mc1122KernelSource} for the OpenCL path).
+ */
+public final class VkKernelSource {
+
+    public static final String NOISE_RESOURCE = "assets/superchunk/kernels/mc1122_noise.glsl";
+    public static final String HEIGHTMAP_RESOURCE = "assets/superchunk/kernels/mc1122_overworld_heightmap.glsl";
+    public static final String BLOCKS_RESOURCE = "assets/superchunk/kernels/mc1122_overworld_blocks.glsl";
+
+    private VkKernelSource() {
+    }
+
+    /** Heightmap program source: shared noise chunk (with #version) + heightmap main. */
+    public static String loadHeightmapProgramSource() {
+        return readResource(NOISE_RESOURCE) + "\n" + readResource(HEIGHTMAP_RESOURCE);
+    }
+
+    /** Blocks program source: self-contained (own #version, no noise helpers). */
+    public static String loadBlocksProgramSource() {
+        return readResource(BLOCKS_RESOURCE);
+    }
+
+    public static String readResource(String resourcePath) {
+        ClassLoader cl = VkKernelSource.class.getClassLoader();
+        try (InputStream in = cl.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                throw new IllegalStateException("Missing GLSL kernel resource on classpath: " + resourcePath);
+            }
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to read GLSL kernel resource: " + resourcePath, e);
+        }
+    }
+}

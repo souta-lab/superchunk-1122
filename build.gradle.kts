@@ -58,14 +58,8 @@ dependencies {
     annotationProcessor("org.ow2.asm:asm-commons:9.7.1")
     annotationProcessor("org.ow2.asm:asm-util:9.7.1")
 
-    // Cleanroom ships org.lwjgl (core) at 3.4.1; only embed lwjgl-opencl Java bindings.
+    // Cleanroom ships org.lwjgl (core) at 3.4.1.
     compileOnly("org.lwjgl:lwjgl:$lwjglVersion")
-    implementation("org.lwjgl:lwjgl-opencl:$lwjglVersion") {
-        isTransitive = false
-    }
-    modEmbed("org.lwjgl:lwjgl-opencl:$lwjglVersion") {
-        isTransitive = false
-    }
 
     // q-superchunk-port-0215: Vulkan compute migration (design: q-0214).
     // lwjgl-vulkan is pure Java bindings (loads the system libvulkan);
@@ -87,7 +81,7 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
     testImplementation("org.lwjgl:lwjgl:$lwjglVersion")
     // q-superchunk-port-0065: without the natives classifier liblwjgl.so is
-    // missing from the test classpath and every live OpenCL test silently
+    // missing from the test classpath and every live GPU test silently
     // skips (false pass, gpu46 RESULT 2026-12-11). Harmless on non-Linux
     // hosts: it is just an extra jar whose natives are never loaded there.
     testRuntimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
@@ -135,22 +129,13 @@ tasks.named<Test>("test") {
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(21))
     })
-    // q-superchunk-port-0065: PACK50/55 pass -Dsuperchunk.test.requireOpenCL=true
-    // to the Gradle JVM; forward it (and the documented deviceFilter pair) to
-    // the test JVM, otherwise the live OpenCL tests skip and the run is a
-    // false pass. Not forced to true here: GPU-less runs (test gate
-    // 45/0/0/5) must keep skipping.
-    for (key in listOf("superchunk.test.requireOpenCL", "superchunk.test.deviceFilter")) {
+    // q-superchunk-port-0065: live-device test runs pass
+    // -Dsuperchunk.test.requireVulkan=true to the Gradle JVM; forward it
+    // (and the documented deviceFilter) to the test JVM, otherwise the live
+    // Vulkan tests skip and the run is a false pass. Not forced to true
+    // here: GPU-less runs must keep skipping.
+    for (key in listOf("superchunk.test.requireVulkan", "superchunk.test.deviceFilter")) {
         System.getProperty(key)?.let { systemProperty(key, it) }
-    }
-    // q-superchunk-port-0065: Linux OpenCL loaders commonly ship only
-    // libOpenCL.so.1 (no unversioned libOpenCL.so symlink without the -dev
-    // package), which LWJGL's default libname cannot dlopen. Default to the
-    // soname on Linux; an explicit -Dorg.lwjgl.opencl.libname=... wins.
-    val openclLibname = System.getProperty("org.lwjgl.opencl.libname")
-        ?: if (System.getProperty("os.name").lowercase().contains("linux")) "libOpenCL.so.1" else null
-    if (openclLibname != null) {
-        systemProperty("org.lwjgl.opencl.libname", openclLibname)
     }
 }
 
@@ -194,7 +179,6 @@ tasks.named<ShadowJar>("shadowJar") {
     // "all-dev"; reobfShadowJar below emits the deployable "all" jar.
     archiveClassifier.set("all-dev")
     configurations.set(listOf(modEmbed))
-    relocate("org.lwjgl.opencl", "dev.superchunk.shaded.org.lwjgl.opencl")
     relocate("org.lwjgl.vulkan", "dev.superchunk.shaded.org.lwjgl.vulkan")
     exclude("module-info.class", "**/module-info.class")
 }

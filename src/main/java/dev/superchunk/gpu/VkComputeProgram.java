@@ -39,14 +39,30 @@ import static org.lwjgl.vulkan.VK10.*;
  * {@link VkComputeBackend} (q-superchunk-port-0215).
  *
  * <p>Shape: GLSL is compiled to SPIR-V at runtime with shaderc (design
- * §6; a SPIR-V disk cache in the spirit of {@code CLProgramCache} is a
- * follow-up, not part of this first landing). Buffers are host-visible /
+ * §6; a SPIR-V disk cache is a follow-up, not part of this first
+ * landing). Buffers are host-visible /
  * host-coherent storage buffers created in binding order; {@link #dispatch}
  * records a fresh one-time command buffer, submits it on the compute
  * queue and waits on a fence, so on return every buffer write is visible
  * to the host.
  */
 public final class VkComputeProgram implements AutoCloseable {
+
+    /**
+     * Destroys one buffer created by {@link #createBuffer} and frees its
+     * memory. The caller must keep creation order in mind: {@link #dispatch}
+     * binds live buffers in creation order, so per-call buffers must all be
+     * destroyed before the next dispatch on the same program.
+     */
+    public void destroyBuffer(Buffer b) {
+        if (closed) {
+            return;
+        }
+        if (buffers.remove(b)) {
+            vkDestroyBuffer(device, b.buffer, null);
+            vkFreeMemory(device, b.memory, null);
+        }
+    }
 
     /** A host-visible storage buffer owned by a program. */
     public static final class Buffer {

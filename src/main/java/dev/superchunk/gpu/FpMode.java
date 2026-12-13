@@ -3,7 +3,7 @@ package dev.superchunk.gpu;
 import java.util.Locale;
 
 /**
- * Desired floating-point precision for OpenCL GPU terrain offload.
+ * Desired floating-point precision for GPU terrain offload.
  *
  * <p>Ported from upstream SuperChunk ({@code dev.superchunk.gpu.FpMode}).
  */
