@@ -1,40 +1,30 @@
 package dev.superchunk.lithium.upstream.common.shapes;
 
-import com.google.common.collect.Lists;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.doubles.DoubleList;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.math.AxisAlignedBB;
+
+import java.util.Collections;
 import java.util.List;
-import net.minecraft.core.AxisCycle;
-import net.minecraft.core.Direction;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.DiscreteVoxelShape;
-import net.minecraft.world.phys.shapes.Shapes;
-import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * An efficient implementation of {@link VoxelShape} for a shape with one simple cuboid. Since there are only ever two
- * vertices in a single cuboid (the start and end points), we can eliminate needing to iterate over voxels and to find
- * vertices through using simple comparison logic to pick between either the start or end point.
+ * An efficient representation of a shape with one simple cuboid. Since there are only ever two vertices in a
+ * single cuboid, simple comparison logic picks between start and end points, and the penetration calculation is
+ * simplified accordingly.
  * <p>
- * Additionally, the function responsible for determining shape penetration has been simplified and optimized by taking
- * advantage of the fact that there is only ever one voxel in a simple cuboid shape, greatly speeding up collision
- * handling in most cases as block shapes are often nothing more than a single cuboid.
+ * 1.12.2 adaptation: instead of extending 1.21's {@code VoxelShape} (backed by a {@code DiscreteVoxelShape}), this
+ * class <em>is</em> the single {@link AxisAlignedBB} of the cuboid — the equivalent form used by
+ * {@code dev.superchunk.lithium.CollisionShapeCache}. The 1.21 {@code AxisCycle} parameter of the penetration
+ * queries is replaced by a plain axis index (0 = X, 1 = Y, 2 = Z); there is no {@code AxisCycle} in 1.12.2.
  */
-public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster {
+public class VoxelShapeSimpleCube extends AxisAlignedBB implements VoxelShapeCaster {
     static final double EPSILON = 1.0E-7D;
 
-    final double minX, minY, minZ, maxX, maxY, maxZ;
     public final boolean isTiny;
 
-    public VoxelShapeSimpleCube(DiscreteVoxelShape voxels, double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
-        super(voxels);
-
-        this.minX = minX;
-        this.minY = minY;
-        this.minZ = minZ;
-        this.maxX = maxX;
-        this.maxY = maxY;
-        this.maxZ = maxZ;
+    public VoxelShapeSimpleCube(double minX, double minY, double minZ, double maxX, double maxY, double maxZ) {
+        super(minX, minY, minZ, maxX, maxY, maxZ);
 
         this.isTiny =
                 this.minX + 3 * EPSILON >= this.maxX ||
@@ -42,46 +32,44 @@ public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster
                         this.minZ + 3 * EPSILON >= this.maxZ;
     }
 
-    @Override
-    public VoxelShape move(double x, double y, double z) {
-        return new VoxelShapeSimpleCube(this.shape, this.minX + x, this.minY + y, this.minZ + z, this.maxX + x, this.maxY + y, this.maxZ + z);
+    public VoxelShapeSimpleCube move(double x, double y, double z) {
+        return new VoxelShapeSimpleCube(this.minX + x, this.minY + y, this.minZ + z, this.maxX + x, this.maxY + y, this.maxZ + z);
     }
 
-    @Override
-    public double collideX(AxisCycle cycleDirection, AABB box, double maxDist) {
+    public double collideX(int axis, AxisAlignedBB box, double maxDist) {
         if (Math.abs(maxDist) < EPSILON) {
             return 0.0D;
         }
 
-        double penetration = this.calculatePenetration(cycleDirection, box, maxDist);
+        double penetration = this.calculatePenetration(axis, box, maxDist);
 
-        if ((penetration != maxDist) && this.intersects(cycleDirection, box)) {
+        if ((penetration != maxDist) && this.intersects(axis, box)) {
             return penetration;
         }
 
         return maxDist;
     }
 
-    private double calculatePenetration(AxisCycle dir, AABB box, double maxDist) {
-        switch (dir) {
-            case NONE:
+    private double calculatePenetration(int axis, AxisAlignedBB box, double maxDist) {
+        switch (axis) {
+            case 0:
                 return VoxelShapeSimpleCube.calculatePenetration(this.minX, this.maxX, box.minX, box.maxX, maxDist);
-            case FORWARD:
+            case 2:
                 return VoxelShapeSimpleCube.calculatePenetration(this.minZ, this.maxZ, box.minZ, box.maxZ, maxDist);
-            case BACKWARD:
+            case 1:
                 return VoxelShapeSimpleCube.calculatePenetration(this.minY, this.maxY, box.minY, box.maxY, maxDist);
             default:
                 throw new IllegalArgumentException();
         }
     }
 
-    boolean intersects(AxisCycle dir, AABB box) {
-        switch (dir) {
-            case NONE:
+    boolean intersects(int axis, AxisAlignedBB box) {
+        switch (axis) {
+            case 0:
                 return lessThan(this.minY, box.maxY) && lessThan(box.minY, this.maxY) && lessThan(this.minZ, box.maxZ) && lessThan(box.minZ, this.maxZ);
-            case FORWARD:
+            case 2:
                 return lessThan(this.minX, box.maxX) && lessThan(box.minX, this.maxX) && lessThan(this.minY, box.maxY) && lessThan(box.minY, this.maxY);
-            case BACKWARD:
+            case 1:
                 return lessThan(this.minZ, box.maxZ) && lessThan(box.minZ, this.maxZ) && lessThan(this.minX, box.maxX) && lessThan(box.minX, this.maxX);
             default:
                 throw new IllegalArgumentException();
@@ -112,28 +100,23 @@ public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster
         return penetration;
     }
 
-    @Override
-    public List<AABB> toAabbs() {
-        return Lists.newArrayList(this.bounds());
+    public List<AxisAlignedBB> toAabbs() {
+        return Collections.singletonList(this.bounds());
     }
 
-    @Override
-    public AABB bounds() {
-        return new AABB(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
+    public AxisAlignedBB bounds() {
+        return this;
     }
 
-    @Override
-    public double min(Direction.Axis axis) {
+    public double min(EnumFacing.Axis axis) {
         return axis.choose(this.minX, this.minY, this.minZ);
     }
 
-    @Override
-    public double max(Direction.Axis axis) {
+    public double max(EnumFacing.Axis axis) {
         return axis.choose(this.maxX, this.maxY, this.maxZ);
     }
 
-    @Override
-    protected double get(Direction.Axis axis, int index) {
+    protected double get(EnumFacing.Axis axis, int index) {
         if ((index < 0) || (index > 1)) {
             throw new ArrayIndexOutOfBoundsException();
         }
@@ -150,8 +133,7 @@ public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster
         throw new IllegalArgumentException();
     }
 
-    @Override
-    public DoubleList getCoords(Direction.Axis axis) {
+    public DoubleList getCoords(EnumFacing.Axis axis) {
         switch (axis) {
             case X:
                 return DoubleArrayList.wrap(new double[]{this.minX, this.maxX});
@@ -164,14 +146,11 @@ public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster
         throw new IllegalArgumentException();
     }
 
-
-    @Override
-    public boolean isEmpty() {
+    public boolean isEmptyShape() {
         return (this.minX >= this.maxX) || (this.minY >= this.maxY) || (this.minZ >= this.maxZ);
     }
 
-    @Override
-    protected int findIndex(Direction.Axis axis, double coord) {
+    protected int findIndex(EnumFacing.Axis axis, double coord) {
         if (coord < this.min(axis)) {
             return -1;
         }
@@ -188,15 +167,9 @@ public class VoxelShapeSimpleCube extends VoxelShape implements VoxelShapeCaster
     }
 
     @Override
-    public boolean intersects(AABB box, double blockX, double blockY, double blockZ) {
+    public boolean intersects(AxisAlignedBB box, double blockX, double blockY, double blockZ) {
         return ((box.minX + 1e-7) < (this.maxX + blockX)) && ((box.maxX - 1e-7) > (this.minX + blockX)) &&
                 ((box.minY + 1e-7) < (this.maxY + blockY)) && ((box.maxY - 1e-7) > (this.minY + blockY)) &&
                 ((box.minZ + 1e-7) < (this.maxZ + blockZ)) && ((box.maxZ - 1e-7) > (this.minZ + blockZ));
-    }
-
-
-    @Override
-    public void forAllBoxes(Shapes.DoubleLineConsumer boxConsumer) {
-        boxConsumer.consume(this.minX, this.minY, this.minZ, this.maxX, this.maxY, this.maxZ);
     }
 }

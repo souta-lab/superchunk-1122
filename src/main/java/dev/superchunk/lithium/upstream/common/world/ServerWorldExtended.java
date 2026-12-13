@@ -1,9 +1,9 @@
 package dev.superchunk.lithium.upstream.common.world;
 
-import net.minecraft.world.entity.Mob;
+import net.minecraft.entity.EntityLiving;
 
 public interface ServerWorldExtended {
-    void lithium$setNavigationActive(Mob mobEntity);
+    void lithium$setNavigationActive(EntityLiving mobEntity);
 
-    void lithium$setNavigationInactive(Mob mobEntity);
+    void lithium$setNavigationInactive(EntityLiving mobEntity);
 }

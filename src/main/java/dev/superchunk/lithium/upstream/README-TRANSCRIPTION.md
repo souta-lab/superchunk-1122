@@ -2,7 +2,7 @@
 
 このディレクトリは、上流 SuperChunk（NeoForge 1.21.1）に統合されている Lithium ソースを、パッケージ接頭辞 `dev.superchunk.net.caffeinemc.mods.lithium` → `dev.superchunk.lithium.upstream` の書換えだけを行って 1.12.2 側リポジトリへ転写したものである。
 
-**状態: 未検証の転写。** コンパイル確認・テスト・実測・本番結線（mixins json 登録、config トグル、スタンドダウン判定）は一切行っていない。内容は 1.21 API のままなので、このままではコンパイルできない。後続作業で 1.12.2 API への適応と結線を行う前提の素材である。
+**状態: 転写＋Cleanroom 1.12.2 適応済み（2026-12-13 追加コミット）。** 当初は 1.21 API のままの転写だったが、本人訂正を受けて Cleanroom（1.12.2、MCP マッピング、Java 8、MixinBooter）への適応を行った。335ファイルの内訳は適応済み 208、適応不完全 20（Mojang パッケージ参照が残存、ファイル一覧は night-queue の RESULT 参照）、切り離し（DETACHED スタブ）107。コンパイル確認・テスト・実測・本番結線（mixins json 登録、config トグル、スタンドダウン判定）は依然として行っていない。
 
 ## 転写範囲（335ファイル）
 

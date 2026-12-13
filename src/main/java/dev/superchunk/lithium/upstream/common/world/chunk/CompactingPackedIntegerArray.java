@@ -1,11 +1,5 @@
+// DETACHED (q-0246 adaptation): 1.21 Palette-based packed storage absent in 1.12.2. Original code preserved in git commit 101c1eb.
 package dev.superchunk.lithium.upstream.common.world.chunk;
 
-import net.minecraft.world.level.chunk.Palette;
-
 public interface CompactingPackedIntegerArray {
-    /**
-     * Copies the data out of this array into a new non-packed array. The returned array contains a copy of this array
-     * re-mapped using {@param destPalette}.
-     */
-    <T> void lithium$compact(Palette<T> srcPalette, Palette<T> dstPalette, short[] out);
 }

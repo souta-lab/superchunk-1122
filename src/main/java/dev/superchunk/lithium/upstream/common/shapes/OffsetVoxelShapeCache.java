@@ -1,10 +1,10 @@
 package dev.superchunk.lithium.upstream.common.shapes;
 
-import net.minecraft.core.Direction;
-import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.util.math.AxisAlignedBB;
 
 public interface OffsetVoxelShapeCache {
-    VoxelShape lithium$getOffsetSimplifiedShape(float offset, Direction direction);
+    AxisAlignedBB lithium$getOffsetSimplifiedShape(float offset, EnumFacing direction);
 
-    void lithium$setShape(float offset, Direction direction, VoxelShape offsetShape);
+    void lithium$setShape(float offset, EnumFacing direction, AxisAlignedBB offsetShape);
 }

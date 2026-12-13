@@ -3,30 +3,30 @@ package dev.superchunk.lithium.upstream.common.entity.pushable;
 import dev.superchunk.lithium.upstream.common.entity.EntityClassGroup;
 import dev.superchunk.lithium.upstream.common.reflection.ReflectionUtil;
 import dev.superchunk.lithium.upstream.common.services.PlatformMappingInformation;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.entity.Entity;
 import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.entity.EntityLivingBase;
 import net.minecraft.world.entity.ambient.Bat;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.decoration.ArmorStand;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.entity.player.EntityPlayer;
 
 import java.util.function.Supplier;
 
 public class PushableEntityClassGroup {
 
     /**
-     * Contains Entity Classes that use {@link LivingEntity#isPushable()} to determine their pushability state
-     * and use {@link LivingEntity#onClimbable()} to determine their climbing state and are never spectators (no players).
+     * Contains Entity Classes that use {@link EntityLivingBase#isPushable()} to determine their pushability state
+     * and use {@link EntityLivingBase#onClimbable()} to determine their climbing state and are never spectators (no players).
      * <p>
-     * LivingEntity, but not Players and not Subclasses with different pushability calculations
+     * EntityLivingBase, but not Players and not Subclasses with different pushability calculations
      */
     public static final EntityClassGroup CACHABLE_UNPUSHABILITY;
 
     /**
      * Entities that might be pushable or are always pushable.
      * <p>
-     * Pushable subclasses of ArmorStandEntity and BatEntity, Minecarts, Boats, LivingEntity. Not EnderDragonEntity
+     * Pushable subclasses of ArmorStandEntity and BatEntity, Minecarts, Boats, EntityLivingBase. Not EnderDragonEntity
      */
     public static final EntityClassGroup MAYBE_PUSHABLE;
 
@@ -35,9 +35,9 @@ public class PushableEntityClassGroup {
         String remapped_isPushable = PlatformMappingInformation.INSTANCE.mapMethodName("intermediary", "net.minecraft.class_1297", "method_5810", "()Z", "isPushable");
         CACHABLE_UNPUSHABILITY = new EntityClassGroup(
                 (Class<?> entityClass, Supplier<EntityType<?>> entityType) -> {
-                    if (LivingEntity.class.isAssignableFrom(entityClass) && !Player.class.isAssignableFrom(entityClass)) {
-                        if (!ReflectionUtil.hasMethodOverride(entityClass, LivingEntity.class, true, remapped_isPushable)) {
-                            if (!ReflectionUtil.hasMethodOverride(entityClass, LivingEntity.class, true, remapped_isClimbing)) {
+                    if (EntityLivingBase.class.isAssignableFrom(entityClass) && !Player.class.isAssignableFrom(entityClass)) {
+                        if (!ReflectionUtil.hasMethodOverride(entityClass, EntityLivingBase.class, true, remapped_isPushable)) {
+                            if (!ReflectionUtil.hasMethodOverride(entityClass, EntityLivingBase.class, true, remapped_isClimbing)) {
                                 return true;
                             }
                         }

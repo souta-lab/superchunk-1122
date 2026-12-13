@@ -3,15 +3,15 @@ package dev.superchunk.lithium.upstream.common.world;
 import dev.superchunk.lithium.upstream.common.entity.pushable.BlockCachingEntity;
 import dev.superchunk.lithium.upstream.common.entity.pushable.EntityPushablePredicate;
 import net.minecraft.util.AbortableIterationConsumer;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.entity.Entity;
+import net.minecraft.world.World;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.util.math.AxisAlignedBB;
 import java.util.ArrayList;
 
 public interface ClimbingMobCachingSection {
 
-    AbortableIterationConsumer.Continuation lithium$collectPushableEntities(Level world, Entity except, AABB box, EntityPushablePredicate<? super Entity> entityPushablePredicate, ArrayList<Entity> entities);
+    AbortableIterationConsumer.Continuation lithium$collectPushableEntities(World world, Entity except, AxisAlignedBB box, EntityPushablePredicate<? super Entity> entityPushablePredicate, ArrayList<Entity> entities);
 
-    void lithium$onEntityModifiedCachedBlock(BlockCachingEntity entity, BlockState newBlockState);
+    void lithium$onEntityModifiedCachedBlock(BlockCachingEntity entity, IBlockState newBlockState);
 }

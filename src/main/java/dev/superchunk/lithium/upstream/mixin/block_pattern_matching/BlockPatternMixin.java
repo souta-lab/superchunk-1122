@@ -1,46 +1,5 @@
+// DETACHED (q-0246 adaptation): 1.12.2 の BlockPattern に find(LevelReader, BlockPos) が存在せず、注入点 (BlockPos#offset(III) 呼出しと size ローカル) が無い (match(World, BlockPos) 構造が異なる)ため切り離し。元の 1.21 転写コードは git commit 101c1eb に残っている。
 package dev.superchunk.lithium.upstream.mixin.block_pattern_matching;
 
-import com.llamalad7.mixinextras.sugar.Local;
-import dev.superchunk.lithium.upstream.common.world.block_pattern_matching.BlockPatternExtended;
-import dev.superchunk.lithium.upstream.common.world.block_pattern_matching.BlockSearch;
-import net.minecraft.core.BlockBox;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.level.LevelReader;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.state.pattern.BlockPattern;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-
-@Mixin(BlockPattern.class)
-public class BlockPatternMixin implements BlockPatternExtended {
-
-
-    @Unique
-    private Block requiredBlock;
-    @Unique
-    private int requiredBlockCount;
-
-    @Inject(
-            method = "find", at = @At(value = "INVOKE", target = "Lnet/minecraft/core/BlockPos;offset(III)Lnet/minecraft/core/BlockPos;"), cancellable = true
-    )
-    private void countRequiredBlocksBeforeExpensiveSearch(LevelReader levelReader, BlockPos blockPos, CallbackInfoReturnable<BlockPattern.BlockPatternMatch> cir, @Local int size) {
-        if (this.requiredBlock != null) {
-            BlockPos maxCorner = blockPos.offset(2 * size - 1, 2 * size - 1, 2 * size - 1);
-            BlockPos minCorner = blockPos.offset(-size, -size, -size);
-
-            BlockBox searchBox = BlockBox.of(minCorner, maxCorner);
-            if (!BlockSearch.hasAtLeast(levelReader, searchBox, this.requiredBlock, this.requiredBlockCount)) {
-                cir.setReturnValue(null);
-            }
-        }
-    }
-
-    @Override
-    public void lithium$setRequiredBlock(Block block, int count) {
-        this.requiredBlock = block;
-        this.requiredBlockCount = count;
-    }
+public class BlockPatternMixin {
 }

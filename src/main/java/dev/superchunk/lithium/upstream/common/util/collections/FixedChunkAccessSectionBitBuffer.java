@@ -4,11 +4,10 @@ import it.unimi.dsi.fastutil.ints.IntIterable;
 import it.unimi.dsi.fastutil.ints.IntIterator;
 import it.unimi.dsi.fastutil.longs.LongIterable;
 import it.unimi.dsi.fastutil.longs.LongIterator;
-import net.minecraft.core.BlockPos;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import org.jetbrains.annotations.NotNull;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.chunk.Chunk;
 
 import java.util.ArrayList;
 import java.util.BitSet;
@@ -19,7 +18,7 @@ public class FixedChunkAccessSectionBitBuffer {
     public final int xLength, yLength, zLength, numChunks, numSections;
 
     public final BitSet chunkSectionBits;
-    public final ArrayList<ChunkAccess> chunkAccesses;
+    public final ArrayList<Chunk> chunkAccesses;
 
     public FixedChunkAccessSectionBitBuffer(int x0, int x1, int y0, int y1, int z0, int z1) {
         this.xMin = Math.min(x0, x1);
@@ -86,19 +85,19 @@ public class FixedChunkAccessSectionBitBuffer {
         return this.getChunkIndex(ChunkPos.getX(chunkPos), ChunkPos.getZ(chunkPos));
     }
 
-    public ChunkAccess getChunkAccess(long chunkPos){
+    public Chunk getChunkAccess(long chunkPos){
         return this.chunkAccesses.get(this.getChunkIndex(chunkPos));
     }
 
-    public ChunkAccess getChunkAccess(BlockPos blockPos){
+    public Chunk getChunkAccess(BlockPos blockPos){
         return this.getChunkAccess(ChunkPos.asLong(blockPos));
     }
 
-    public void setChunkAccess(long chunkPos, ChunkAccess chunkAccess) {
+    public void setChunkAccess(long chunkPos, Chunk chunkAccess) {
         this.chunkAccesses.set(this.getChunkIndex(chunkPos), chunkAccess);
     }
 
-    public void setChunkAccess(BlockPos blockPos, ChunkAccess chunkAccess) {
+    public void setChunkAccess(BlockPos blockPos, Chunk chunkAccess) {
         this.setChunkAccess(ChunkPos.asLong(blockPos), chunkAccess);
     }
 
@@ -109,7 +108,7 @@ public class FixedChunkAccessSectionBitBuffer {
     public LongIterable getChunkPosInRange() {
         return new LongIterable() {
             @Override
-            public @NotNull LongIterator iterator(){
+            public LongIterator iterator(){
                 return getChunkPosInRangeIterator();
             }
         };
@@ -146,7 +145,7 @@ public class FixedChunkAccessSectionBitBuffer {
     public IntIterable getSectionYInRange() {
         return new IntIterable() {
             @Override
-            public @NotNull IntIterator iterator(){
+            public IntIterator iterator(){
                 return getSectionYInRangeIterator();
             }
         };

@@ -1,6 +1,5 @@
 package dev.superchunk.lithium.upstream.common.util.collections;
 
-import org.jetbrains.annotations.NotNull;
 
 import java.util.*;
 import java.util.function.Consumer;
@@ -37,13 +36,11 @@ public class ListeningList<T> implements List<T> {
         return this.delegate.contains(o);
     }
 
-    @NotNull
     @Override
     public Iterator<T> iterator() {
         return this.listIterator();
     }
 
-    @NotNull
     @Override
     public Object[] toArray() {
         return this.delegate.toArray();
@@ -54,9 +51,8 @@ public class ListeningList<T> implements List<T> {
         this.delegate.forEach(consumer);
     }
 
-    @NotNull
     @Override
-    public <T1> T1[] toArray(@NotNull T1[] t1s) {
+    public <T1> T1[] toArray(T1[] t1s) {
         //noinspection SuspiciousToArrayCall
         return this.delegate.toArray(t1s);
     }
@@ -77,26 +73,26 @@ public class ListeningList<T> implements List<T> {
     }
 
     @Override
-    public boolean containsAll(@NotNull Collection<?> collection) {
+    public boolean containsAll(Collection<?> collection) {
         return this.delegate.containsAll(collection);
     }
 
     @Override
-    public boolean addAll(@NotNull Collection<? extends T> collection) {
+    public boolean addAll(Collection<? extends T> collection) {
         boolean addAll = this.delegate.addAll(collection);
         this.onChange();
         return addAll;
     }
 
     @Override
-    public boolean addAll(int i, @NotNull Collection<? extends T> collection) {
+    public boolean addAll(int i, Collection<? extends T> collection) {
         boolean addAll = this.delegate.addAll(i, collection);
         this.onChange();
         return addAll;
     }
 
     @Override
-    public boolean removeAll(@NotNull Collection<?> collection) {
+    public boolean removeAll(Collection<?> collection) {
         boolean b = this.delegate.removeAll(collection);
         this.onChange();
         return b;
@@ -110,7 +106,7 @@ public class ListeningList<T> implements List<T> {
     }
 
     @Override
-    public boolean retainAll(@NotNull Collection<?> collection) {
+    public boolean retainAll(Collection<?> collection) {
         boolean b = this.delegate.retainAll(collection);
         this.onChange();
         return b;
@@ -169,13 +165,11 @@ public class ListeningList<T> implements List<T> {
         return this.delegate.lastIndexOf(o);
     }
 
-    @NotNull
     @Override
     public ListIterator<T> listIterator() {
         return this.listIterator(0);
     }
 
-    @NotNull
     @Override
     public ListIterator<T> listIterator(int i) {
         return new ListIterator<T>() {
@@ -232,7 +226,6 @@ public class ListeningList<T> implements List<T> {
         };
     }
 
-    @NotNull
     @Override
     public List<T> subList(int i, int i1) {
         throw new UnsupportedOperationException();

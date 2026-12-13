@@ -1,29 +1,28 @@
 package dev.superchunk.lithium.upstream.common.world.blockview;
 
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.CollisionGetter;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.border.WorldBorder;
 import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.List;
 import java.util.Optional;
 
-public record SingleBlockBlockView(BlockState state, BlockPos blockPos) implements BlockGetter, CollisionGetter {
-    public static SingleBlockBlockView of(BlockState blockState, BlockPos blockPos) {
+public record SingleBlockBlockView(IBlockState state, BlockPos blockPos) implements BlockGetter, CollisionGetter {
+    public static SingleBlockBlockView of(IBlockState blockState, BlockPos blockPos) {
         return new SingleBlockBlockView(blockState, blockPos.immutable());
     }
 
     @Override
-    public BlockState getBlockState(BlockPos pos) {
+    public IBlockState getBlockState(BlockPos pos) {
         if (pos.equals(this.blockPos())) {
             return this.state();
         } else {
@@ -40,9 +39,8 @@ public record SingleBlockBlockView(BlockState state, BlockPos blockPos) implemen
         }
     }
 
-    @Nullable
     @Override
-    public BlockEntity getBlockEntity(BlockPos pos) {
+    public TileEntity getTileEntity(BlockPos pos) {
         throw SingleBlockViewException.INSTANCE;
     }
 
@@ -61,19 +59,18 @@ public record SingleBlockBlockView(BlockState state, BlockPos blockPos) implemen
         throw SingleBlockViewException.INSTANCE;
     }
 
-    @Nullable
     @Override
     public BlockGetter getChunkForCollisions(int chunkX, int chunkZ) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public boolean isUnobstructed(@Nullable Entity except, VoxelShape shape) {
+    public boolean isUnobstructed(Entity except, VoxelShape shape) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public boolean isUnobstructed(BlockState state, BlockPos pos, CollisionContext context) {
+    public boolean isUnobstructed(IBlockState state, BlockPos pos, CollisionContext context) {
         throw SingleBlockViewException.INSTANCE;
     }
 
@@ -83,32 +80,32 @@ public record SingleBlockBlockView(BlockState state, BlockPos blockPos) implemen
     }
 
     @Override
-    public boolean noCollision(@Nullable Entity entity, AABB box) {
+    public boolean noCollision(Entity entity, AxisAlignedBB box) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public List<VoxelShape> getEntityCollisions(@Nullable Entity entity, AABB box) {
+    public List<VoxelShape> getEntityCollisions(Entity entity, AxisAlignedBB box) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public Iterable<VoxelShape> getCollisions(@Nullable Entity entity, AABB box) {
+    public Iterable<VoxelShape> getCollisions(Entity entity, AxisAlignedBB box) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public Iterable<VoxelShape> getBlockCollisions(@Nullable Entity entity, AABB box) {
+    public Iterable<VoxelShape> getBlockCollisions(Entity entity, AxisAlignedBB box) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public boolean collidesWithSuffocatingBlock(@Nullable Entity entity, AABB box) {
+    public boolean collidesWithSuffocatingBlock(Entity entity, AxisAlignedBB box) {
         throw SingleBlockViewException.INSTANCE;
     }
 
     @Override
-    public Optional<Vec3> findFreePosition(@Nullable Entity entity, VoxelShape shape, Vec3 target, double x, double y, double z) {
+    public Optional<Vec3d> findFreePosition(Entity entity, VoxelShape shape, Vec3d target, double x, double y, double z) {
         throw SingleBlockViewException.INSTANCE;
     }
 

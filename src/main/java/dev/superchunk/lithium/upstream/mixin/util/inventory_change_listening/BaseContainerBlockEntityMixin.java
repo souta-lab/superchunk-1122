@@ -1,6 +1,5 @@
 package dev.superchunk.lithium.upstream.mixin.util.inventory_change_listening;
 
-
 import it.unimi.dsi.fastutil.objects.ReferenceArraySet;
 import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeEmitter;
@@ -8,13 +7,13 @@ import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_trac
 import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
 import dev.superchunk.lithium.upstream.common.hopper.InventoryHelper;
 import dev.superchunk.lithium.upstream.common.hopper.LithiumStackList;
-import net.minecraft.world.Container;
-import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.tileentity.TileEntityLockable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 
-@Mixin(BaseContainerBlockEntity.class)
-public abstract class BaseContainerBlockEntityMixin implements InventoryChangeEmitter, Container {
+@Mixin(TileEntityLockable.class)
+public abstract class BaseContainerBlockEntityMixin implements InventoryChangeEmitter, IInventory {
     @Unique
     ReferenceArraySet<InventoryChangeListener> inventoryChangeListeners = null;
     @Unique
@@ -43,9 +42,8 @@ public abstract class BaseContainerBlockEntityMixin implements InventoryChangeEm
 
     @Unique
     private void invalidateChangeListening() {
-        //Invalidate listeners to this inventory
         ReferenceArraySet<InventoryChangeListener> listeners = this.inventoryHandlingTypeListeners;
-        this.inventoryHandlingTypeListeners = null; //Prevent concurrent modification
+        this.inventoryHandlingTypeListeners = null;
         if (listeners != null && !listeners.isEmpty()) {
             listeners.forEach(listener -> listener.lithium$handleInventoryRemoved(this));
             listeners.clear();
@@ -54,18 +52,17 @@ public abstract class BaseContainerBlockEntityMixin implements InventoryChangeEm
             this.inventoryHandlingTypeListeners = listeners;
         }
 
-        if (this instanceof InventoryChangeListener listener) {
-            listener.lithium$handleInventoryRemoved(this);
+        if (this instanceof InventoryChangeListener) {
+            ((InventoryChangeListener) this).lithium$handleInventoryRemoved(this);
         }
 
         if (this.inventoryChangeListeners != null) {
             this.inventoryChangeListeners.clear();
         }
 
-        //Invalidate own listening
         LithiumStackList lithiumStackList = this instanceof LithiumInventory ? InventoryHelper.getLithiumStackListOrNull((LithiumInventory) this) : null;
-        if (lithiumStackList != null && this instanceof InventoryChangeTracker inventoryChangeTracker) {
-            lithiumStackList.removeInventoryModificationCallback(inventoryChangeTracker);
+        if (lithiumStackList != null && this instanceof InventoryChangeTracker) {
+            lithiumStackList.removeInventoryModificationCallback((InventoryChangeTracker) this);
         }
     }
 
@@ -73,24 +70,23 @@ public abstract class BaseContainerBlockEntityMixin implements InventoryChangeEm
     public void lithium$emitFirstComparatorAdded() {
         ReferenceArraySet<InventoryChangeListener> inventoryChangeListeners = this.inventoryChangeListeners;
         if (inventoryChangeListeners != null && !inventoryChangeListeners.isEmpty()) {
-            inventoryChangeListeners.removeIf(inventoryChangeListener -> inventoryChangeListener.lithium$handleComparatorAdded(this));
+            inventoryChangeListeners.removeIf(listener -> listener.lithium$handleComparatorAdded(this));
         }
     }
 
     @Override
     public void lithium$forwardContentChangeOnce(InventoryChangeListener inventoryChangeListener, LithiumStackList stackList) {
         if (this.inventoryChangeListeners == null) {
-            this.inventoryChangeListeners = new ReferenceArraySet<>(1);
+            this.inventoryChangeListeners = new ReferenceArraySet<InventoryChangeListener>(1);
         }
         stackList.setNextInventoryModificationCallback((InventoryChangeTracker) this);
         this.inventoryChangeListeners.add(inventoryChangeListener);
-
     }
 
     @Override
     public void lithium$forwardMajorInventoryChanges(InventoryChangeListener inventoryChangeListener) {
         if (this.inventoryHandlingTypeListeners == null) {
-            this.inventoryHandlingTypeListeners = new ReferenceArraySet<>(1);
+            this.inventoryHandlingTypeListeners = new ReferenceArraySet<InventoryChangeListener>(1);
         }
         this.inventoryHandlingTypeListeners.add(inventoryChangeListener);
     }

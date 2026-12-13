@@ -1,13 +1,6 @@
+// DETACHED (q-0246 adaptation): PersistentEntitySectionManager entity-section system does not exist in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.entity_movement_tracking;
 
-import net.minecraft.world.level.entity.EntityAccess;
-import net.minecraft.world.level.entity.EntitySectionStorage;
-import net.minecraft.world.level.entity.PersistentEntitySectionManager;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Accessor;
-
-@Mixin(PersistentEntitySectionManager.class)
-public interface PersistentEntitySectionManagerAccessor<T extends EntityAccess> {
-    @Accessor("sectionStorage")
-    EntitySectionStorage<T> getCache();
+public interface PersistentEntitySectionManagerAccessor {
 }

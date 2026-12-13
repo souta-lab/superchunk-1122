@@ -3,9 +3,9 @@ package dev.superchunk.lithium.upstream.common.world.chunk;
 import dev.superchunk.compat.SkeinCompat;
 import dev.superchunk.lithium.upstream.common.tracking.block.ChunkSectionChangeCallback;
 import dev.superchunk.lithium.upstream.mixin.util.accessors.LevelAccessor;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.WorldServer;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.chunk.Chunk;
 
 import java.util.ArrayList;
 import java.util.function.BiConsumer;
@@ -13,15 +13,15 @@ import java.util.function.BiConsumer;
 public class ChunkStatusTracker {
 
     //Add other callback types in the future when needed
-    private static final ArrayList<BiConsumer<ServerLevel, ChunkPos>> UNLOAD_CALLBACKS;
-    private static final ArrayList<BiConsumer<ServerLevel, LevelChunk>> LOAD_CALLBACKS;
+    private static final ArrayList<BiConsumer<WorldServer, ChunkPos>> UNLOAD_CALLBACKS;
+    private static final ArrayList<BiConsumer<WorldServer, Chunk>> LOAD_CALLBACKS;
 
     static {
         UNLOAD_CALLBACKS = new ArrayList<>();
         LOAD_CALLBACKS = new ArrayList<>();
         ChunkSectionChangeCallback.init();
-        //LevelChunk.init() //We don't need to directly add the callbacks from LevelChunkMixin here, because
-        // LevelChunk will always be loaded before the first chunk becomes loaded. Thus, we don't need to synchronize
+        //Chunk.init() //We don't need to directly add the callbacks from LevelChunkMixin here, because
+        // Chunk will always be loaded before the first chunk becomes loaded. Thus, we don't need to synchronize
         // the read access on the static fields here.
     }
 
@@ -30,7 +30,7 @@ public class ChunkStatusTracker {
      * NOTE: There might be duplicate invocations
      * @param callback Callback that receives the level and the chunk as argument.
      */
-    public static void registerLoadCallback(BiConsumer<ServerLevel, LevelChunk> callback) {
+    public static void registerLoadCallback(BiConsumer<WorldServer, Chunk> callback) {
         synchronized (LOAD_CALLBACKS) {
             LOAD_CALLBACKS.add(callback);
         }
@@ -41,13 +41,13 @@ public class ChunkStatusTracker {
      *
      * @param callback Callback that receives the level and the chunk position as argument. The chunk itself is inaccessible now.
      */
-    public static void registerUnloadCallback(BiConsumer<ServerLevel, ChunkPos> callback) {
+    public static void registerUnloadCallback(BiConsumer<WorldServer, ChunkPos> callback) {
         synchronized (UNLOAD_CALLBACKS) {
             UNLOAD_CALLBACKS.add(callback);
         }
     }
 
-    public static void onChunkAccessible(ServerLevel serverLevel, LevelChunk levelChunk) {
+    public static void onChunkAccessible(WorldServer serverLevel, Chunk levelChunk) {
         if (((LevelAccessor) serverLevel).getThread() != Thread.currentThread()
                 && !SkeinCompat.isChunkTaskOwner(serverLevel)) {
             throw new IllegalStateException("ChunkStatusTracker.onChunkAccessible called on wrong thread!");
@@ -58,7 +58,7 @@ public class ChunkStatusTracker {
         }
     }
 
-    public static void onChunkInaccessible(ServerLevel serverLevel, ChunkPos pos) {
+    public static void onChunkInaccessible(WorldServer serverLevel, ChunkPos pos) {
         if (((LevelAccessor) serverLevel).getThread() != Thread.currentThread()
                 && !SkeinCompat.isChunkTaskOwner(serverLevel)) {
             throw new IllegalStateException("ChunkStatusTracker.onChunkInaccessible called on wrong thread!");

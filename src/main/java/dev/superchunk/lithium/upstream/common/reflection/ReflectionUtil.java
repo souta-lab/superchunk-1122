@@ -4,12 +4,12 @@ import dev.superchunk.lithium.upstream.common.services.PlatformMappingInformatio
 import net.minecraft.CrashReport;
 import net.minecraft.CrashReportCategory;
 import net.minecraft.ReportedException;
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Block;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.entity.Entity;
+import net.minecraft.world.World;
+import net.minecraft.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.block.state.IBlockState;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -54,14 +54,14 @@ public class ReflectionUtil {
     //2) Ctrl+F for the method name, in this case "onEntityCollision". Make sure to find the correct one.
     private static final String REMAPPED_ON_ENTITY_COLLISION = PlatformMappingInformation.INSTANCE.mapMethodName("intermediary", "net.minecraft.class_4970", "method_9548", "(Lnet/minecraft/class_2680;Lnet/minecraft/class_1937;Lnet/minecraft/class_2338;Lnet/minecraft/class_1297;)V", "entityInside");
     private static final WeakHashMap<Class<?>, Boolean> CACHED_IS_ENTITY_TOUCHABLE = new WeakHashMap<>();
-    public static boolean isBlockStateEntityTouchable(BlockState operand) {
+    public static boolean isBlockStateEntityTouchable(IBlockState operand) {
         Class<? extends Block> blockClazz = operand.getBlock().getClass();
         //Caching results in hashmap as this calculation takes over a second for all blocks together
         Boolean result = CACHED_IS_ENTITY_TOUCHABLE.get(blockClazz);
         if (result != null) {
             return result;
         }
-        boolean res = ReflectionUtil.hasMethodOverride(blockClazz, BlockBehaviour.class, true, REMAPPED_ON_ENTITY_COLLISION, BlockState.class, Level.class, BlockPos.class, Entity.class);
+        boolean res = ReflectionUtil.hasMethodOverride(blockClazz, BlockBehaviour.class, true, REMAPPED_ON_ENTITY_COLLISION, IBlockState.class, World.class, BlockPos.class, Entity.class);
         CACHED_IS_ENTITY_TOUCHABLE.put(blockClazz, res);
         return res;
     }

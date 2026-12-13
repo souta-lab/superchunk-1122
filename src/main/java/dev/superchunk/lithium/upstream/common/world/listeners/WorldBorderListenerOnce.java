@@ -1,7 +1,7 @@
 package dev.superchunk.lithium.upstream.common.world.listeners;
 
 import net.minecraft.world.level.border.BorderChangeListener;
-import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.border.WorldBorder;
 
 public interface WorldBorderListenerOnce extends BorderChangeListener {
 

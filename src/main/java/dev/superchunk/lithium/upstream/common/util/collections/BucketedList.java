@@ -25,7 +25,7 @@ public class BucketedList<T> extends AbstractList<T> {
 
     @Override
     public Iterator<T> iterator() {
-        return new Iterator<>() {
+        return new Iterator<T>() {
             int bucketIndex = -1;
             int index;
             int consumed;

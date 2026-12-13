@@ -2,12 +2,10 @@ package dev.superchunk.lithium.upstream.mixin.entity.inactive_navigations;
 
 import dev.superchunk.lithium.upstream.common.entity.NavigatingEntity;
 import dev.superchunk.lithium.upstream.common.world.ServerWorldExtended;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.ai.navigation.PathNavigation;
-import net.minecraft.world.level.Level;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityLiving;
+import net.minecraft.pathfinding.PathNavigate;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -15,18 +13,19 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-@Mixin(Mob.class)
-public abstract class MobMixin extends LivingEntity implements NavigatingEntity {
+// 1.12.2 adaptation: Mob -> EntityLiving, PathNavigation -> PathNavigate,
+// getNavigation() -> getNavigator(), level() -> world field.
+@Mixin(EntityLiving.class)
+public abstract class MobMixin extends EntityLiving implements NavigatingEntity {
     @Unique
-    private PathNavigation registeredNavigation;
+    private PathNavigate registeredNavigation;
 
-    protected MobMixin(EntityType<? extends LivingEntity> entityType, Level level) {
-        super(entityType, level);
+    protected MobMixin(World worldIn) {
+        super(worldIn);
     }
 
-
     @Shadow
-    public abstract PathNavigation getNavigation();
+    public abstract PathNavigate getNavigator();
 
     @Override
     public boolean lithium$isRegisteredToWorld() {
@@ -34,16 +33,16 @@ public abstract class MobMixin extends LivingEntity implements NavigatingEntity 
     }
 
     @Override
-    public void lithium$setRegisteredToWorld(PathNavigation navigation) {
+    public void lithium$setRegisteredToWorld(PathNavigate navigation) {
         this.registeredNavigation = navigation;
     }
 
     @Override
-    public PathNavigation lithium$getRegisteredNavigation() {
+    public PathNavigate lithium$getRegisteredNavigation() {
         return this.registeredNavigation;
     }
 
-    @Inject(method = "startRiding(Lnet/minecraft/world/entity/Entity;Z)Z", at = @At("RETURN"))
+    @Inject(method = "startRiding", at = @At("RETURN"))
     private void onNavigationReplacement(Entity entity, boolean force, CallbackInfoReturnable<Boolean> cir) {
         this.lithium$updateNavigationRegistration();
     }
@@ -51,16 +50,15 @@ public abstract class MobMixin extends LivingEntity implements NavigatingEntity 
     @Override
     public void lithium$updateNavigationRegistration() {
         if (this.lithium$isRegisteredToWorld()) {
-            PathNavigation navigation = this.getNavigation();
-            if (this.registeredNavigation != navigation) {
-                ((ServerWorldExtended) this.level()).lithium$setNavigationInactive((Mob) (Object) this);
+            PathNavigate navigation = this.getNavigator();
+            if (this.registeredNavigation != navigation && navigation != null) {
+                ((ServerWorldExtended) this.world).lithium$setNavigationInactive((EntityLiving) (Object) this);
                 this.registeredNavigation = navigation;
 
                 if (navigation.getPath() != null) {
-                    ((ServerWorldExtended) this.level()).lithium$setNavigationActive((Mob) (Object) this);
+                    ((ServerWorldExtended) this.world).lithium$setNavigationActive((EntityLiving) (Object) this);
                 }
             }
         }
     }
-
 }

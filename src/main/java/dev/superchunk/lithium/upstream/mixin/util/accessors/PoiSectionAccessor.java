@@ -1,16 +1,6 @@
+// DETACHED (q-0246 adaptation): PoiManager/PoiSection point-of-interest storage does not exist in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.accessors;
 
-import net.minecraft.world.entity.ai.village.poi.PoiSection;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Invoker;
-
-/**
- * SuperChunk: {@code PoiSection.isValid()} is package-private. Lithium widened it with
- * an access transformer, which crashes any mod that {@code @Overwrite}s it at vanilla visibility
- * ("cannot reduce visibiliy", GitHub #31).
- */
-@Mixin(PoiSection.class)
 public interface PoiSectionAccessor {
-    @Invoker("isValid")
-    boolean lithium$isValid();
 }

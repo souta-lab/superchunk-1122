@@ -4,7 +4,7 @@ import dev.superchunk.lithium.upstream.common.entity.EntityClassGroup;
 import dev.superchunk.lithium.upstream.common.reflection.ReflectionUtil;
 import dev.superchunk.lithium.upstream.common.services.PlatformMappingInformation;
 import net.minecraft.tags.EntityTypeTags;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;

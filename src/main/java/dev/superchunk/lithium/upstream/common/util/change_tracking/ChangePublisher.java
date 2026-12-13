@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.util.change_tracking;
 
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.item.ItemStack;
 
 public interface ChangePublisher<T> {
     void lithium$subscribe(ChangeSubscriber<T> subscriber, int subscriberData);

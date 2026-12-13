@@ -5,21 +5,20 @@ import dev.superchunk.lithium.upstream.common.block.BlockCountingSection;
 import dev.superchunk.lithium.upstream.common.block.BlockStateFlags;
 import dev.superchunk.lithium.upstream.common.shapes.VoxelShapeCaster;
 import dev.superchunk.lithium.upstream.common.util.Pos;
-import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.entity.Entity;
+import net.minecraft.world.World;
+import net.minecraft.init.Blocks;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.util.math.AxisAlignedBB;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -39,14 +38,14 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
     /**
      * The collision box being swept through the world.
      */
-    private final AABB box;
+    private final AxisAlignedBB box;
 
     /**
      * The VoxelShape of the collision box being swept through the world.
      */
     private final VoxelShape shape;
 
-    private final Level world;
+    private final World world;
 
     private final CollisionContext context;
 
@@ -70,24 +69,24 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
     private int cIterated;
 
     private boolean sectionOversizedBlocks;
-    private ChunkAccess cachedChunk;
+    private Chunk cachedChunk;
     private LevelChunkSection cachedChunkSection;
 
-    public ChunkAwareBlockCollisionSweeper(Level world, @Nullable Entity entity, AABB box) {
+    public ChunkAwareBlockCollisionSweeper(World world, Entity entity, AxisAlignedBB box) {
         this(world, entity, box, false);
     }
-    public ChunkAwareBlockCollisionSweeper(Level world, @Nullable Entity entity, AABB box, boolean hideLastCollision) {
+    public ChunkAwareBlockCollisionSweeper(World world, Entity entity, AxisAlignedBB box, boolean hideLastCollision) {
         this.box = box;
         this.shape = Shapes.create(box);
         this.context = entity == null ? CollisionContext.empty() : CollisionContext.of(entity);
         this.world = world;
 
-        this.minX = Mth.floor(box.minX - EPSILON);
-        this.maxX = Mth.floor(box.maxX + EPSILON);
-        this.minY = Mth.clamp(Mth.floor(box.minY - EPSILON), Pos.BlockCoord.getMinY(this.world), Pos.BlockCoord.getMaxYInclusive(this.world));
-        this.maxY = Mth.clamp(Mth.floor(box.maxY + EPSILON), Pos.BlockCoord.getMinY(this.world), Pos.BlockCoord.getMaxYInclusive(this.world));
-        this.minZ = Mth.floor(box.minZ - EPSILON);
-        this.maxZ = Mth.floor(box.maxZ + EPSILON);
+        this.minX = MathHelper.floor(box.minX - EPSILON);
+        this.maxX = MathHelper.floor(box.maxX + EPSILON);
+        this.minY = MathHelper.clamp(MathHelper.floor(box.minY - EPSILON), Pos.BlockCoord.getMinY(this.world), Pos.BlockCoord.getMaxYInclusive(this.world));
+        this.maxY = MathHelper.clamp(MathHelper.floor(box.maxY + EPSILON), Pos.BlockCoord.getMinY(this.world), Pos.BlockCoord.getMaxYInclusive(this.world));
+        this.minZ = MathHelper.floor(box.minZ - EPSILON);
+        this.maxZ = MathHelper.floor(box.maxZ + EPSILON);
 
         this.chunkX = Pos.ChunkCoord.fromBlockCoord(expandMin(this.minX));
         this.chunkZ = Pos.ChunkCoord.fromBlockCoord(expandMin(this.minZ));
@@ -158,7 +157,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
                     }
                     this.cachedChunk = this.world.getChunk(this.chunkX, this.chunkZ, ChunkStatus.FULL, false);
                     if (this.cachedChunk != null) {
-                        this.chunkYIndex = Mth.clamp(
+                        this.chunkYIndex = MathHelper.clamp(
                                 Pos.SectionYIndex.fromBlockCoord(this.world, expandMin(this.minY)),
                                 Pos.SectionYIndex.getMinYSectionIndex(this.world),
                                 Pos.SectionYIndex.getMaxYSectionIndexInclusive(this.world)
@@ -239,7 +238,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
                 continue;
             }
 
-            final BlockState state = this.cachedChunkSection.getBlockState(x & 15, y & 15, z & 15);
+            final IBlockState state = this.cachedChunkSection.getBlockState(x & 15, y & 15, z & 15);
 
             if (!canInteractWithBlock(state, edgesHit)) {
                 continue;
@@ -287,7 +286,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
      *
      * @return True if the shape can be interacted with at the given edge boundary
      */
-    private static boolean canInteractWithBlock(BlockState state, int edgesHit) {
+    private static boolean canInteractWithBlock(IBlockState state, int edgesHit) {
         return (edgesHit != 1 || state.hasLargeCollisionShape()) && (edgesHit != 2 || state.getBlock() == Blocks.MOVING_PISTON);
     }
 
@@ -298,7 +297,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
      *
      * @return A {@link VoxelShape} which contains the shape representing that which was collided with, otherwise null
      */
-    private static VoxelShape getCollidedShape(AABB entityBox, VoxelShape entityShape, VoxelShape shape, int x, int y, int z) {
+    private static VoxelShape getCollidedShape(AxisAlignedBB entityBox, VoxelShape entityShape, VoxelShape shape, int x, int y, int z) {
         if (shape == Shapes.block()) {
             return entityBox.intersects(x, y, z, x + 1.0, y + 1.0, z + 1.0) ? shape.move(x, y, z) : null;
         }
@@ -331,7 +330,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<VoxelShape
      *
      * @return Whether there are any oversized blocks in the chunk section.
      */
-    private static boolean hasChunkSectionOversizedBlocks(ChunkAccess chunk, int chunkY) {
+    private static boolean hasChunkSectionOversizedBlocks(Chunk chunk, int chunkY) {
         if (BlockStateFlags.ENABLED) {
             LevelChunkSection section = chunk.getSections()[chunkY];
             return section != null && ((BlockCountingSection) section).lithium$mayContainAny(BlockStateFlags.OVERSIZED_SHAPE);

@@ -1,9 +1,5 @@
 package dev.superchunk.lithium.upstream.common.services;
 
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
-import net.minecraft.client.renderer.block.model.BakedQuad;
-
 import java.nio.file.Path;
 
 public interface PlatformRuntimeInformation {
@@ -44,7 +40,8 @@ public interface PlatformRuntimeInformation {
     boolean isModInLoadingList(String modId);
 
     /**
-     * @return Whether {@link VertexConsumer#putBulkData(PoseStack.Pose, BakedQuad, float[], float, float, float, float, int[], int, boolean)} should multiply the vertex alpha component.
+     * @return Whether the platform's vertex rendering should multiply the vertex alpha component.
+     * (1.21 PoseStack/VertexConsumer/BakedQuad types referenced here upstream do not exist in 1.12.2.)
      */
     boolean usesAlphaMultiplication();
 }

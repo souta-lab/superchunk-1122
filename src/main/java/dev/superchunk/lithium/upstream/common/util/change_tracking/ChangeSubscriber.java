@@ -1,15 +1,13 @@
 package dev.superchunk.lithium.upstream.common.util.change_tracking;
 
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.item.ItemStack;
 
 public interface ChangeSubscriber<T> {
 
-    static <T> ChangeSubscriber<T> combine(ChangeSubscriber<T> prevSubscriber, int prevSData, @NotNull ChangeSubscriber<T> newSubscriber, int newSData) {
+    static <T> ChangeSubscriber<T> combine(ChangeSubscriber<T> prevSubscriber, int prevSData, ChangeSubscriber<T> newSubscriber, int newSData) {
         if (prevSubscriber == null) {
             return newSubscriber;
         } else if (prevSubscriber instanceof Multi) {
@@ -93,7 +91,7 @@ public interface ChangeSubscriber<T> {
      * @param publisher The publisher that is about to change
      * @param subscriberData The data associated with the subscriber, given when the subscriber was added
      */
-    void lithium$notify(@Nullable T publisher, int subscriberData);
+    void lithium$notify(T publisher, int subscriberData);
 
     /**
      * Notify the subscriber about being unsubscribed from the publisher. Used when the publisher becomes invalid.

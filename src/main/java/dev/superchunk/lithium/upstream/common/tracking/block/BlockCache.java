@@ -3,22 +3,22 @@ package dev.superchunk.lithium.upstream.common.tracking.block;
 import it.unimi.dsi.fastutil.objects.Reference2DoubleArrayMap;
 import dev.superchunk.lithium.upstream.common.block.BlockStateFlags;
 import net.minecraft.tags.TagKey;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.Fluid;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.entity.Entity;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.block.material.Material;
+import net.minecraft.util.math.AxisAlignedBB;
 
 public final class BlockCache {
     // To avoid slowing down setblock operations, only start caching after 1.5 Seconds = 30 gameticks with estimated 6 accesses per tick
     private static final int MIN_DELAY = 30 * 6;
     private int initDelay; //Changing MIN_DELAY should not affect correctness, just performance in some cases
 
-    private AABB trackedPos;
+    private AxisAlignedBB trackedPos;
     private SectionedBlockChangeTracker tracker;
     private long trackingSince;
 
     private boolean canSkipSupportingBlockSearch;
-    private BlockState cachedSupportingBlock;
+    private IBlockState cachedSupportingBlock;
 
     private boolean canSkipBlockTouching;
     //0 if not touching fire/lava. 1 if touching fire/lava. -1 if not cached
@@ -45,13 +45,13 @@ public final class BlockCache {
         if (this.isTracking()) {
             throw new IllegalStateException("Cannot init cache that is already initialized!");
         }
-        this.tracker = SectionedBlockChangeTracker.registerAt(entity.level(), entity.getBoundingBox(), BlockStateFlags.ANY);
+        this.tracker = SectionedBlockChangeTracker.registerAt(entity.level(), entity.getEntityBoundingBox(), BlockStateFlags.ANY);
         this.initDelay = 0;
         this.resetCachedInfo();
     }
     public void updateCache(Entity entity) {
         if (this.isTracking() || this.initDelay >= MIN_DELAY) {
-            AABB boundingBox = entity.getBoundingBox();
+            AxisAlignedBB boundingBox = entity.getEntityBoundingBox();
             if (boundingBox.equals(this.trackedPos)) {
                 if (!this.isTracking()) {
                     this.initTracking(entity);
@@ -70,7 +70,7 @@ public final class BlockCache {
         }
     }
 
-    public void resetTrackedPos(AABB boundingBox) {
+    public void resetTrackedPos(AxisAlignedBB boundingBox) {
         this.trackedPos = boundingBox;
         this.initDelay = 0;
         this.resetCachedInfo();
@@ -142,11 +142,11 @@ public final class BlockCache {
         this.cachedSupportingBlock = null;
     }
 
-    public void cacheSupportingBlock(BlockState blockState) {
+    public void cacheSupportingBlock(IBlockState blockState) {
         this.cachedSupportingBlock = blockState;
     }
 
-    public BlockState getCachedSupportingBlock() {
+    public IBlockState getCachedSupportingBlock() {
         if (!this.isTracking()) {
             return null;
         }

@@ -1,10 +1,8 @@
 package dev.superchunk.lithium.upstream.common.world;
 
-import net.minecraft.world.level.chunk.ChunkAccess;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.world.chunk.Chunk;
 
 public interface ChunkView {
 
-    @Nullable
-    ChunkAccess lithium$getLoadedChunk(int chunkX, int chunkZ);
+    Chunk lithium$getLoadedChunk(int chunkX, int chunkZ);
 }

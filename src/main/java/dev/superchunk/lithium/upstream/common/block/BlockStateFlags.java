@@ -7,10 +7,10 @@ import dev.superchunk.lithium.upstream.common.entity.FluidCachingEntity;
 import dev.superchunk.lithium.upstream.common.reflection.ReflectionUtil;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.entity.Entity;
+import net.minecraft.init.Blocks;
 import net.minecraft.world.level.block.state.BlockBehaviour;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.pathfinder.PathType;
 
@@ -45,7 +45,7 @@ public class BlockStateFlags {
 
         ANY = new ListeningBlockStatePredicate(listeningFlags.size()) {
             @Override
-            public boolean test(BlockState operand) {
+            public boolean test(IBlockState operand) {
                 return true;
             }
         };
@@ -68,7 +68,7 @@ public class BlockStateFlags {
 
         OVERSIZED_SHAPE = new TrackedBlockStatePredicate(countingFlags.size()) {
             @Override
-            public boolean test(BlockState operand) {
+            public boolean test(IBlockState operand) {
                 return operand.hasLargeCollisionShape();
             }
         };
@@ -77,7 +77,7 @@ public class BlockStateFlags {
         if (FluidCachingEntity.class.isAssignableFrom(Entity.class)) {
             WATER = new TrackedBlockStatePredicate(countingFlags.size()) {
                 @Override
-                public boolean test(BlockState operand) {
+                public boolean test(IBlockState operand) {
                     return operand.getFluidState().getType().is(FluidTags.WATER);
                 }
             };
@@ -85,7 +85,7 @@ public class BlockStateFlags {
 
             LAVA = new TrackedBlockStatePredicate(countingFlags.size()) {
                 @Override
-                public boolean test(BlockState operand) {
+                public boolean test(IBlockState operand) {
                     return operand.getFluidState().getType().is(FluidTags.LAVA);
                 }
             };
@@ -98,7 +98,7 @@ public class BlockStateFlags {
         if (BlockStatePathingCache.class.isAssignableFrom(BlockBehaviour.BlockStateBase.class)) {
             PATH_NOT_OPEN = new TrackedBlockStatePredicate(countingFlags.size()) {
                 @Override
-                public boolean test(BlockState operand) {
+                public boolean test(IBlockState operand) {
                     return PathNodeCache.getNeighborPathNodeType(operand) != PathType.OPEN;
                 }
             };
@@ -114,7 +114,7 @@ public class BlockStateFlags {
 
         ENTITY_TOUCHABLE = new TrackedBlockStatePredicate(countingFlags.size()) {
             @Override
-            public boolean test(BlockState operand) {
+            public boolean test(IBlockState operand) {
                 return ReflectionUtil.isBlockStateEntityTouchable(operand) || operand.is(Blocks.LAVA) || operand.is(BlockTags.FIRE); //Fire and Lava explicit as they need to be added to the set of touched blocks too
             }
         };

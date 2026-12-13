@@ -1,13 +1,6 @@
+// DETACHED (q-0246 adaptation): WorldServer has no entityManager/PersistentEntitySectionManager in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.entity_movement_tracking;
 
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.entity.PersistentEntitySectionManager;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Accessor;
-
-@Mixin(ServerLevel.class)
 public interface ServerLevelAccessor {
-    @Accessor("entityManager")
-    PersistentEntitySectionManager<Entity> getEntityManager();
 }

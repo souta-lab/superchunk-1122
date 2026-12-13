@@ -1,60 +1,6 @@
+// DETACHED (q-0246 adaptation): Powder snow / LivingEntity.tryAddFrost() were added in 1.17; absent in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.entity.fast_powder_snow_check;
 
-import net.minecraft.core.Holder;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.ai.attributes.Attribute;
-import net.minecraft.world.entity.ai.attributes.AttributeInstance;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.state.BlockState;
-import org.jetbrains.annotations.Nullable;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
-
-@Mixin(LivingEntity.class)
-public abstract class LivingEntityMixin extends Entity {
-
-    @Shadow
-    public abstract @Nullable AttributeInstance getAttribute(Holder<Attribute> attribute);
-
-    public LivingEntityMixin(EntityType<?> type, Level world) {
-        super(type, world);
-    }
-
-    @Redirect(
-            method = "tryAddFrost()V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/entity/LivingEntity;getBlockStateOnLegacy()Lnet/minecraft/world/level/block/state/BlockState;"
-            )
-    )
-    private BlockState delayGetBlockState(LivingEntity instance) {
-        return null;
-    }
-
-    @Redirect(
-            method = "tryAddFrost()V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/block/state/BlockState;isAir()Z"
-            )
-    )
-    private boolean delayAirTest(BlockState instance) {
-        return false;
-    }
-
-    @Redirect(
-            method = "tryAddFrost()V",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/entity/LivingEntity;getAttribute(Lnet/minecraft/core/Holder;)Lnet/minecraft/world/entity/ai/attributes/AttributeInstance;"
-            )
-    )
-    private AttributeInstance doDelayedBlockStateAirTest(LivingEntity instance, Holder<Attribute> attribute) {
-        //noinspection deprecation
-        return this.getBlockStateOnLegacy().isAir() ? null : this.getAttribute(attribute);
-    }
+public abstract class LivingEntityMixin {
 }

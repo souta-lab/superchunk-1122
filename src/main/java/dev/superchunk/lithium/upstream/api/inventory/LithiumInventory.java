@@ -1,9 +1,9 @@
 package dev.superchunk.lithium.upstream.api.inventory;
 
-import net.minecraft.core.NonNullList;
-import net.minecraft.world.Container;
-import net.minecraft.world.entity.vehicle.ContainerEntity;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.util.NonNullList;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.entity.item.EntityMinecartChest;
+import net.minecraft.item.ItemStack;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
 
 /**
@@ -13,10 +13,10 @@ import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
  * It is not required to implement this interface, but doing so will allow the mod's inventories to benefit from
  * Lithium's optimizations.
  * <p>
- * This interface should be implemented by your {@link net.minecraft.world.Container} or
+ * This interface should be implemented by your {@link net.minecraft.world.IInventory} or
  * {@link net.minecraft.world.WorldlyContainer} type to access the stack list.
  * <p>
- * An inventory must not extend {@link net.minecraft.block.entity.BlockEntity} if it has a supporting block that
+ * An inventory must not extend {@link net.minecraft.block.entity.TileEntity} if it has a supporting block that
  * implements {@link net.minecraft.block.InventoryProvider}.
  * <p>
  * The hopper interaction behavior of a LithiumInventory should only change if the content of the inventory
@@ -27,7 +27,7 @@ import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
  *
  * @author 2No2Name
  */
-public interface LithiumInventory extends Container {
+public interface LithiumInventory extends IInventory {
 
     /**
      * Getter for the inventory stack list of this inventory.

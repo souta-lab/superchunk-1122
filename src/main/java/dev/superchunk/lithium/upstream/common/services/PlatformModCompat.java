@@ -1,10 +1,10 @@
 package dev.superchunk.lithium.upstream.common.services;
 
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.tileentity.TileEntityHopper;
+import net.minecraft.block.state.IBlockState;
 
 public interface PlatformModCompat {
     PlatformModCompat INSTANCE = Services.load(PlatformModCompat.class);
 
-    boolean canHopperInteractWithApiBlockInventory(HopperBlockEntity hopperBlockEntity, BlockState hopperState, boolean extracting);
+    boolean canHopperInteractWithApiBlockInventory(TileEntityHopper hopperBlockEntity, IBlockState hopperState, boolean extracting);
 }

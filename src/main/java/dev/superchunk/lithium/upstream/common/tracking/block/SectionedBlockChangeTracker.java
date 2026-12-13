@@ -7,11 +7,11 @@ import dev.superchunk.lithium.upstream.common.util.deduplication.LithiumInterner
 import dev.superchunk.lithium.upstream.common.util.tuples.WorldSectionBox;
 import dev.superchunk.lithium.upstream.common.world.LithiumData;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.World;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.util.math.AxisAlignedBB;
 
 import java.util.ArrayList;
 import java.util.Objects;
@@ -35,11 +35,11 @@ public class SectionedBlockChangeTracker {
         this.maxChangeTime = 0;
     }
 
-    public boolean matchesMovedBox(AABB box) {
+    public boolean matchesMovedBox(AxisAlignedBB box) {
         return this.trackedWorldSections.matchesRelevantBlocksBox(box);
     }
 
-    public static SectionedBlockChangeTracker registerAt(Level world, AABB entityBoundingBox, ListeningBlockStatePredicate blockGroup) {
+    public static SectionedBlockChangeTracker registerAt(World world, AxisAlignedBB entityBoundingBox, ListeningBlockStatePredicate blockGroup) {
         WorldSectionBox worldSectionBox = WorldSectionBox.relevantExpandedBlocksBox(world, entityBoundingBox);
         SectionedBlockChangeTracker tracker = new SectionedBlockChangeTracker(worldSectionBox, blockGroup);
 
@@ -59,8 +59,8 @@ public class SectionedBlockChangeTracker {
             WorldSectionBox trackedSections = this.trackedWorldSections;
             for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
                 for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
-                    Level world = trackedSections.world();
-                    ChunkAccess chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
+                    World world = trackedSections.world();
+                    Chunk chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
                     LevelChunkSection[] sectionArray = chunk == null ? null : chunk.getSections();
                     for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
                         if (Pos.SectionYCoord.getMinYSection(world) > y || Pos.SectionYCoord.getMaxYSectionExclusive(world) <= y) {
@@ -93,10 +93,10 @@ public class SectionedBlockChangeTracker {
             return;
         }
         WorldSectionBox trackedSections = this.trackedWorldSections;
-        Level world = trackedSections.world();
+        World world = trackedSections.world();
         for (int x = trackedSections.chunkX1(); x < trackedSections.chunkX2(); x++) {
             for (int z = trackedSections.chunkZ1(); z < trackedSections.chunkZ2(); z++) {
-                ChunkAccess chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
+                Chunk chunk = world.getChunk(x, z, ChunkStatus.FULL, false);
                 LevelChunkSection[] sectionArray = chunk == null ? null : chunk.getSections();
                 for (int y = trackedSections.chunkY1(); y < trackedSections.chunkY2(); y++) {
 
@@ -125,8 +125,8 @@ public class SectionedBlockChangeTracker {
             for (int i = notListeningTo.size() - 1; i >= 0; i--) {
                 changed = true;
                 SectionPos chunkSectionPos = notListeningTo.get(i);
-                Level world = this.trackedWorldSections.world();
-                ChunkAccess chunk = world.getChunk(chunkSectionPos.getX(), chunkSectionPos.getZ(), ChunkStatus.FULL, false);
+                World world = this.trackedWorldSections.world();
+                Chunk chunk = world.getChunk(chunkSectionPos.getX(), chunkSectionPos.getZ(), ChunkStatus.FULL, false);
                 if (chunk != null) {
                     notListeningTo.remove(i);
                 } else {

@@ -2,10 +2,10 @@ package dev.superchunk.lithium.upstream.common.tracking.entity;
 
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
-import net.minecraft.world.Container;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.item.EntityItem;
+import net.minecraft.tileentity.TileEntityHopper;
 import net.minecraft.world.level.entity.EntityAccess;
 
 import java.util.List;
@@ -23,8 +23,8 @@ public abstract class MovementTrackerHelper {
     public static final int NUM_MOVEMENT_NOTIFYING_CLASSES;
 
     static {
-        if (LithiumInventory.class.isAssignableFrom(HopperBlockEntity.class)) {
-            MOVEMENT_NOTIFYING_ENTITY_CLASSES = List.of(ItemEntity.class, Container.class);
+        if (LithiumInventory.class.isAssignableFrom(TileEntityHopper.class)) {
+            MOVEMENT_NOTIFYING_ENTITY_CLASSES = List.of(EntityItem.class, IInventory.class);
         } else {
             MOVEMENT_NOTIFYING_ENTITY_CLASSES = List.of();
         }

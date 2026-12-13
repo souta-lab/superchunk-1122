@@ -4,24 +4,22 @@ import com.google.common.collect.AbstractIterator;
 import dev.superchunk.lithium.upstream.common.entity.movement.ChunkAwareBlockCollisionSweeper;
 import dev.superchunk.lithium.upstream.common.util.Pos;
 import dev.superchunk.lithium.upstream.common.world.WorldHelper;
-import net.minecraft.core.BlockPos;
-import net.minecraft.util.Mth;
-import net.minecraft.world.entity.Entity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.entity.Entity;
 import net.minecraft.world.level.CollisionGetter;
 import net.minecraft.world.level.EntityGetter;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.border.WorldBorder;
-import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.world.World;
+import net.minecraft.world.border.WorldBorder;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.util.math.Vec3d;
 import net.minecraft.world.phys.shapes.BooleanOp;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Iterator;
@@ -36,14 +34,14 @@ public class LithiumEntityCollisions {
      * Checks against the world border are replaced with our own optimized functions which do not go through the
      * VoxelShape system.
      */
-    public static List<VoxelShape> getBlockCollisions(Level world, Entity entity, AABB box) {
+    public static List<VoxelShape> getBlockCollisions(World world, Entity entity, AxisAlignedBB box) {
         return new ChunkAwareBlockCollisionSweeper(world, entity, box).collectAll();
     }
 
     /***
      * @return True if the box (possibly that of an entity's) collided with any blocks
      */
-    public static boolean doesBoxCollideWithBlocks(Level world, @Nullable Entity entity, AABB box) {
+    public static boolean doesBoxCollideWithBlocks(World world, Entity entity, AxisAlignedBB box) {
         final ChunkAwareBlockCollisionSweeper sweeper = new ChunkAwareBlockCollisionSweeper(world, entity, box);
 
         final VoxelShape shape = sweeper.computeNext();
@@ -54,7 +52,7 @@ public class LithiumEntityCollisions {
     /**
      * @return True if the box (possibly that of an entity's) collided with any other hard entities
      */
-    public static boolean doesBoxCollideWithHardEntities(EntityGetter view, @Nullable Entity entity, AABB box) {
+    public static boolean doesBoxCollideWithHardEntities(EntityGetter view, Entity entity, AxisAlignedBB box) {
         if (isBoxEmpty(box)) {
             return false;
         }
@@ -65,11 +63,11 @@ public class LithiumEntityCollisions {
     /**
      * Collects entity and world border collision boxes.
      */
-    public static void appendEntityCollisions(List<VoxelShape> entityCollisions, Level world, Entity entity, AABB box) {
+    public static void appendEntityCollisions(List<VoxelShape> entityCollisions, World world, Entity entity, AxisAlignedBB box) {
         if (isBoxEmpty(box)) {
             return;
         }
-        AABB expandedBox = box.inflate(EPSILON);
+        AxisAlignedBB expandedBox = box.inflate(EPSILON);
 
         for(Entity otherEntity : WorldHelper.getEntitiesForCollision(world, expandedBox, entity)) {
             /*
@@ -87,14 +85,14 @@ public class LithiumEntityCollisions {
                 continue;
             }
 
-            entityCollisions.add(Shapes.create(otherEntity.getBoundingBox()));
+            entityCollisions.add(Shapes.create(otherEntity.getEntityBoundingBox()));
         }
     }
 
-    public static void appendWorldBorderCollision(ArrayList<VoxelShape> worldBorderCollisions, Entity entity, AABB box) {
+    public static void appendWorldBorderCollision(ArrayList<VoxelShape> worldBorderCollisions, Entity entity, AxisAlignedBB box) {
         WorldBorder worldBorder = entity.level().getWorldBorder();
         //TODO this might be different regarding 1e-7 margins
-        if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getBoundingBox())) {
+        if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getEntityBoundingBox())) {
             worldBorderCollisions.add(worldBorder.getCollisionShape());
         }
     }
@@ -104,13 +102,12 @@ public class LithiumEntityCollisions {
      * Re-implements the function named above without stream code or unnecessary allocations. This can provide a small
      * boost in some situations (such as heavy entity crowding) and reduces the allocation rate significantly.
      */
-    public static Iterable<VoxelShape> getEntityWorldBorderCollisionIterable(EntityGetter view, @Nullable Entity entity, AABB box, boolean includeWorldBorder) {
+    public static Iterable<VoxelShape> getEntityWorldBorderCollisionIterable(EntityGetter view, Entity entity, AxisAlignedBB box, boolean includeWorldBorder) {
         assert !includeWorldBorder || entity != null;
         return new Iterable<>() {
             private List<Entity> entityList;
             private int nextFilterIndex;
 
-            @NotNull
             @Override
             public Iterator<VoxelShape> iterator() {
                 return new AbstractIterator<>() {
@@ -136,7 +133,7 @@ public class LithiumEntityCollisions {
                                 if (includeWorldBorder && !this.consumedWorldBorder) {
                                     this.consumedWorldBorder = true;
                                     WorldBorder worldBorder = entity.level().getWorldBorder();
-                                    if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getBoundingBox())) {
+                                    if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getEntityBoundingBox())) {
                                         return worldBorder.getCollisionShape();
                                     }
                                 }
@@ -164,7 +161,7 @@ public class LithiumEntityCollisions {
                             this.index++;
                         } while (otherEntity == null);
 
-                        return Shapes.create(otherEntity.getBoundingBox());
+                        return Shapes.create(otherEntity.getEntityBoundingBox());
                     }
                 };
             }
@@ -177,7 +174,7 @@ public class LithiumEntityCollisions {
      *
      * @return True if the {@param box} is fully within the {@param border}, otherwise false.
      */
-    public static boolean isWithinWorldBorder(WorldBorder border, AABB box) {
+    public static boolean isWithinWorldBorder(WorldBorder border, AxisAlignedBB box) {
         double wboxMinX = Math.floor(border.getMinX());
         double wboxMinZ = Math.floor(border.getMinZ());
 
@@ -189,11 +186,11 @@ public class LithiumEntityCollisions {
     }
 
 
-    private static boolean isBoxEmpty(AABB box) {
+    private static boolean isBoxEmpty(AxisAlignedBB box) {
         return box.getSize() <= EPSILON;
     }
 
-    public static boolean doesBoxCollideWithWorldBorder(CollisionGetter collisionView, Entity entity, AABB box) {
+    public static boolean doesBoxCollideWithWorldBorder(CollisionGetter collisionView, Entity entity, AxisAlignedBB box) {
         if (isWithinWorldBorder(collisionView.getWorldBorder(), box)) {
             return false;
         } else {
@@ -202,12 +199,12 @@ public class LithiumEntityCollisions {
         }
     }
 
-    public static VoxelShape getWorldBorderCollision(CollisionGetter collisionView, @Nullable Entity entity, AABB box) {
+    public static VoxelShape getWorldBorderCollision(CollisionGetter collisionView, Entity entity, AxisAlignedBB box) {
         WorldBorder worldBorder = collisionView.getWorldBorder();
         return worldBorder.isInsideCloseToBorder(entity, box) ? worldBorder.getCollisionShape() : null;
     }
 
-    public static @Nullable VoxelShape getSupportingCollisionForEntity(Level world, @Nullable Entity entity, AABB entityBoundingBox) {
+    public static VoxelShape getSupportingCollisionForEntity(World world, Entity entity, AxisAlignedBB entityBoundingBox) {
         if (entity instanceof SupportingBlockCollisionShapeProvider supportingBlockCollisionShapeProvider) {
             //Technically, the supporting block that vanilla calculates and caches is not always the one
             // that cancels the downwards motion, but usually it is, and this is only for a quick, additional test.
@@ -222,15 +219,14 @@ public class LithiumEntityCollisions {
         return getCollisionShapeBelowEntityFallback(world, entity, entityBoundingBox);
     }
 
-    @Nullable
-    private static VoxelShape getCollisionShapeBelowEntityFallback(Level world, Entity entity, AABB entityBoundingBox) {
-        int x = Mth.floor(entityBoundingBox.minX + (entityBoundingBox.maxX - entityBoundingBox.minX) / 2);
-        int y = Mth.floor(entityBoundingBox.minY);
-        int z = Mth.floor(entityBoundingBox.minZ + (entityBoundingBox.maxZ - entityBoundingBox.minZ) / 2);
+    private static VoxelShape getCollisionShapeBelowEntityFallback(World world, Entity entity, AxisAlignedBB entityBoundingBox) {
+        int x = MathHelper.floor(entityBoundingBox.minX + (entityBoundingBox.maxX - entityBoundingBox.minX) / 2);
+        int y = MathHelper.floor(entityBoundingBox.minY);
+        int z = MathHelper.floor(entityBoundingBox.minZ + (entityBoundingBox.maxZ - entityBoundingBox.minZ) / 2);
         if (world.isOutsideBuildHeight(y)) {
             return null;
         }
-        ChunkAccess chunk = world.getChunk(Pos.ChunkCoord.fromBlockCoord(x), Pos.ChunkCoord.fromBlockCoord(z), ChunkStatus.FULL, false);
+        Chunk chunk = world.getChunk(Pos.ChunkCoord.fromBlockCoord(x), Pos.ChunkCoord.fromBlockCoord(z), ChunkStatus.FULL, false);
         if (chunk != null) {
             LevelChunkSection cachedChunkSection = chunk.getSections()[Pos.SectionYIndex.fromBlockCoord(world, y)];
             return cachedChunkSection.getBlockState(x & 15, y & 15, z & 15).getCollisionShape(world, new BlockPos(x, y, z), entity == null ? CollisionContext.empty() : CollisionContext.of(entity));
@@ -248,7 +244,7 @@ public class LithiumEntityCollisions {
         return false;
     }
 
-    public static AABB getSmallerBoxForSingleAxisMovement(Vec3 movement, AABB entityBoundingBox, double velY, double velX, double velZ) {
+    public static AxisAlignedBB getSmallerBoxForSingleAxisMovement(Vec3d movement, AxisAlignedBB entityBoundingBox, double velY, double velX, double velZ) {
         double minX = entityBoundingBox.minX;
         double minY = entityBoundingBox.minY;
         double minZ = entityBoundingBox.minZ;
@@ -282,16 +278,16 @@ public class LithiumEntityCollisions {
             return entityBoundingBox.expandTowards(movement);
         }
 
-        return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
+        return new AxisAlignedBB(minX, minY, minZ, maxX, maxY, maxZ);
     }
 
-    public static boolean addEntityCollisionsIfRequired(boolean getEntityCollisions, @Nullable Entity entity, Level world, List<VoxelShape> entityCollisions, AABB movementSpace) {
+    public static boolean addEntityCollisionsIfRequired(boolean getEntityCollisions, Entity entity, World world, List<VoxelShape> entityCollisions, AxisAlignedBB movementSpace) {
         if (getEntityCollisions) {
             appendEntityCollisions(entityCollisions, world, entity, movementSpace);
         }
         return false;
     }
-    public static boolean addWorldBorderCollisionIfRequired(boolean getWorldBorderCollision, @Nullable Entity entity, ArrayList<VoxelShape> worldBorderCollisions, AABB movementSpace) {
+    public static boolean addWorldBorderCollisionIfRequired(boolean getWorldBorderCollision, Entity entity, ArrayList<VoxelShape> worldBorderCollisions, AxisAlignedBB movementSpace) {
         if (getWorldBorderCollision && entity != null) {
             appendWorldBorderCollision(worldBorderCollisions, entity, movementSpace);
         }
@@ -300,6 +296,6 @@ public class LithiumEntityCollisions {
 
     public interface SupportingBlockCollisionShapeProvider {
 
-        @Nullable VoxelShape lithium$getCollisionShapeBelow();
+        VoxelShape lithium$getCollisionShapeBelow();
     }
 }

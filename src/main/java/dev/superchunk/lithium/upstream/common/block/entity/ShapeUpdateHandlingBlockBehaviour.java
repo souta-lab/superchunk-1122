@@ -1,12 +1,12 @@
 package dev.superchunk.lithium.upstream.common.block.entity;
 
-import net.minecraft.core.BlockPos;
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.level.LevelReader;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.block.state.IBlockState;
 
 public interface ShapeUpdateHandlingBlockBehaviour {
 
-    default void lithium$handleShapeUpdate(LevelReader world, BlockState myBlockState, BlockPos myPos, BlockPos posFrom, BlockState newState) {
+    default void lithium$handleShapeUpdate(LevelReader world, IBlockState myBlockState, BlockPos myPos, BlockPos posFrom, IBlockState newState) {
     }
 
 }

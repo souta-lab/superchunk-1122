@@ -1,27 +1,6 @@
+// DETACHED (q-0246 adaptation): 1.12.2 EntityAILlamaFollowCaravan.shouldExecute already queries with the class-filtered World.getEntitiesWithinAABB(Class, box); the 1.21 predicate-based call site targeted by this mixin does not exist
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.entity.replace_entitytype_predicates;
 
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.ai.goal.LlamaFollowCaravanGoal;
-import net.minecraft.world.entity.animal.horse.Llama;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
-
-import java.util.List;
-import java.util.function.Predicate;
-
-@Mixin(LlamaFollowCaravanGoal.class)
-public class LlamaFollowCaravanGoalMixin {
-    @Redirect(
-            method = "canUse()Z",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"
-            )
-    )
-    private List<Llama> getLlamasForCaravan(Level world, Entity excluded, AABB box, Predicate<? super Entity> predicate) {
-        return world.getEntitiesOfClass(Llama.class, box, entity -> entity != excluded);
-    }
+public abstract class LlamaFollowCaravanGoalMixin {
 }

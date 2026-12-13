@@ -1,7 +1,7 @@
 package dev.superchunk.lithium.upstream.common.entity;
 
 import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangeSubscriber;
-import net.minecraft.world.item.ItemStack;
+import net.minecraft.item.ItemStack;
 
 public interface EquipmentEntity {
     void lithium$onEquipmentReplaced(ItemStack oldStack, ItemStack newStack);

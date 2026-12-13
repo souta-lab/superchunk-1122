@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.entity.pushable;
 
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.block.state.IBlockState;
 
 public interface BlockCachingEntity {
 
@@ -8,7 +8,7 @@ public interface BlockCachingEntity {
 
     }
 
-    default void lithium$OnBlockCacheSet(BlockState newState) {
+    default void lithium$OnBlockCacheSet(IBlockState newState) {
 
     }
 
@@ -16,5 +16,5 @@ public interface BlockCachingEntity {
         throw new UnsupportedOperationException();
     }
 
-    BlockState lithium$getCachedFeetBlockState();
+    IBlockState lithium$getCachedFeetBlockState();
 }

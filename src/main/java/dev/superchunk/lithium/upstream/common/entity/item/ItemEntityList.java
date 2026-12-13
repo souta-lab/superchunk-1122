@@ -8,17 +8,15 @@ import it.unimi.dsi.fastutil.objects.Object2ReferenceOpenCustomHashMap;
 import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangePublisher;
 import dev.superchunk.lithium.upstream.common.util.change_tracking.ChangeSubscriber;
 import net.minecraft.util.AbortableIterationConsumer;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.ItemStack;
-import org.jetbrains.annotations.NotNull;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.entity.item.EntityItem;
+import net.minecraft.item.ItemStack;
 
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.stream.Stream;
 
-public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSubscriber.CountChangeSubscriber<ItemEntity> {
+public class ItemEntityList extends AbstractList<EntityItem> implements ChangeSubscriber.CountChangeSubscriber<EntityItem> {
 
     private static final Hash.Strategy<ItemStack> STRATEGY = new Hash.Strategy<>() {
         @Override
@@ -35,15 +33,15 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
 
     public static final int UPGRADE_THRESHOLD = 10;
 
-    private final ArrayList<ItemEntity> delegate;
+    private final ArrayList<EntityItem> delegate;
 
     //Ordered like delegate, but null elements are either removed or empty elements, while delegate can hold empty elements
-    private final ArrayList<ItemEntity> delegateWithNulls;
+    private final ArrayList<EntityItem> delegateWithNulls;
     private final Object2ReferenceOpenCustomHashMap<ItemStack, IntArrayList> elementsByCategory;
     private final Object2ReferenceOpenCustomHashMap<ItemStack, IntArrayList> maxHalfFullElementsByCategory;
     private final IntOpenHashSet tempUncategorizedElements;
 
-    public ItemEntityList(ArrayList<ItemEntity> delegate) {
+    public ItemEntityList(ArrayList<EntityItem> delegate) {
         this.delegate = delegate;
         this.delegateWithNulls = new ArrayList<>(delegate);
         this.elementsByCategory = new Object2ReferenceOpenCustomHashMap<>(STRATEGY);
@@ -51,13 +49,13 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         this.tempUncategorizedElements = new IntOpenHashSet();
 
         for (int i = 0; i < this.delegateWithNulls.size(); i++) {
-            ItemEntity element = this.delegateWithNulls.get(i);
+            EntityItem element = this.delegateWithNulls.get(i);
             this.addToCategories(element, i, false);
             this.subscribeElement(element, i);
         }
     }
 
-    protected void markElementAsOutdated(ItemEntity element, int index) {
+    protected void markElementAsOutdated(EntityItem element, int index) {
         boolean added = this.tempUncategorizedElements.add(index);
         if (added) {
             this.removeFromCategories(element, index);
@@ -70,7 +68,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         }
 
         this.tempUncategorizedElements.forEach((index) -> {
-            ItemEntity element = this.delegateWithNulls.get(index);
+            EntityItem element = this.delegateWithNulls.get(index);
             if (element != null) {
                 if (element.getItem().isEmpty()) {
                     this.delegateWithNulls.set(index, null);
@@ -99,20 +97,18 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         return this.delegate.contains(o);
     }
 
-    @NotNull
     @Override
-    public Object @NotNull [] toArray() {
+    public Object [] toArray() {
         return this.delegate.toArray();
     }
 
-    @NotNull
     @Override
-    public <U> U @NotNull [] toArray(U @NotNull [] a) {
+    public <U> U [] toArray(U [] a) {
         return this.delegate.toArray(a);
     }
 
     @Override
-    public boolean add(ItemEntity element) {
+    public boolean add(EntityItem element) {
         this.processOutdated();
 
         if (element.getItem().isEmpty()) {
@@ -126,7 +122,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         return this.delegate.add(element);
     }
 
-    private void addToCategories(ItemEntity element, int index, boolean insertionSort) {
+    private void addToCategories(EntityItem element, int index, boolean insertionSort) {
         ItemStack stack = element.getItem();
         if (stack.isEmpty()) {
             return;
@@ -139,7 +135,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         }
     }
 
-    private static ItemStack addToCategoryList(int index, ItemStack stack, @Nullable ItemStack key, Object2ReferenceOpenCustomHashMap<ItemStack, IntArrayList> categoryMap, boolean insertionSort) {
+    private static ItemStack addToCategoryList(int index, ItemStack stack, ItemStack key, Object2ReferenceOpenCustomHashMap<ItemStack, IntArrayList> categoryMap, boolean insertionSort) {
         if (stack.isEmpty()) {
             return key;
         }
@@ -163,9 +159,9 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         return key;
     }
 
-    private void subscribeElement(ItemEntity element, int index) {
+    private void subscribeElement(EntityItem element, int index) {
         //noinspection unchecked
-        ((ChangePublisher<ItemEntity>) element).lithium$subscribe(this, index);
+        ((ChangePublisher<EntityItem>) element).lithium$subscribe(this, index);
     }
 
     private static boolean isMaxHalfFull(ItemStack stack) {
@@ -181,7 +177,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
     @Override
     public boolean remove(Object o) {
         boolean remove = this.delegate.remove(o);
-        if (remove && o instanceof ItemEntity element) {
+        if (remove && o instanceof EntityItem element) {
             this.processOutdated();
             this.removeElement(element);
         }
@@ -189,8 +185,8 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
     }
 
     @Override
-    public ItemEntity remove(int index) {
-        ItemEntity element = this.delegate.remove(index);
+    public EntityItem remove(int index) {
+        EntityItem element = this.delegate.remove(index);
         if (element != null) {
             this.processOutdated();
             this.removeElement(element);
@@ -199,12 +195,12 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         return element;
     }
 
-    private void removeElement(ItemEntity element) {
+    private void removeElement(EntityItem element) {
         if (!element.getItem().isEmpty()) {
             int index = this.unsubscribeElement(element);
 
             if (index == this.delegateWithNulls.size() - 1) {
-                ItemEntity remove = this.delegateWithNulls.remove(index);
+                EntityItem remove = this.delegateWithNulls.remove(index);
                 if (remove != element) {
                     throw new IllegalStateException("Element mismatch, expected " + element + " but got " + remove);
                 }
@@ -226,7 +222,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
      * resubscribed, as well as re-categorized.
      */
     private void reinitialize() {
-        for (ItemEntity element : this.delegate) {
+        for (EntityItem element : this.delegate) {
             this.unsubscribeElement(element);
         }
         this.tempUncategorizedElements.clear();
@@ -235,7 +231,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         this.maxHalfFullElementsByCategory.clear();
 
         for (int i = 0, j = 0; i < this.delegate.size(); i++) {
-            ItemEntity element = this.delegate.get(i);
+            EntityItem element = this.delegate.get(i);
             if (!element.getItem().isEmpty()) {
                 this.delegateWithNulls.add(element);
                 this.addToCategories(element, j, false);
@@ -245,12 +241,12 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         }
     }
 
-    private int unsubscribeElement(ItemEntity element) {
+    private int unsubscribeElement(EntityItem element) {
         //noinspection unchecked
-        return ((ChangePublisher<ItemEntity>) element).lithium$unsubscribe(this);
+        return ((ChangePublisher<EntityItem>) element).lithium$unsubscribe(this);
     }
 
-    private void removeFromCategories(ItemEntity element, int index) {
+    private void removeFromCategories(EntityItem element, int index) {
         ItemStack stack = element.getItem();
         if (stack.isEmpty()) {
             return;
@@ -273,13 +269,13 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
     }
 
     @Override
-    public boolean containsAll(@NotNull Collection<?> c) {
+    public boolean containsAll(Collection<?> c) {
         return this.delegate.containsAll(c);
     }
 
     @Override
     public void clear() {
-        for (ItemEntity element : this.delegate) {
+        for (EntityItem element : this.delegate) {
             this.unsubscribeElement(element);
         }
         this.delegate.clear();
@@ -302,13 +298,13 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
     }
 
     @Override
-    public ItemEntity get(int index) {
+    public EntityItem get(int index) {
         return this.delegate.get(index);
     }
 
     @Override
-    public ItemEntity set(int i, ItemEntity newElement) {
-        ItemEntity previousElement = this.delegate.set(i, newElement);
+    public EntityItem set(int i, EntityItem newElement) {
+        EntityItem previousElement = this.delegate.set(i, newElement);
         if (previousElement != newElement) {
             this.processOutdated();
 
@@ -330,7 +326,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
                 this.delegateWithNulls.set(index, null);
                 return previousElement;
             } else {
-                ItemEntity replaced = this.delegateWithNulls.set(index, newElement);
+                EntityItem replaced = this.delegateWithNulls.set(index, newElement);
                 this.addToCategories(newElement, index, true);
                 this.subscribeElement(newElement, index);
 
@@ -359,32 +355,32 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
     }
 
     @Override
-    public Stream<ItemEntity> stream() {
+    public Stream<EntityItem> stream() {
         return this.delegate.stream();
     }
 
     @Override
-    public Stream<ItemEntity> parallelStream() {
+    public Stream<EntityItem> parallelStream() {
         return this.delegate.parallelStream();
     }
 
     @Override
-    public void forEach(Consumer<? super ItemEntity> action) {
+    public void forEach(Consumer<? super EntityItem> action) {
         this.delegate.forEach(action);
     }
 
     @Override
-    public void lithium$notify(@Nullable ItemEntity publisher, int subscriberData) {
+    public void lithium$notify(EntityItem publisher, int subscriberData) {
         this.markElementAsOutdated(publisher, subscriberData);
     }
 
     @Override
-    public void lithium$forceUnsubscribe(ItemEntity publisher, int subscriberData) {
+    public void lithium$forceUnsubscribe(EntityItem publisher, int subscriberData) {
         this.markElementAsOutdated(publisher, subscriberData);
     }
 
     @Override
-    public void lithium$notifyCount(ItemEntity element, int index, int newCount) {
+    public void lithium$notifyCount(EntityItem element, int index, int newCount) {
         this.processOutdated();
 
         ItemStack stack = element.getItem();
@@ -405,7 +401,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         }
     }
 
-    public AbortableIterationConsumer.Continuation consumeForEntityStacking(ItemEntity searchingEntity, AbortableIterationConsumer<ItemEntity> itemEntityConsumer) {
+    public AbortableIterationConsumer.Continuation consumeForEntityStacking(EntityItem searchingEntity, AbortableIterationConsumer<EntityItem> itemEntityConsumer) {
         this.processOutdated();
 
         ItemStack stack = searchingEntity.getItem();
@@ -421,7 +417,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
         }
     }
 
-    private AbortableIterationConsumer.Continuation consumeElements(AbortableIterationConsumer<ItemEntity> elementConsumer, IntArrayList categoryList) {
+    private AbortableIterationConsumer.Continuation consumeElements(AbortableIterationConsumer<EntityItem> elementConsumer, IntArrayList categoryList) {
         if (categoryList == null) {
             return AbortableIterationConsumer.Continuation.CONTINUE;
         }
@@ -432,7 +428,7 @@ public class ItemEntityList extends AbstractList<ItemEntity> implements ChangeSu
                 throw new ConcurrentModificationException("Collection was modified during iteration!");
             }
 
-            ItemEntity element = this.delegateWithNulls.get(categoryList.getInt(i));
+            EntityItem element = this.delegateWithNulls.get(categoryList.getInt(i));
 
             //The consumer must not modify the consumed element and or other elements in the collection, or must return ABORT.
             AbortableIterationConsumer.Continuation next = elementConsumer.accept(element);

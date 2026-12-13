@@ -1,6 +1,5 @@
 package dev.superchunk.lithium.upstream.common.util.collections;
 
-import org.jetbrains.annotations.NotNull;
 
 import java.util.AbstractList;
 import java.util.ArrayList;
@@ -44,7 +43,7 @@ public class LazyList<T> extends AbstractList<T> {
     }
 
     @Override
-    public @NotNull Iterator<T> iterator() {
+    public Iterator<T> iterator() {
         return new Iterator<T>() {
             private int index = 0;
 

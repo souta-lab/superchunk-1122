@@ -1,12 +1,12 @@
 package dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking;
 
-import net.minecraft.world.Container;
+import net.minecraft.inventory.IInventory;
 
 public interface InventoryChangeListener {
 
-    void lithium$handleInventoryContentModified(Container inventory);
+    void lithium$handleInventoryContentModified(IInventory inventory);
 
-    void lithium$handleInventoryRemoved(Container inventory);
+    void lithium$handleInventoryRemoved(IInventory inventory);
 
     /**
      * Propagates an update (comparator added in inventory range)
@@ -14,5 +14,5 @@ public interface InventoryChangeListener {
      * @param inventory the inventory the update is coming from
      * @return Whether the listener unsubscribes due to this update
      */
-    boolean lithium$handleComparatorAdded(Container inventory);
+    boolean lithium$handleComparatorAdded(IInventory inventory);
 }

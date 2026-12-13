@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.entity;
 
-import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.pathfinding.PathNavigation;
 
 public interface NavigatingEntity {
     boolean lithium$isRegisteredToWorld();

@@ -1,26 +1,33 @@
 package dev.superchunk.lithium.upstream.mixin.entity.replace_entitytype_predicates;
 
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.vehicle.AbstractMinecart;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.item.EntityMinecart;
+import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.List;
 
-@Mixin(AbstractMinecart.class)
+// 1.12.2 adaptation: AbstractMinecart -> EntityMinecart (single class, no abstract superclass);
+// tick() -> onUpdate(); World.getEntities(except, box) -> getEntitiesWithinAABBExcludingEntity.
+@Mixin(EntityMinecart.class)
 public class AbstractMinecartMixin {
 
     @Redirect(
-            method = "tick()V",
+            method = "onUpdate",
             at = @At(
                     value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;)Ljava/util/List;"
+                    target = "Lnet/minecraft/world/World;getEntitiesWithinAABBExcludingEntity(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/AxisAlignedBB;)Ljava/util/List;"
             )
     )
-    private List<AbstractMinecart> getOtherAbstractMinecarts(Level world, Entity except, AABB box) {
-        return world.getEntitiesOfClass(AbstractMinecart.class, box, entity -> entity != except);
+    private List<EntityMinecart> getOtherAbstractMinecarts(World world, Entity except, AxisAlignedBB box) {
+        return world.getEntitiesWithinAABB(EntityMinecart.class, box, new java.util.function.Predicate<EntityMinecart>() {
+            @Override
+            public boolean test(EntityMinecart entity) {
+                return entity != except;
+            }
+        });
     }
 }

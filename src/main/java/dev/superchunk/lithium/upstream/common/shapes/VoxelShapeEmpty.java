@@ -1,53 +1,30 @@
 package dev.superchunk.lithium.upstream.common.shapes;
 
-import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
-import it.unimi.dsi.fastutil.doubles.DoubleList;
-import net.minecraft.core.AxisCycle;
-import net.minecraft.core.Direction;
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.DiscreteVoxelShape;
-import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.util.math.AxisAlignedBB;
 
 /**
- * An efficient implementation of {@link VoxelShape} for a shape with no vertices. Vanilla normally represents this
- * case with an empty {@link net.minecraft.world.phys.shapes.CubeVoxelShape}, but since there is no data the return values
- * here will always be constant. This allows a lot of unnecessary code to be eliminated that would otherwise try to
- * iterate over sets of empty voxels/vertices.
+ * An efficient implementation for a shape with no vertices. In 1.12.2 the shape is represented by an
+ * {@link AxisAlignedBB} with inverted bounds; {@link #isEmpty()} / {@link #intersects} keep the constant answers
+ * the empty 1.21 VoxelShape returned.
  */
-public class VoxelShapeEmpty extends VoxelShape implements VoxelShapeCaster {
-    private static final DoubleList EMPTY_LIST = DoubleArrayList.wrap(new double[]{0.0D});
+public class VoxelShapeEmpty extends AxisAlignedBB implements VoxelShapeCaster {
+    public static final VoxelShapeEmpty INSTANCE = new VoxelShapeEmpty();
 
-    public VoxelShapeEmpty(DiscreteVoxelShape voxels) {
-        super(voxels);
+    public VoxelShapeEmpty() {
+        super(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY,
+                Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY);
     }
 
-    @Override
-    protected double collideX(AxisCycle axisCycle, AABB box, double maxDist) {
+    public double collideX(int axis, AxisAlignedBB box, double maxDist) {
         return maxDist;
     }
 
-    @Override
-    public DoubleList getCoords(Direction.Axis axis) {
-        return EMPTY_LIST;
-    }
-
-    @Override
-    public double min(Direction.Axis axis) {
-        return Double.POSITIVE_INFINITY;
-    }
-
-    @Override
-    public double max(Direction.Axis axis) {
-        return Double.NEGATIVE_INFINITY;
+    public boolean intersects(AxisAlignedBB box, double blockX, double blockY, double blockZ) {
+        return false;
     }
 
     @Override
     public boolean isEmpty() {
         return true;
-    }
-
-    @Override
-    public boolean intersects(AABB box, double blockX, double blockY, double blockZ) {
-        return false;
     }
 }

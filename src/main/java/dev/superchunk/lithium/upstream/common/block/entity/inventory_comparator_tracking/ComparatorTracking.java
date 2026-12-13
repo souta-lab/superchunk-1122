@@ -2,27 +2,27 @@ package dev.superchunk.lithium.upstream.common.block.entity.inventory_comparator
 
 import dev.superchunk.lithium.upstream.common.util.DirectionConstants;
 import dev.superchunk.lithium.upstream.common.world.blockentity.BlockEntityGetter;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
-import net.minecraft.world.Container;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.EnumFacing;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.world.World;
+import net.minecraft.init.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
-import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.tileentity.TileEntity;
+import net.minecraft.block.state.IBlockState;
 
 public class ComparatorTracking {
 
-    public static void notifyNearbyBlockEntitiesAboutNewComparator(Level world, BlockPos pos) {
+    public static void notifyNearbyBlockEntitiesAboutNewComparator(World world, BlockPos pos) {
         BlockPos.MutableBlockPos searchPos = new BlockPos.MutableBlockPos();
-        for (Direction searchDirection : DirectionConstants.HORIZONTAL) {
+        for (EnumFacing searchDirection : DirectionConstants.HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
                 searchPos.set(pos);
                 searchPos.move(searchDirection, searchOffset);
-                BlockState blockState = world.getBlockState(searchPos);
+                IBlockState blockState = world.getBlockState(searchPos);
                 if (blockState.getBlock() instanceof EntityBlock) {
-                    BlockEntity blockEntity = ((BlockEntityGetter) world).lithium$getLoadedExistingBlockEntity(searchPos);
-                    if (blockEntity instanceof Container && blockEntity instanceof ComparatorTracker comparatorTracker) {
+                    TileEntity blockEntity = ((BlockEntityGetter) world).lithium$getLoadedExistingBlockEntity(searchPos);
+                    if (blockEntity instanceof IInventory && blockEntity instanceof ComparatorTracker comparatorTracker) {
                         comparatorTracker.lithium$onComparatorAdded(searchDirection, searchOffset);
                     }
                 }
@@ -30,13 +30,13 @@ public class ComparatorTracking {
         }
     }
 
-    public static boolean findNearbyComparators(Level world, BlockPos pos) {
+    public static boolean findNearbyComparators(World world, BlockPos pos) {
         BlockPos.MutableBlockPos searchPos = new BlockPos.MutableBlockPos();
-        for (Direction searchDirection : DirectionConstants.HORIZONTAL) {
+        for (EnumFacing searchDirection : DirectionConstants.HORIZONTAL) {
             for (int searchOffset = 1; searchOffset <= 2; searchOffset++) {
                 searchPos.set(pos);
                 searchPos.move(searchDirection, searchOffset);
-                BlockState blockState = world.getBlockState(searchPos);
+                IBlockState blockState = world.getBlockState(searchPos);
                 if (blockState.is(Blocks.COMPARATOR)) {
                     return true;
                 }

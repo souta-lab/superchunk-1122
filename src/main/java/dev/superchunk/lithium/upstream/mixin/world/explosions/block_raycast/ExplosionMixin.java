@@ -1,36 +1,33 @@
 package dev.superchunk.lithium.upstream.mixin.world.explosions.block_raycast;
 
+import dev.superchunk.lithium.upstream.common.util.Pos;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import dev.superchunk.lithium.upstream.common.util.Pos;
-import net.minecraft.core.BlockPos;
-import net.minecraft.core.Holder;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.util.Mth;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.damagesource.DamageSource;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.Explosion;
-import net.minecraft.world.level.ExplosionDamageCalculator;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
-import net.minecraft.world.level.chunk.LevelChunkSection;
-import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
-import net.minecraft.world.level.material.FluidState;
-import net.minecraft.world.level.material.Fluids;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.init.Blocks;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import net.minecraft.entity.Entity;
+import net.minecraft.world.DimensionType;
+import net.minecraft.world.World;
+import net.minecraft.world.Explosion;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
-import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Constant;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyConstant;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.Optional;
+import java.util.List;
+import java.util.Random;
 
 /**
  * Optimizations for Explosions: Reduce allocations and getChunk/getBlockState calls
@@ -38,12 +35,22 @@ import java.util.Optional;
  * @author Jellyquid
  * Slight performance and mod compatibility improvements by
  * @author 2No2Name
+ *
+ * <p>1.12.2 adaptation: Explosion#explode() is Explosion#doExplosionA(), the
+ * 1.21 ExplosionDamageCalculator does not exist (resistance/destruction checks
+ * are inlined via Entity#getExplosionResistance / canExplosionDestroyBlock,
+ * exactly as vanilla 1.12.2 does), FluidState checks become Blocks.AIR checks,
+ * and the End-portal air guard uses World#provider DimensionType.THE_END.
+ * The @ModifyConstant ordinal targets the innermost {@code l < 16} loop bound
+ * in 1.12.2 doExplosionA (bipush 16 occurrences in order: local {@code int i},
+ * j-loop, k-loop, l-loop), skipping vanilla's ray loop so the null set from
+ * skipNewHashSet is never touched; collectBlocks does the real raycast.
  */
 @Mixin(Explosion.class)
 public abstract class ExplosionMixin {
     @Shadow
     @Final
-    private float radius;
+    private float size;
 
     @Shadow
     @Final
@@ -59,14 +66,16 @@ public abstract class ExplosionMixin {
 
     @Shadow
     @Final
-    private Level level;
+    private World world;
 
     @Shadow
     @Final
-    private ExplosionDamageCalculator damageCalculator;
+    private Entity exploder;
+
     @Shadow
     @Final
-    private boolean fire;
+    private boolean causesFire;
+
     // The cached mutable block position used during block traversal.
     private final BlockPos.MutableBlockPos cachedPos = new BlockPos.MutableBlockPos();
 
@@ -75,27 +84,28 @@ public abstract class ExplosionMixin {
     private int prevChunkZ = Integer.MIN_VALUE;
 
     // The chunk belonging to prevChunkPos.
-    private ChunkAccess prevChunk;
+    private Chunk prevChunk;
 
     /**
      * Whether the explosion cares about air blocks. If false, air blocks do not have to be added to the set of destroyed blocks.
-     * Skipping air blocks reduces the number of BlockPos allocations, shuffling and getBlockState calls in {@link Explosion#finalizeExplosion(boolean)}
+     * Skipping air blocks reduces the number of BlockPos allocations, shuffling and getBlockState calls in {@link Explosion#doExplosionA()}
      */
     private boolean explodeAirBlocks;
 
-    private int bottomY, topY;
+    private int bottomY;
+    private int topY;
 
     @Inject(
-            method = "<init>(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/damagesource/DamageSource;Lnet/minecraft/world/level/ExplosionDamageCalculator;DDDFZLnet/minecraft/world/level/Explosion$BlockInteraction;Lnet/minecraft/core/particles/ParticleOptions;Lnet/minecraft/core/particles/ParticleOptions;Lnet/minecraft/core/Holder;)V",
+            method = "<init>(Lnet/minecraft/world/World;Lnet/minecraft/entity/Entity;DDDFZZ)V",
             at = @At("TAIL")
     )
-    private void init(Level world, Entity entity, DamageSource damageSource, ExplosionDamageCalculator behavior, double x, double y, double z, float power, boolean createFire, Explosion.BlockInteraction destructionType, ParticleOptions particle, ParticleOptions emitterParticle, Holder<?> soundEvent, CallbackInfo ci) {
-        this.bottomY = this.level.getMinBuildHeight();
-        this.topY = this.level.getMaxBuildHeight();
+    private void init(World world, Entity entity, double x, double y, double z, float power, boolean createFire, boolean damagesTerrain, CallbackInfo ci) {
+        this.bottomY = 0;
+        this.topY = 256;
 
-        boolean explodeAir = this.fire; // air blocks are only relevant for the explosion when fire should be created inside them
-        if (!explodeAir && this.level.dimension() == Level.END && this.level.dimensionTypeRegistration().is(BuiltinDimensionTypes.END)) {
-            float overestimatedExplosionRange = (8 + (int) (6f * this.radius));
+        boolean explodeAir = this.causesFire; // air blocks are only relevant for the explosion when fire should be created inside them
+        if (!explodeAir && this.world.provider.getDimensionType() == DimensionType.THE_END) {
+            float overestimatedExplosionRange = (8 + (int) (6f * this.size));
             int endPortalX = 0;
             int endPortalZ = 0;
             if (overestimatedExplosionRange > Math.abs(this.x - endPortalX) && overestimatedExplosionRange > Math.abs(this.z - endPortalZ)) {
@@ -107,7 +117,7 @@ public abstract class ExplosionMixin {
     }
 
     @Redirect(
-            method = "explode()V",
+            method = "doExplosionA()V",
             at = @At(value = "INVOKE", target = "Lcom/google/common/collect/Sets;newHashSet()Ljava/util/HashSet;", remap = false)
     )
     public HashSet<BlockPos> skipNewHashSet() {
@@ -115,8 +125,8 @@ public abstract class ExplosionMixin {
     }
 
     @ModifyConstant(
-            method = "explode()V",
-            constant = @Constant(intValue = 16, ordinal = 1)
+            method = "doExplosionA()V",
+            constant = @Constant(intValue = 16, ordinal = 3)
     )
     public int skipLoop(int prevValue) {
         return 0;
@@ -125,16 +135,16 @@ public abstract class ExplosionMixin {
     /**
      * @author JellySquid
      */
-    @Redirect(method = "explode()V",
-            at = @At(value = "INVOKE", target = "Lit/unimi/dsi/fastutil/objects/ObjectArrayList;addAll(Ljava/util/Collection;)Z", remap = false))
-    public boolean collectBlocks(ObjectArrayList<BlockPos> affectedBlocks, Collection<BlockPos> collection) {
+    @Redirect(method = "doExplosionA()V",
+            at = @At(value = "INVOKE", target = "Ljava/util/List;addAll(Ljava/util/Collection;)Z"))
+    public boolean collectBlocks(List<BlockPos> affectedBlocks, Collection<BlockPos> collection) {
         // Using integer encoding for the block positions provides a massive speedup and prevents us from needing to
         // allocate a block position for every step we make along each ray, eliminating essentially all the memory
         // allocations of this function. The overhead of packing block positions into integer format is negligible
         // compared to a memory allocation and associated overhead of hashing real objects in a set.
         final LongOpenHashSet touched = new LongOpenHashSet(0);
 
-        final RandomSource random = this.level.random;
+        final Random random = this.world.rand;
 
         // Explosions work by casting many rays through the world from the origin of the explosion
         for (int rayX = 0; rayX < 16; ++rayX) {
@@ -160,25 +170,25 @@ public abstract class ExplosionMixin {
 
         // We can now iterate back over the set of positions we modified and re-build BlockPos objects from them
         // This will only allocate as many objects as there are in the set, where otherwise we would allocate them
-        // each step of a every ray.
+        // each step of a every ray. (BlockPos.fromLong is the 1.12.2 name for 1.21's BlockPos.of.)
         LongIterator it = touched.iterator();
 
         boolean added = false;
         while (it.hasNext()) {
-            added |= affectedBlocks.add(BlockPos.of(it.nextLong()));
+            added |= affectedBlocks.add(BlockPos.fromLong(it.nextLong()));
         }
         return added;
     }
 
     @Unique
-    private void performRayCast(RandomSource random, double vecX, double vecY, double vecZ, LongOpenHashSet touched) {
+    private void performRayCast(Random random, double vecX, double vecY, double vecZ, LongOpenHashSet touched) {
         double dist = Math.sqrt((vecX * vecX) + (vecY * vecY) + (vecZ * vecZ));
 
         double normX = (vecX / dist) * 0.3D;
         double normY = (vecY / dist) * 0.3D;
         double normZ = (vecZ / dist) * 0.3D;
 
-        float strength = this.radius * (0.7F + (random.nextFloat() * 0.6F));
+        float strength = this.size * (0.7F + (random.nextFloat() * 0.6F));
 
         double stepX = this.x;
         double stepY = this.y;
@@ -195,9 +205,9 @@ public abstract class ExplosionMixin {
 
         // Step through the ray until it is finally stopped
         while (strength > 0.0F) {
-            int blockX = Mth.floor(stepX);
-            int blockY = Mth.floor(stepY);
-            int blockZ = Mth.floor(stepZ);
+            int blockX = MathHelper.floor(stepX);
+            int blockY = MathHelper.floor(stepY);
+            int blockZ = MathHelper.floor(stepZ);
 
             float resistance;
 
@@ -242,64 +252,61 @@ public abstract class ExplosionMixin {
      */
     @Unique
     private float traverseBlock(float strength, int blockX, int blockY, int blockZ, LongOpenHashSet touched) {
-        BlockPos pos = this.cachedPos.set(blockX, blockY, blockZ);
+        BlockPos pos = this.cachedPos.setPos(blockX, blockY, blockZ);
 
         int chunkX = Pos.ChunkCoord.fromBlockCoord(blockX);
         int chunkZ = Pos.ChunkCoord.fromBlockCoord(blockZ);
 
         // Avoid calling into the chunk manager as much as possible through managing chunks locally
         if (this.prevChunkX != chunkX || this.prevChunkZ != chunkZ) {
-            this.prevChunk = this.level.getChunk(chunkX, chunkZ);
+            this.prevChunk = this.world.getChunk(chunkX, chunkZ);
 
             this.prevChunkX = chunkX;
             this.prevChunkZ = chunkZ;
         }
 
-        final ChunkAccess chunk = this.prevChunk;
+        final Chunk chunk = this.prevChunk;
 
-        BlockState blockState = Blocks.AIR.defaultBlockState();
+        IBlockState blockState = Blocks.AIR.getDefaultState();
         float totalResistance = 0.0F;
-        Optional<Float> blastResistance;
 
-        labelGetBlastResistance:
-        {
-            // If the chunk is missing or out of bounds, assume that it is air
-            if (chunk != null) {
-                // We operate directly on chunk sections to avoid interacting with BlockPos and to squeeze out as much
-                // performance as possible here
-                LevelChunkSection section = chunk.getSections()[Pos.SectionYIndex.fromBlockCoord(chunk, blockY)];
+        // If the chunk is missing or out of bounds, assume that it is air
+        if (chunk != null) {
+            // We operate directly on chunk sections to avoid interacting with BlockPos and to squeeze out as much
+            // performance as possible here. NULL_BLOCK_STORAGE is null in 1.12.2.
+            int sectionIndex = Pos.SectionYIndex.fromBlockCoord(this.world, blockY);
+            ExtendedBlockStorage[] storages = chunk.getBlockStorageArray();
+            ExtendedBlockStorage section = (sectionIndex >= 0 && sectionIndex < storages.length) ? storages[sectionIndex] : null;
 
-                // If the section doesn't exist or it's empty, assume that the block is air
-                if (section != null && !section.hasOnlyAir()) {
-                    // Retrieve the block state from the chunk section directly to avoid associated overhead
-                    blockState = section.getBlockState(blockX & 15, blockY & 15, blockZ & 15);
+            // If the section doesn't exist or it's empty, assume that the block is air
+            if (section != null && !section.isEmpty()) {
+                // Retrieve the block state from the chunk section directly to avoid associated overhead
+                blockState = section.get(blockX & 15, blockY & 15, blockZ & 15);
 
-                    // If the block state is air, it cannot have fluid or any kind of resistance, so just leave
-                    if (blockState.getBlock() != Blocks.AIR) {
-                        // Rather than query the fluid state from the container as we just did with the block state, we can
-                        // simply ask the block state we retrieved what fluid it has. This is exactly what the call would
-                        // do anyways, except that it would have to retrieve the block state a second time, adding overhead.
-                        FluidState fluidState = blockState.getFluidState();
-
-                        // Get the explosion resistance like vanilla
-                        blastResistance = this.damageCalculator.getBlockExplosionResistance((Explosion) (Object) this, this.level, pos, blockState, fluidState);
-                        break labelGetBlastResistance;
-                    }
+                // If the block state is air, it cannot have any kind of resistance, so just leave
+                if (blockState.getBlock() != Blocks.AIR) {
+                    // Get the explosion resistance like vanilla 1.12.2 (inlined; there is no damage calculator)
+                    totalResistance = this.exploder != null
+                            ? this.exploder.getExplosionResistance((Explosion) (Object) this, this.world, pos, blockState)
+                            : blockState.getBlock().getExplosionResistance(this.world, pos, null, (Explosion) (Object) this);
                 }
             }
-            blastResistance = this.damageCalculator.getBlockExplosionResistance((Explosion) (Object) this, this.level, pos, Blocks.AIR.defaultBlockState(), Fluids.EMPTY.defaultFluidState());
         }
+
         // Calculate how much this block will resist an explosion's ray
-        if (blastResistance.isPresent()) {
-            totalResistance = (blastResistance.get() + 0.3F) * 0.3F;
+        totalResistance = (totalResistance + 0.3F) * 0.3F;
+        if (blockState.getBlock() == Blocks.AIR) {
+            // Vanilla only subtracts resistance for non-air blocks; air contributes
+            // fall-off only, which performRayCast applies itself.
+            totalResistance = 0.0F;
         }
 
         // Check if this ray is still strong enough to break blocks, and if so, add this position to the set
         // of positions to destroy
         float reducedStrength = strength - totalResistance;
-        if (reducedStrength > 0.0F && (this.explodeAirBlocks || !blockState.isAir())) {
-            if (this.damageCalculator.shouldBlockExplode((Explosion) (Object) this, this.level, pos, blockState, reducedStrength)) {
-                touched.add(pos.asLong());
+        if (reducedStrength > 0.0F && (this.explodeAirBlocks || blockState.getBlock() != Blocks.AIR)) {
+            if (this.exploder == null || this.exploder.canExplosionDestroyBlock((Explosion) (Object) this, this.world, pos, blockState, reducedStrength)) {
+                touched.add(pos.toLong());
             }
         }
 

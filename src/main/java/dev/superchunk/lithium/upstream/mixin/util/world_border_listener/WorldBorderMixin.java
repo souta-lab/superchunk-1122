@@ -1,11 +1,9 @@
 package dev.superchunk.lithium.upstream.mixin.util.world_border_listener;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.superchunk.lithium.upstream.common.world.listeners.WorldBorderListenerOnce;
 import dev.superchunk.lithium.upstream.common.world.listeners.WorldBorderPositionListenerMulti;
-import net.minecraft.world.level.border.BorderChangeListener;
-import net.minecraft.world.level.border.WorldBorder;
+import net.minecraft.world.border.IBorderListener;
+import net.minecraft.world.border.WorldBorder;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
@@ -13,13 +11,16 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+// 1.12.2 adaptation notes:
+// - BorderChangeListener -> net.minecraft.world.border.IBorderListener.
+// - WorldBorder.BorderExtent (and its update() wrap in tick) does not exist in 1.12.2;
+//   border area changes are delivered through IBorderListener callbacks
+//   (onSizeChanged/onCenterChanged/...), which the multi-listener forwards, so the
+//   extent-replacement wrap is dropped.
 @Mixin(WorldBorder.class)
 public abstract class WorldBorderMixin {
     @Shadow
-    private WorldBorder.BorderExtent extent;
-
-    @Shadow
-    public abstract void addListener(BorderChangeListener listener);
+    public abstract void addListener(IBorderListener listener);
 
     @Unique
     private final WorldBorderPositionListenerMulti worldBorderPositionListenerMulti = new WorldBorderPositionListenerMulti();
@@ -32,33 +33,15 @@ public abstract class WorldBorderMixin {
         this.addListener(this.worldBorderPositionListenerMulti);
     }
 
-
     @Inject(
             method = "addListener",
             at = @At("HEAD"),
             cancellable = true
     )
-    private void addSimpleListenerOnce(BorderChangeListener listener, CallbackInfo ci) {
-        if (listener instanceof WorldBorderListenerOnce simpleListener) {
+    private void addSimpleListenerOnce(IBorderListener listener, CallbackInfo ci) {
+        if (listener instanceof WorldBorderListenerOnce) {
             ci.cancel();
-            this.worldBorderPositionListenerMulti.add(simpleListener);
+            this.worldBorderPositionListenerMulti.add((WorldBorderListenerOnce) listener);
         }
-    }
-
-    /**
-     * @author 2No2Name
-     * @reason notify listeners on change
-     */
-    @WrapOperation(
-            method = "tick",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/border/WorldBorder$BorderExtent;update()Lnet/minecraft/world/level/border/WorldBorder$BorderExtent;")
-    )
-    public WorldBorder.BorderExtent getUpdatedArea(WorldBorder.BorderExtent instance, Operation<WorldBorder.BorderExtent> original) {
-        WorldBorder.BorderExtent prevExtent = this.extent;
-        WorldBorder.BorderExtent newExtent = original.call(instance);
-        if (newExtent != prevExtent) {
-            this.worldBorderPositionListenerMulti.onAreaReplaced((WorldBorder) (Object) this);
-        }
-        return newExtent;
     }
 }

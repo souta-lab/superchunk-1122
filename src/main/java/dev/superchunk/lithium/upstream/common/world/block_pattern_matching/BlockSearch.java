@@ -4,10 +4,10 @@ import dev.superchunk.lithium.upstream.common.util.Pos;
 import net.minecraft.core.BlockBox;
 import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LevelReader;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.chunk.ChunkAccess;
+import net.minecraft.block.Block;
+import net.minecraft.init.Blocks;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import java.util.function.Predicate;
@@ -15,11 +15,11 @@ import java.util.function.Predicate;
 public class BlockSearch {
 
     public static boolean hasAtLeast(LevelReader levelReader, BlockBox searchBox, Block requiredBlock, int requiredBlockCount) {
-        Predicate<BlockState> predicate = blockState -> blockState.is(requiredBlock);
+        Predicate<IBlockState> predicate = blockState -> blockState.is(requiredBlock);
         for (int chunkX = SectionPos.blockToSectionCoord(searchBox.min().getX()); chunkX <= SectionPos.blockToSectionCoord(searchBox.max().getX()); chunkX++) {
             for (int chunkZ = SectionPos.blockToSectionCoord(searchBox.min().getZ()); chunkZ <= SectionPos.blockToSectionCoord(searchBox.max().getZ()); chunkZ++) {
 
-                ChunkAccess chunk = levelReader.getChunk(chunkX, chunkZ);
+                Chunk chunk = levelReader.getChunk(chunkX, chunkZ);
                 int minSectionYIndex = Pos.SectionYIndex.fromBlockCoord(levelReader, searchBox.min().getY());
                 int maxSectionYIndex = Pos.SectionYIndex.fromBlockCoord(levelReader, searchBox.max().getY());
                 for (int sectionYIndex = minSectionYIndex; sectionYIndex <= maxSectionYIndex; sectionYIndex++) {

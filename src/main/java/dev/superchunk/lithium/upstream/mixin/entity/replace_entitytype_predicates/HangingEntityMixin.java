@@ -1,10 +1,9 @@
 package dev.superchunk.lithium.upstream.mixin.entity.replace_entitytype_predicates;
 
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.decoration.HangingEntity;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityHanging;
+import net.minecraft.util.math.AxisAlignedBB;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -14,29 +13,31 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 import java.util.List;
 import java.util.function.Predicate;
 
-@Mixin(HangingEntity.class)
-public abstract class HangingEntityMixin extends Entity {
+// 1.12.2 adaptation: HangingEntity.survives() -> EntityHanging.onValidSurface();
+// HANGING_ENTITY -> IS_HANGING_ENTITY; World.getEntities -> getEntitiesInAABBexcluding.
+@Mixin(EntityHanging.class)
+public abstract class HangingEntityMixin {
     @Shadow
     @Final
-    protected static Predicate<Entity> HANGING_ENTITY; // entity instanceof AbstractDecorationEntity
-
-    public HangingEntityMixin(EntityType<?> type, Level world) {
-        super(type, world);
-    }
+    protected static Predicate<Entity> IS_HANGING_ENTITY;
 
     @Redirect(
-            method = "survives()Z",
+            method = "onValidSurface",
             at = @At(
                     value = "INVOKE",
-                    target = "Lnet/minecraft/world/level/Level;getEntities(Lnet/minecraft/world/entity/Entity;Lnet/minecraft/world/phys/AABB;Ljava/util/function/Predicate;)Ljava/util/List;"
+                    target = "Lnet/minecraft/world/World;getEntitiesInAABBexcluding(Lnet/minecraft/entity/Entity;Lnet/minecraft/util/math/AxisAlignedBB;Ljava/util/function/Predicate;)Ljava/util/List;"
             )
     )
-    private List<Entity> getAbstractDecorationEntities(Level world, Entity excluded, AABB box, Predicate<? super Entity> predicate) {
-        if (predicate == HANGING_ENTITY) {
-            //noinspection unchecked,rawtypes
-            return (List) world.getEntitiesOfClass(HangingEntity.class, box, entity -> entity != excluded);
+    private List<Entity> getAbstractDecorationEntities(World world, Entity excluded, AxisAlignedBB box, Predicate<? super Entity> predicate) {
+        if (predicate == IS_HANGING_ENTITY) {
+            return (List) world.getEntitiesWithinAABB(EntityHanging.class, box, new Predicate<EntityHanging>() {
+                @Override
+                public boolean test(EntityHanging entity) {
+                    return entity != excluded;
+                }
+            });
         }
 
-        return world.getEntities(excluded, box, predicate);
+        return world.getEntitiesInAABBexcluding(excluded, box, predicate);
     }
 }

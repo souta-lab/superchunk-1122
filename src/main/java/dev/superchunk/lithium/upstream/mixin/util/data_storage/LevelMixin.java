@@ -1,28 +1,26 @@
 package dev.superchunk.lithium.upstream.mixin.util.data_storage;
 
 import dev.superchunk.lithium.upstream.common.world.LithiumData;
-import net.minecraft.core.Holder;
-import net.minecraft.core.RegistryAccess;
-import net.minecraft.resources.ResourceKey;
-import net.minecraft.world.level.Level;
-import net.minecraft.world.level.storage.WritableLevelData;
+import net.minecraft.world.World;
+import net.minecraft.world.storage.ISaveHandler;
+import net.minecraft.world.storage.WorldInfo;
+import net.minecraft.profiler.Profiler;
+import net.minecraft.world.WorldProvider;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.function.Supplier;
-
-@Mixin(Level.class)
+@Mixin(World.class)
 public class LevelMixin implements LithiumData {
 
     @Unique
     private Data storage;
 
     @Inject(method = "<init>", at = @At("RETURN"))
-    private void initLithiumData(WritableLevelData properties, ResourceKey<?> registryRef, RegistryAccess registryManager, Holder<?> dimensionEntry, Supplier<?> profiler, boolean isClient, boolean debugWorld, long biomeAccess, int maxChainedNeighborUpdates, CallbackInfo ci) {
-        this.storage = new Data(registryManager);
+    private void initLithiumData(ISaveHandler saveHandlerIn, WorldInfo info, WorldProvider providerIn, Profiler profilerIn, boolean client, CallbackInfo ci) {
+        this.storage = new Data();
     }
 
     @Override

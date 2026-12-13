@@ -1,13 +1,13 @@
 package dev.superchunk.lithium.upstream.common.shapes;
 
-import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.shapes.BooleanOp;
-import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.util.math.AxisAlignedBB;
 
 /**
  * Provides a simple interface for directly querying intersections against a shape. This can be used instead of the
- * expensive {@link net.minecraft.world.phys.shapes.Shapes#joinIsNotEmpty(VoxelShape, VoxelShape, BooleanOp)}
- * in collision detection and resolution.
+ * expensive shape-join intersection test in collision detection and resolution.
+ * <p>
+ * 1.12.2 adaptation: 1.21's {@code VoxelShape} has no equivalent; the shape is represented by a single
+ * {@link AxisAlignedBB} (see {@code dev.superchunk.lithium.CollisionShapeCache} for the list-of-boxes form).
  */
 public interface VoxelShapeCaster {
     /**
@@ -19,5 +19,5 @@ public interface VoxelShapeCaster {
      * @param blockZ The z-coordinate of this shape
      * @return True if the box intersects with this shape, otherwise false
      */
-    boolean intersects(AABB box, double blockX, double blockY, double blockZ);
+    boolean intersects(AxisAlignedBB box, double blockX, double blockY, double blockZ);
 }

@@ -1,20 +1,6 @@
+// DETACHED (q-0246 adaptation): EntitySection type does not exist in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.entity_section_position;
 
-import dev.superchunk.lithium.upstream.common.entity.PositionedEntityTrackingSection;
-import net.minecraft.world.level.entity.EntitySection;
-import org.spongepowered.asm.mixin.Mixin;
-
-@Mixin(EntitySection.class)
-public class EntitySectionMixin implements PositionedEntityTrackingSection {
-    private long pos;
-
-    @Override
-    public void lithium$setPos(long chunkSectionPos) {
-        this.pos = chunkSectionPos;
-    }
-
-    @Override
-    public long lithium$getPos() {
-        return this.pos;
-    }
+public abstract class EntitySectionMixin {
 }

@@ -9,10 +9,9 @@ import dev.superchunk.lithium.upstream.common.util.deduplication.LithiumInterner
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.world.entity.ai.navigation.PathNavigation;
+import net.minecraft.pathfinding.PathNavigation;
 import net.minecraft.world.entity.raid.Raid;
-import net.minecraft.world.item.ItemStack;
-import org.jetbrains.annotations.Nullable;
+import net.minecraft.item.ItemStack;
 
 import java.util.Objects;
 
@@ -47,7 +46,7 @@ public interface LithiumData {
             );
         }
 
-        private static @Nullable ItemStack tryGetOminousBanner(HolderLookup.Provider registries) {
+        private static ItemStack tryGetOminousBanner(HolderLookup.Provider registries) {
             try {
                 return Objects.requireNonNullElse(registries, RegistryAccess.EMPTY).lookup(Registries.BANNER_PATTERN).map(Raid::getLeaderBannerInstance).orElse(null);
             } catch (Exception e) {

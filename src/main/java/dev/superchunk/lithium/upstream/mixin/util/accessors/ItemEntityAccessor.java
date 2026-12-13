@@ -1,13 +1,6 @@
+// DETACHED (q-0246 adaptation): 1.12.2 EntityItem.owner is a String username, not the UUID 'target' field of 1.21 ItemEntity; no faithful UUID accessor exists
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.accessors;
 
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Accessor;
-
-import java.util.UUID;
-import net.minecraft.world.entity.item.ItemEntity;
-
-@Mixin(ItemEntity.class)
 public interface ItemEntityAccessor {
-    @Accessor("target")
-    UUID lithium$getOwner();
 }

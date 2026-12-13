@@ -2,9 +2,9 @@ package dev.superchunk.lithium.upstream.common.entity.item;
 
 import dev.superchunk.lithium.upstream.mixin.util.accessors.ItemEntityAccessor;
 import net.minecraft.util.AbortableIterationConsumer;
-import net.minecraft.world.entity.item.ItemEntity;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.phys.AABB;
+import net.minecraft.entity.item.EntityItem;
+import net.minecraft.item.ItemStack;
+import net.minecraft.util.math.AxisAlignedBB;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -15,15 +15,15 @@ import java.util.function.Predicate;
  * Instead, the merging operations are simulated to determine a list of item entities the merging operation
  * will be successful with.
  */
-public class ItemEntityLazyIterationConsumer implements AbortableIterationConsumer<ItemEntity> {
+public class ItemEntityLazyIterationConsumer implements AbortableIterationConsumer<EntityItem> {
     private final ItemStack stack;
-    private final AABB box;
-    private final Predicate<ItemEntity> predicate;
-    private final ArrayList<ItemEntity> mergeEntities;
-    private final ItemEntity searchingEntity;
+    private final AxisAlignedBB box;
+    private final Predicate<EntityItem> predicate;
+    private final ArrayList<EntityItem> mergeEntities;
+    private final EntityItem searchingEntity;
     private int adjustedStackCount;
 
-    public ItemEntityLazyIterationConsumer(ItemEntity searchingEntity, AABB box, Predicate<ItemEntity> predicate) {
+    public ItemEntityLazyIterationConsumer(EntityItem searchingEntity, AxisAlignedBB box, Predicate<EntityItem> predicate) {
         this.searchingEntity = searchingEntity;
         this.box = box;
         this.predicate = predicate;
@@ -32,13 +32,13 @@ public class ItemEntityLazyIterationConsumer implements AbortableIterationConsum
         this.adjustedStackCount = this.stack.getCount();
     }
 
-    public ArrayList<ItemEntity> getMergeEntities() {
+    public ArrayList<EntityItem> getMergeEntities() {
         return this.mergeEntities;
     }
 
     @Override
-    public Continuation accept(ItemEntity otherItemEntity) {
-        if (!this.box.intersects(otherItemEntity.getBoundingBox()) || !this.predicate.test(otherItemEntity)) {
+    public Continuation accept(EntityItem otherItemEntity) {
+        if (!this.box.intersects(otherItemEntity.getEntityBoundingBox()) || !this.predicate.test(otherItemEntity)) {
             return Continuation.CONTINUE;
         }
         //We have to finish the iteration of the entity lists before we can start modifying or removing the entities.
@@ -59,14 +59,14 @@ public class ItemEntityLazyIterationConsumer implements AbortableIterationConsum
     }
 
     /**
-     * This method is a copies the merging logic from ItemEntity but without applying the changes.
+     * This method is a copies the merging logic from EntityItem but without applying the changes.
      * Here the number of items transferred between the two item entities is calculated after
      * the two item entities have been determined to be mergeable.
      */
-    private static int predictReceivedItemCount(ItemEntity thisEntity, ItemStack thisStack, int adjustedStackCount, ItemEntity otherEntity) {
+    private static int predictReceivedItemCount(EntityItem thisEntity, ItemStack thisStack, int adjustedStackCount, EntityItem otherEntity) {
         ItemStack otherStack;
         if (Objects.equals(((ItemEntityAccessor) thisEntity).lithium$getOwner(), ((ItemEntityAccessor) otherEntity).lithium$getOwner())
-                && ItemEntity.areMergable(thisStack, otherStack = otherEntity.getItem())) {
+                && EntityItem.areMergable(thisStack, otherStack = otherEntity.getItem())) {
             if (otherStack.getCount() < adjustedStackCount) {
                     return getTransferAmount(thisStack.getMaxStackSize(), adjustedStackCount, otherStack.getCount());
 //                return otherStack.getCount(); //This would make sense, but vanilla actually limits the transfer to 64 items.
@@ -81,7 +81,7 @@ public class ItemEntityLazyIterationConsumer implements AbortableIterationConsum
     }
 
     /**
-     * This method is a copies the merging logic from ItemEntity but without applying the changes.
+     * This method is a copies the merging logic from EntityItem but without applying the changes.
      * Here the number of items transferred between the two item entities is calculated.
      */
     private static int getTransferAmount(int maxCount, int targetStackCount, int sourceStackCount) {

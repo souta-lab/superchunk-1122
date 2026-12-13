@@ -52,7 +52,7 @@ public class MaskedList<E> extends AbstractList<E> {
 
     @Override
     public Iterator<E> iterator() {
-        return new Iterator<>() {
+        return new Iterator<E>() {
             int nextIndex = 0;
             int cachedNext = -1;
 

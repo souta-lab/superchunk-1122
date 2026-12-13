@@ -1,15 +1,16 @@
 package dev.superchunk.lithium.upstream.mixin.alloc.entity_iteration;
 
-import net.minecraft.util.ClassInstanceMultiMap;
+import net.minecraft.util.ClassInheritanceMultiMap;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.gen.Accessor;
 
 import java.util.List;
 
-@Mixin(ClassInstanceMultiMap.class)
+@Mixin(ClassInheritanceMultiMap.class)
 public interface ClassInstanceMultiMapAccessor<T> {
 
-    @Accessor("allInstances")
+    // 1.12.2 MCP: ClassInheritanceMultiMap の全要素リストは values フィールド。
+    @Accessor("values")
     List<T> getAllInstances();
 
 }

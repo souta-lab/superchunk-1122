@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.upstream.common.tracking.block;
 
-import net.minecraft.world.entity.Entity;
+import net.minecraft.entity.Entity;
 
 public interface BlockCacheProvider {
     BlockCache lithium$getBlockCache();

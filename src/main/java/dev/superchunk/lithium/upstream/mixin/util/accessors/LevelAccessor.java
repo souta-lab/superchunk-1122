@@ -1,12 +1,6 @@
+// DETACHED (q-0246 adaptation): 1.12.2 World has no 'thread' field (1.21 Level.thread); server thread is not exposed as a World field
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.util.accessors;
 
-import net.minecraft.world.level.Level;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.gen.Accessor;
-
-@Mixin(Level.class)
 public interface LevelAccessor {
-
-    @Accessor
-    Thread getThread();
 }

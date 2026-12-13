@@ -8,7 +8,7 @@ import dev.superchunk.lithium.upstream.common.util.Pos;
 import dev.superchunk.lithium.upstream.common.world.LithiumData;
 import dev.superchunk.lithium.upstream.common.world.chunk.ChunkStatusTracker;
 import net.minecraft.core.SectionPos;
-import net.minecraft.world.level.Level;
+import net.minecraft.world.World;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import java.util.ArrayList;
@@ -40,7 +40,7 @@ public final class ChunkSectionChangeCallback {
         this.listeningMask = 0;
     }
 
-    public static ChunkSectionChangeCallback create(long sectionPos, Level world) {
+    public static ChunkSectionChangeCallback create(long sectionPos, World world) {
         ChunkSectionChangeCallback chunkSectionChangeCallback = new ChunkSectionChangeCallback();
         Long2ReferenceOpenHashMap<ChunkSectionChangeCallback> changeCallbacks = ((LithiumData) world).lithium$getData().chunkSectionChangeCallbacks();
         ChunkSectionChangeCallback previous = changeCallbacks.put(sectionPos, chunkSectionChangeCallback);

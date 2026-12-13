@@ -1,60 +1,81 @@
 package dev.superchunk.lithium.upstream.mixin.entity.equipment_tracking;
 
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import com.llamalad7.mixinextras.sugar.Share;
-import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import dev.superchunk.lithium.upstream.common.entity.EquipmentEntity;
-import net.minecraft.core.NonNullList;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
-import net.minecraft.world.entity.Mob;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.Level;
+import net.minecraft.entity.EntityLiving;
+import net.minecraft.inventory.EntityEquipmentSlot;
+import net.minecraft.item.ItemStack;
+import net.minecraft.nbt.NBTTagCompound;
+import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-@Mixin(Mob.class)
-public abstract class MobMixin extends Entity implements EquipmentEntity {
-    @Shadow
-    private ItemStack bodyArmorItem;
+// 1.12.2 adaptation: 1.21 wrapped NonNullList.set in readAdditionalSaveData and tracked the
+// bodyArmorItem field. 1.12.2 EntityLiving has no bodyArmorItem field (inventoryArmor list);
+// equipment changes are tracked at setItemStackToSlot plus an NBT-load snapshot compare
+// (readEntityFromNBT populates inventoryHands/inventoryArmor directly via list.set).
+@Mixin(EntityLiving.class)
+public abstract class MobMixin extends EntityLiving implements EquipmentEntity {
+    @Unique
+    private ItemStack superchunk$prevStack;
+    @Unique
+    private ItemStack[] superchunk$snapshotHead;
+    @Unique
+    private ItemStack[] superchunk$snapshotArmor;
 
-    public MobMixin(EntityType<?> type, Level world) {
-        super(type, world);
+    protected MobMixin(World worldIn) {
+        super(worldIn);
     }
 
-    @WrapOperation(
-            method = "readAdditionalSaveData(Lnet/minecraft/nbt/CompoundTag;)V",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/core/NonNullList;set(ILjava/lang/Object;)Ljava/lang/Object;"),
-            require = 2
-    )
-    private <E> E trackEquipChange(NonNullList<E> list, int index, E element, Operation<E> original) {
-        E prevElement = original.call(list, index, element);
-        this.trackEquipChange(prevElement, element);
-        return prevElement;
+    @Inject(method = "setItemStackToSlot", at = @At("HEAD"))
+    private void capturePrevStack(EntityEquipmentSlot slotIn, ItemStack stack, CallbackInfo ci) {
+        this.superchunk$prevStack = this.getItemStackFromSlot(slotIn);
     }
 
-    @Inject(
-            method = "readAdditionalSaveData(Lnet/minecraft/nbt/CompoundTag;)V",
-            at = { @At("HEAD"), @At("RETURN") }
-    )
-    private void trackBodyArmor(CompoundTag nbt, CallbackInfo ci, @Share("prevBodyArmor") LocalRef<ItemStack> prevBodyArmorRef) {
-        ItemStack prevBodyArmor = prevBodyArmorRef.get();
-        if (prevBodyArmor == null) {
-            prevBodyArmorRef.set(this.bodyArmorItem);
-        } else if (prevBodyArmor != this.bodyArmorItem) {
-            this.trackEquipChange(prevBodyArmor, this.bodyArmorItem);
+    @Inject(method = "setItemStackToSlot", at = @At("RETURN"))
+    private void trackSlotChange(EntityEquipmentSlot slotIn, ItemStack stack, CallbackInfo ci) {
+        ItemStack prev = this.superchunk$prevStack;
+        this.superchunk$prevStack = null;
+        if (prev != null && prev != stack) {
+            this.superchunk$trackEquipChange(prev, stack);
+        }
+    }
+
+    @Inject(method = "readEntityFromNBT", at = @At("HEAD"))
+    private void snapshotEquipment(NBTTagCompound compound, CallbackInfo ci) {
+        this.superchunk$snapshotHead = new ItemStack[]{this.getItemStackFromSlot(EntityEquipmentSlot.MAINHAND), this.getItemStackFromSlot(EntityEquipmentSlot.OFFHAND)};
+        this.superchunk$snapshotArmor = new ItemStack[]{this.getItemStackFromSlot(EntityEquipmentSlot.HEAD), this.getItemStackFromSlot(EntityEquipmentSlot.CHEST), this.getItemStackFromSlot(EntityEquipmentSlot.LEGS), this.getItemStackFromSlot(EntityEquipmentSlot.FEET)};
+    }
+
+    @Inject(method = "readEntityFromNBT", at = @At("RETURN"))
+    private void trackNbtEquipmentChanges(NBTTagCompound compound, CallbackInfo ci) {
+        if (this.superchunk$snapshotHead != null) {
+            EntityEquipmentSlot[] head = {EntityEquipmentSlot.MAINHAND, EntityEquipmentSlot.OFFHAND};
+            for (int i = 0; i < head.length; i++) {
+                ItemStack now = this.getItemStackFromSlot(head[i]);
+                if (now != this.superchunk$snapshotHead[i]) {
+                    this.superchunk$trackEquipChange(this.superchunk$snapshotHead[i], now);
+                }
+            }
+            this.superchunk$snapshotHead = null;
+        }
+        if (this.superchunk$snapshotArmor != null) {
+            EntityEquipmentSlot[] armor = {EntityEquipmentSlot.HEAD, EntityEquipmentSlot.CHEST, EntityEquipmentSlot.LEGS, EntityEquipmentSlot.FEET};
+            for (int i = 0; i < armor.length; i++) {
+                ItemStack now = this.getItemStackFromSlot(armor[i]);
+                if (now != this.superchunk$snapshotArmor[i]) {
+                    this.superchunk$trackEquipChange(this.superchunk$snapshotArmor[i], now);
+                }
+            }
+            this.superchunk$snapshotArmor = null;
         }
     }
 
     @Unique
-    private <E> void trackEquipChange(E prevElement, E element) {
-        if ((!this.level().isClientSide()) && element instanceof ItemStack newStack && prevElement instanceof ItemStack prevStack) {
+    private void superchunk$trackEquipChange(ItemStack prevStack, ItemStack newStack) {
+        if (!this.world.isRemote) {
             this.lithium$onEquipmentReplaced(prevStack, newStack);
         }
     }

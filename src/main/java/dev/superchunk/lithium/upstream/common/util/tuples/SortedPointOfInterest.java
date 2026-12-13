@@ -1,27 +1,5 @@
+// DETACHED (q-0246 adaptation): PoiRecord point-of-interest storage absent in 1.12.2. Original code preserved in git commit 101c1eb.
 package dev.superchunk.lithium.upstream.common.util.tuples;
 
-import net.minecraft.core.BlockPos;
-import net.minecraft.world.entity.ai.village.poi.PoiRecord;
-
-public record SortedPointOfInterest(PoiRecord poi, double distanceSq) {
-
-    public SortedPointOfInterest(PoiRecord poi, BlockPos origin) {
-        this(poi, poi.getPos().distSqr(origin));
-    }
-
-    public BlockPos getPos() {
-        return this.poi.getPos();
-    }
-
-    public int getX() {
-        return this.getPos().getX();
-    }
-
-    public int getY() {
-        return this.getPos().getY();
-    }
-
-    public int getZ() {
-        return this.getPos().getZ();
-    }
+public class SortedPointOfInterest {
 }

@@ -1,21 +1,6 @@
+// DETACHED (q-0246 adaptation): 1.12.2 に ChunkHolder (server.level.ChunkHolder) が存在しない (チャンク管理は ChunkProviderServer が担い holder/ticket 概念が無い)ため切り離し
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
 package dev.superchunk.lithium.upstream.mixin.world.chunk_access;
 
-import dev.superchunk.lithium.upstream.common.world.chunk.ChunkHolderExtended;
-import net.minecraft.server.level.ChunkHolder;
-import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Unique;
-
-@Mixin(ChunkHolder.class)
-public class ChunkHolderMixin implements ChunkHolderExtended {
-
-    @Unique
-    private long lastRequestTime;
-
-    @Override
-    public boolean lithium$updateLastAccessTime(long time) {
-        long prev = this.lastRequestTime;
-        this.lastRequestTime = time;
-
-        return prev != time;
-    }
+public abstract class ChunkHolderMixin {
 }

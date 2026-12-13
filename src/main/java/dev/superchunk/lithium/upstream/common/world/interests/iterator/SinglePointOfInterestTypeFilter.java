@@ -1,18 +1,5 @@
+// DETACHED (q-0246 adaptation): Holder<PoiType> filtering absent in 1.12.2. Original code preserved in git commit 101c1eb.
 package dev.superchunk.lithium.upstream.common.world.interests.iterator;
 
-import java.util.function.Predicate;
-import net.minecraft.core.Holder;
-import net.minecraft.world.entity.ai.village.poi.PoiType;
-
-public record SinglePointOfInterestTypeFilter(
-        Holder<PoiType> type) implements Predicate<Holder<PoiType>> {
-
-    @Override
-    public boolean test(Holder<PoiType> other) {
-        return this.type == other;
-    }
-
-    public Holder<PoiType> getType() {
-        return this.type;
-    }
+public class SinglePointOfInterestTypeFilter {
 }

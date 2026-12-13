@@ -1,79 +1,47 @@
 package dev.superchunk.lithium.upstream.mixin.collections.entity_filtering;
 
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import net.minecraft.util.ClassInstanceMultiMap;
+import net.minecraft.util.ClassInheritanceMultiMap;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Overwrite;
 import org.spongepowered.asm.mixin.Shadow;
-import org.spongepowered.asm.mixin.Unique;
 
-import java.util.*;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 
 /**
- * Patches {@link ClassInstanceMultiMap} to improve performance when entities are being queried in the world.
+ * Patches {@link ClassInheritanceMultiMap} to improve performance when entities are being queried in the world.
+ *
+ * <p>1.12.2 adaptation: 1.21 の {@code ClassInstanceMultiMap#find(Class)} は
+ * 1.12.2 に存在せず、相当するのは {@code getByClass(Class)} である。
+ * バニラ版は毎回 {@code Iterators.filter} のビューを生成して要素ごとに
+ * フィルタするが、内部リストは生成時に型ごとの包含関係で構築済みのため、
+ * そのまま返してよい (include 済みのリスト自体を返す)。
  */
-@Mixin(ClassInstanceMultiMap.class)
-public class ClassInstanceMultiMapMixin<T> {
+@Mixin(ClassInheritanceMultiMap.class)
+public abstract class ClassInstanceMultiMapMixin<T> {
 
     @Shadow
     @Final
-    private Map<Class<?>, List<T>> byClass;
+    private Map<Class<?>, List<T>> map;
 
     @Shadow
-    @Final
-    private List<T> allInstances;
-
-    /** Stand down when another mod hooks find ({@link dev.superchunk.worldgen.ForeignHooks}). */
-    @Unique
-    private static byte superchunk$hooks;
-
-    @Unique
-    private static boolean superchunk$unhooked() {
-        byte state = superchunk$hooks;
-        if (state == dev.superchunk.worldgen.ForeignHooks.UNKNOWN) {
-            state = dev.superchunk.worldgen.ForeignHooks.state("Lithium's entity type filter (ClassInstanceMultiMap.find)",
-                    "net.minecraft.util.ClassInstanceMultiMap#find");
-            superchunk$hooks = state;
-        }
-        return state == dev.superchunk.worldgen.ForeignHooks.CLEAR;
-    }
+    protected abstract Class<?> initializeClassLookup(Class<?> clazz);
 
     /**
-     * Only perform the slow Class#isAssignableFrom(Class) if a list doesn't exist for the type, otherwise
-     * we can assume it's already valid. The slow-path code is moved to a separate method to help the JVM inline this.
-     * (JellySquid)
-     *
-     * <p>SuperChunk: upstream overwrites find; a wrap leaves vanilla's body in place, so another mod's
-     * change to it still runs when this stands down. Performant replaces find to hand back the type's
-     * list itself and casts the result to ArrayList in EntitySection.getEntities; with this overwrite
-     * in its place, entity queries crashed with a ClassCastException (GitHub #22).
+     * Only perform the slow filtering pass if a list doesn't exist for the type, otherwise
+     * we can assume it's already valid.
      */
-    @WrapMethod(method = "find")
-    private Collection<?> superchunk$find(Class<?> type, Operation<Collection<?>> original) {
-        if (!superchunk$unhooked()) {
-            return original.call(type);
-        }
-        Collection<T> collection = this.byClass.get(type);
+    @Overwrite
+    @SuppressWarnings("unchecked")
+    public <S> Iterable<S> getByClass(Class<S> clazz) {
+        List<T> list = this.map.get(this.initializeClassLookup(clazz));
 
-        if (collection == null) {
-            collection = this.createAllOfType(type);
+        if (list == null) {
+            return Collections.emptyList();
         }
 
-        return Collections.unmodifiableCollection(collection);
-    }
-
-    private <S> Collection<T> createAllOfType(Class<S> type) {
-        List<T> list = new ArrayList<>();
-
-        for (T allElement : this.allInstances) {
-            if (type.isInstance(allElement)) {
-                list.add(allElement);
-            }
-        }
-
-        this.byClass.put(type, list);
-
-        return list;
+        return (Iterable<S>) (Iterable<?>) list;
     }
 }

@@ -2,14 +2,20 @@ package dev.superchunk.lithium.upstream.common.shapes.pairs;
 
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.doubles.DoubleList;
-import net.minecraft.world.phys.shapes.IndexMerger;
 
 /**
- * Optimized variant of {@link net.minecraft.world.phys.shapes.IndirectMerger}. This implementation works directly against
- * flat arrays and tries to organize code in a manner that hits the JIT's happy path. In my testing, this is about
- * ~50% faster than the vanilla implementation.
+ * Optimized variant of a merged double-pair list. This implementation works directly against
+ * flat arrays and tries to organize code in a manner that hits the JIT's happy path.
+ * <p>
+ * 1.12.2 adaptation: no longer implements 1.21's {@code IndexMerger} (absent in 1.12.2); the index consumer is a
+ * local functional interface with the same semantics.
  */
-public final class LithiumDoublePairList implements IndexMerger {
+public final class LithiumDoublePairList {
+
+    public interface IndexConsumer {
+        boolean merge(int firstIndex, int secondIndex, int mergedIndex);
+    }
+
     private final double[] merged;
     private final int[] indicesFirst;
     private final int[] indicesSecond;
@@ -83,8 +89,7 @@ public final class LithiumDoublePairList implements IndexMerger {
         this.pairs.size(a2);
     }
 
-    @Override
-    public boolean forMergedIndexes(IndexMerger.IndexConsumer predicate) {
+    public boolean forMergedIndexes(IndexConsumer predicate) {
         int l = this.pairs.size() - 1;
 
         for (int i = 0; i < l; i++) {
@@ -96,12 +101,10 @@ public final class LithiumDoublePairList implements IndexMerger {
         return true;
     }
 
-    @Override
     public int size() {
         return this.pairs.size();
     }
 
-    @Override
     public DoubleList getList() {
         return this.pairs;
     }
