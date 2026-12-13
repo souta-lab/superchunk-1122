@@ -12,6 +12,8 @@
     "worldgen.ChunkGeneratorOverworldMixin",
     "worldgen.WorldGenMinableMixin",
     "chunkio.AnvilChunkLoaderMixin",
+    "chunkio.AnvilChunkLoaderReadMixin",
+    "chunkio.AnvilChunkLoaderWriteMixin",
     "server.ChunkProviderServerMixin",
     "worldgen.NoiseGeneratorOctavesMixin",
     "chunkio.RegionFileMixin",
