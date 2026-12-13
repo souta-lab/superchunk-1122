@@ -26,6 +26,7 @@
     "chunkio.ExtendedBlockStorageRecountMixin",
     "lithium.WalkNodeProcessorMixin",
     "lithium.BlockCollisionShapeMixin",
+    "lithium.BlockDynamicLiquidFlowMixin",
     "dist.MixinPlayerChunkMapPredictiveGen",
     "dist.MixinPlayerChunkMapFullSpeed",
     "dist.MixinPlayerChunkMapLatencyMetrics",
