@@ -25,6 +25,7 @@ public record SuperChunkConfig(
         boolean fastNoise,
         boolean threadLocalIntCache,
         boolean asyncChunkIo,
+        boolean existingRegionLookup,
         boolean prefetchEnabled,
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
@@ -169,6 +170,7 @@ public record SuperChunkConfig(
                 true,
                 true,
                 true,
+                true, // chunkio.existingRegionLookup (q-superchunk-port-0240)
                 true,
                 // q-superchunk-port-0104: radius 1 -> 2 flip. q-0102 pair (ring-scan
                 // memo in): urgent+undiscovered 35 -> 21, GEN unchanged, ring total
@@ -475,6 +477,7 @@ public record SuperChunkConfig(
         boolean fastNoise = parseBool(props, "worldgen.fastNoise", def.fastNoise());
         boolean tlIntCache = parseBool(props, "worldgen.threadLocalIntCache", def.threadLocalIntCache());
         boolean asyncChunkIo = parseBool(props, "chunkio.async", def.asyncChunkIo());
+        boolean existingRegionLookup = parseBool(props, "chunkio.existingRegionLookup", def.existingRegionLookup());
         boolean prefetchEnabled = parseBool(props, "worldgen.prefetch", def.prefetchEnabled());
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
@@ -491,7 +494,7 @@ public record SuperChunkConfig(
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
-        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
+        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo, existingRegionLookup,
                 prefetchEnabled, prefetchRadius,
                 lithiumBlockStateFlags, lithiumAiPathing, gpu);
     }
@@ -528,6 +531,7 @@ public record SuperChunkConfig(
                 worldgen.fastNoise=%s
                 worldgen.threadLocalIntCache=%s
                 chunkio.async=%s
+                chunkio.existingRegionLookup=%s
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
@@ -572,6 +576,7 @@ public record SuperChunkConfig(
                 cfg.fastNoise(),
                 cfg.threadLocalIntCache(),
                 cfg.asyncChunkIo(),
+                cfg.existingRegionLookup(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
                 cfg.lithiumBlockStateFlags(),
