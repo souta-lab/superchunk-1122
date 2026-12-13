@@ -3,6 +3,7 @@ package dev.superchunk.mixin.server;
 import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.gpu.OverworldGpuTerrain;
+import dev.superchunk.scheduler.PopulatePool;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import org.apache.logging.log4j.LogManager;
@@ -22,8 +23,10 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -40,8 +43,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>When {@code provideChunk} is later asked for a prefetched position, the
  *       finished chunk is consumed: it is registered in {@code loadedChunks} and run
  *       through {@code onLoad} + {@code populate} on the server thread, exactly like
- *       the vanilla generated-chunk path — Phase 2 ({@code populate}) always stays
- *       on the server thread for mod compatibility.</li>
+ *       the vanilla generated-chunk path — Phase 2 ({@code populate}) stays on the
+ *       server thread for mod compatibility unless q-0243
+ *       {@code worldgen.populateParallel} is on, in which case the consumption
+ *       path submits populate to a {@link PopulatePool} worker and joins it
+ *       before the chunk is returned (see below).</li>
  *   <li>Positions that exist on disk are never consumed from the pool (the vanilla
  *       file load wins), and a position generated synchronously invalidates any
  *       in-flight prefetch for it.</li>
@@ -60,6 +66,17 @@ import java.util.concurrent.locks.ReentrantLock;
  * server thread's tick/populate/save work, and different dimensions generate in
  * parallel. Only the three exact vanilla generator classes are eligible; any custom
  * {@code IChunkGenerator} (or subclass) keeps the untouched vanilla path.
+ *
+ * <p><b>Parallel populate</b> (q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.):
+ * upstream C2ME runs decoration on worker threads and joins at the point of
+ * use. With {@code worldgen.populateParallel} on, the HEAD consumption path
+ * submits {@code chunk.populate(...)} to a per-provider {@link PopulatePool}
+ * (guarded by {@code chunk.isPopulated()} plus the pool's per-key dedup),
+ * joins the chunk after releasing genLock and again — together with its 3x3
+ * populate neighbourhood — at the RETURN inject, and pre-submits populate
+ * for already-loaded unpopulated neighbours at RETURN so later demand finds
+ * it done. Workers serialise on the same per-generator genLock as Phase 1
+ * generation. Off (default) the direct server-thread call is unchanged.
  */
 @Mixin(ChunkProviderServer.class)
 public abstract class ChunkProviderServerMixin {
@@ -69,6 +86,9 @@ public abstract class ChunkProviderServerMixin {
     private static final Map<IChunkGenerator, ReentrantLock> SUPERCHUNK_GEN_LOCKS =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ChunkProviderServer, TerrainPrefetchPool<Chunk>> SUPERCHUNK_POOLS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+    private static final Map<ChunkProviderServer, PopulatePool> SUPERCHUNK_POPULATE_POOLS =
             Collections.synchronizedMap(new WeakHashMap<>());
     // provideChunk genLock wait/hold stamps (q-0073 diag), HEAD -> RETURN.
     private static final ThreadLocal<long[]> SUPERCHUNK_PROVIDE_STAMPS = new ThreadLocal<>();
@@ -133,14 +153,35 @@ public abstract class ChunkProviderServerMixin {
         }
         if (prefetched.isPresent()) {
             Chunk chunk = prefetched.get();
+            // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+            // Parallel populate: submit instead of the direct call and join
+            // below, after genLock is released (the worker needs genLock).
+            // isPopulated() is the isTerrainPopulated-equivalent guard; the
+            // pool's per-key dedup covers the in-flight window beyond it.
+            boolean populateSubmitted = SuperChunkMod.config().populateParallel()
+                    && !chunk.isPopulated();
             try {
                 this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
                 chunk.onLoad();
-                chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+                if (populateSubmitted) {
+                    superchunk$submitPopulate(superchunk$populatePool(), chunk, x, z);
+                } else {
+                    chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+                }
             } finally {
                 SUPERCHUNK_PROVIDE_STAMPS.remove();
                 OverworldGpuTerrain.setGenLockHeld(false);
                 superchunk$genLock().unlock();
+            }
+            if (populateSubmitted) {
+                // Join before the chunk leaves provideChunk, with genLock
+                // released so the worker can run. This also covers the case
+                // where a RETURN inject does not fire for a HEAD-cancelled
+                // call; the RETURN inject joins again (no-op once joined).
+                PopulatePool populatePool = superchunk$populatePoolIfPresent();
+                if (populatePool != null) {
+                    populatePool.join(TerrainPrefetchPool.key(x, z));
+                }
             }
             cir.setReturnValue(chunk);
         } else {
@@ -184,6 +225,44 @@ public abstract class ChunkProviderServerMixin {
         // structures are concurrent/synchronised internally, and a
         // threshold flush from enqueueCoalesced re-acquires genLock in the
         // batch wiring as before.
+        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+        // Parallel populate join point: genLock was released in the finally
+        // above, so workers can run. Join this chunk and its 3x3 populate
+        // neighbourhood (entries only exist for chunks submitted from the
+        // HEAD consumption path or pre-submitted below; anything else is a
+        // no-op), then pre-submit populate for already-loaded neighbours
+        // that are not populated yet so later demand joins a finished task.
+        // A populate failure is held back until after the ring prefetch
+        // below, then rethrown — mirroring vanilla, where a synchronous
+        // populate failure propagates out of provideChunk.
+        Throwable populateFailure = null;
+        if (chunk != null && SuperChunkMod.config().populateParallel()) {
+            PopulatePool populatePool = superchunk$populatePoolIfPresent();
+            if (populatePool != null) {
+                List<Long> neighbourhood = new ArrayList<>(9);
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        neighbourhood.add(TerrainPrefetchPool.key(x + dx, z + dz));
+                    }
+                }
+                try {
+                    populatePool.joinAll(neighbourhood);
+                } catch (Throwable t) {
+                    populateFailure = t;
+                }
+                for (int dx = -1; dx <= 1; dx++) {
+                    for (int dz = -1; dz <= 1; dz++) {
+                        if (dx == 0 && dz == 0) {
+                            continue;
+                        }
+                        Chunk neighbour = this.getLoadedChunk(x + dx, z + dz);
+                        if (neighbour != null && !neighbour.isPopulated()) {
+                            superchunk$submitPopulate(populatePool, neighbour, x + dx, z + dz);
+                        }
+                    }
+                }
+            }
+        }
         if (chunk != null && pool != null && radius > 0) {
             pool.prefetch(x, z, radius, key -> {
                 int px = (int) key;
@@ -191,6 +270,15 @@ public abstract class ChunkProviderServerMixin {
                 return this.loadedChunks.containsKey(key)
                         || this.chunkLoader.isChunkGeneratedAt(px, pz);
             });
+        }
+        if (populateFailure != null) {
+            if (populateFailure instanceof RuntimeException) {
+                throw (RuntimeException) populateFailure;
+            }
+            if (populateFailure instanceof Error) {
+                throw (Error) populateFailure;
+            }
+            throw new java.util.concurrent.CompletionException(populateFailure);
         }
     }
 
@@ -308,6 +396,68 @@ public abstract class ChunkProviderServerMixin {
                 SUPERCHUNK_POOLS.put(self, pool);
             }
             return pool;
+        }
+    }
+
+    // ---- Parallel populate (q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.) ----
+
+    private PopulatePool superchunk$populatePool() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_POPULATE_POOLS) {
+            PopulatePool pool = SUPERCHUNK_POPULATE_POOLS.get(self);
+            if (pool == null) {
+                pool = new PopulatePool(SuperChunkMod.config().populateThreads());
+                SUPERCHUNK_POPULATE_POOLS.put(self, pool);
+            }
+            return pool;
+        }
+    }
+
+    /** Existing pool or null — peeking must not create threads on the RETURN path when nothing was ever submitted. */
+    private PopulatePool superchunk$populatePoolIfPresent() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_POPULATE_POOLS) {
+            return SUPERCHUNK_POPULATE_POOLS.get(self);
+        }
+    }
+
+    /**
+     * Submits {@code chunk.populate(...)} for {@code (x, z)} unless the chunk
+     * is already populated. The worker re-checks the populated flag under
+     * genLock before decorating, and the pool dedups by key while an entry
+     * is tracked, so populate cannot run twice for the same chunk object.
+     */
+    private void superchunk$submitPopulate(PopulatePool pool, Chunk chunk, int x, int z) {
+        if (chunk.isPopulated()) {
+            return;
+        }
+        pool.submit(TerrainPrefetchPool.key(x, z), () -> superchunk$runPopulate(chunk));
+    }
+
+    private void superchunk$runPopulate(Chunk chunk) {
+        if (chunk.isPopulated()) {
+            return;
+        }
+        ReentrantLock lock = superchunk$genLock();
+        lock.lock();
+        OverworldGpuTerrain.setGenLockHeld(true);
+        try {
+            if (!chunk.isPopulated()) {
+                chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+            }
+        } catch (RuntimeException | Error e) {
+            // pop254 §6 #2: a failed populate must not leave a permanently
+            // undecorated chunk in loadedChunks (later provideChunk calls
+            // would return it as-is with no retry). Evict only if the map
+            // still points at this exact chunk object, then propagate.
+            long key = TerrainPrefetchPool.key(chunk.x, chunk.z);
+            if (this.loadedChunks.get(key) == chunk) {
+                this.loadedChunks.remove(key);
+            }
+            throw e;
+        } finally {
+            OverworldGpuTerrain.setGenLockHeld(false);
+            lock.unlock();
         }
     }
 }

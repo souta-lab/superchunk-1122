@@ -223,7 +223,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
                 || mixinClassName.contains(".mixin.server.")
-                || mixinClassName.contains(".mixin.dist."))) {
+                || mixinClassName.contains(".mixin.dist.")
+                || mixinClassName.contains(".mixin.threading."))) {
             return false;
         }
         // dist.* (predictive generation + player-move ordering): config gate above.
@@ -274,7 +275,12 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
             return false;
         }
-        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
+        if (this.hasUniversalTweaks && (mixinClassName.contains(".mixin.chunkio.")
+                || mixinClassName.contains(".mixin.threading."))) {
+            // pop254 §6 #3: the AsyncCatcher mixins live in .mixin.threading.
+            // (incl. AnvilChunkLoaderAsyncCatcherMixin, same target class as
+            // the chunkio stand-down) and previously matched no stand-down
+            // condition at all. Compat wins: stand down.
             return false;
         }
         if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
@@ -303,6 +309,10 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // q-0257: wire the Phase0 volatile transformer. It only touches fields
+        // carrying @MakeVolatile (merged in from the threading mixins), so it
+        // is a no-op for every other target.
+        dev.superchunk.worldgen.threading.asm.ASMTransformerMakeVolatile.transform(targetClass);
     }
 
     @Override
