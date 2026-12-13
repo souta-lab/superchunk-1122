@@ -23,6 +23,7 @@
     "chunkio.RegionFileMixin",
     "lithium.WalkNodeProcessorMixin",
     "lithium.BlockCollisionShapeMixin",
+    "lithium.BlockLightHookMixin",
     "dist.MixinPlayerChunkMapPredictiveGen",
     "dist.MixinPlayerChunkMapFullSpeed",
     "dist.MixinPlayerChunkMapLatencyMetrics",

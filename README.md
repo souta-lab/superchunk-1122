@@ -17,7 +17,7 @@ These numbers are from the benchmark harness; in-game instance verification is i
 ## Requirements
 - Minecraft **1.12.2** with **Cleanroom Loader** (Java 21+, LWJGL 3.4.1, MixinBooter 10.5)
 - Optional: OpenCL-capable GPU driver with `cl_khr_fp64` for bit-exact GPU terrain offload (`gpu.enabled=true` in `config/superchunk.properties`; falls back cleanly to CPU when unavailable)
-- Lighting: **Pulsar** is a required dependency. SuperChunk ships no lighting engine of its own (decided 2026-12-13) and delegates lighting to Pulsar; without Pulsar installed, SuperChunk itself does not load. There are no `lighting.*` config keys anymore; keys left in an existing `superchunk.properties` from older versions are ignored.
+- Lighting: **Pulsar** is a required dependency and the base lighting engine: SuperChunk ships no light-propagation engine of its own (decided 2026-12-13), and without Pulsar installed, SuperChunk itself does not load. On top of that base, SuperChunk stacks its own feed/query layers: the primer-to-chunk builder runs alongside Pulsar, and `lithium.blockStateFlags` serves the Forge light hooks from a per-state cache. There are no `lighting.*` config keys anymore; keys left in an existing `superchunk.properties` from older versions are ignored.
 
 ## Configuration
 Settings live in `config/superchunk.properties`, generated with defaults on first launch. Delete the file to regenerate defaults.

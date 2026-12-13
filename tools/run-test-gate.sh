@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # run-test-gate.sh — superchunk-1122 test ゲート恒常化スクリプト (q-superchunk-port-0059)
 #
-# ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。live VK 系 7 件は
-# デバイス不在で skip され skipped=7 になる (q-superchunk-port-0239 で
-# OpenCL 撤去後・q-0236 の Nether/End VK suites 追加後の固定点へ再 pin。
-# 旧固定点は OpenCL live 系 5 件 skip 前提)。
-# PC 等で Vulkan device が見えれば 7 件が実行されて skipped=0 となり固定点
+# ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。VK 系 8 件
+# (live 7 件 + bench 1 件) はデバイス不在で skip され skipped=8 になる。
+# 固定点は q-superchunk-port-0262 で再 pin: 前回 pin (81/7/19) 以後に
+# 着地していた LowRiskBundleTest (q-0241) と VkBatchSteadyBenchTest
+# (q-0237) の 2 suites が未 pin だった分と、PulsarLayerContractTest
+# (q-0262, 6 件) の追加分を合わせた実態値。
+# PC 等で Vulkan device が見えれば VK 系が実行されて skipped が減り固定点
 # 不一致で FAIL するが、それは製品欠陥ではなく固定点の環境依存である。
 # PC の合否判定にこのスクリプトを使うな (PC 判定には別固定点が要る)
 # (q-superchunk-port-0101)。
@@ -16,7 +18,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   81 tests / 0 failures / 0 errors / 7 skipped / 19 suites
+#   92 tests / 0 failures / 0 errors / 8 skipped / 22 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -90,15 +92,18 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 81, "failures": 0, "errors": 0, "skipped": 7}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 81 / skipped 7 / 19 suites)
+expected = {"tests": 92, "failures": 0, "errors": 0, "skipped": 8}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 92 / skipped 8 / 22 suites)
 expected_suites = {
+    "dev.superchunk.PulsarLayerContractTest": (6, 0),
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
     "dev.superchunk.config.SuperChunkConfigTest": (21, 0),
 
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
+    "dev.superchunk.gpu.VkBatchSteadyBenchTest": (1, 1),
+    "dev.superchunk.lithium.LowRiskBundleTest": (4, 0),
 
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
     "dev.superchunk.gpu.VkOverworldParityTest": (2, 2),
@@ -116,9 +121,17 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 81 件、skipped True は 7 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 92 件、skipped True は 8 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
+    "dev.superchunk.PulsarLayerContractTest": {
+        ("neitherPulsarNorRivalKeepsChunkFastBuilder()", False),
+        ("pulsarAloneKeepsChunkFastBuilder()", False),
+        ("rivalAloneStandsDownChunkFastBuilder()", False),
+        ("rivalWinsWhenBothPresent()", False),
+        ("mixinConfigRegistersBlockLightHookAndChunkFastBuilder()", False),
+        ("blockLightHookMixinTargetsBlock()", False),
+    },
     "dev.superchunk.SuperChunkDiagLeadTest": {
         ("leadBucketsMatchRegisteredBoundaries()", False),
     },
@@ -161,6 +174,15 @@ expected_cases = {
         ("genLockFlagIsThreadLocalAndClearable()", False),
     },
 
+    "dev.superchunk.gpu.VkBatchSteadyBenchTest": {
+        ("steadyStatePerChunk()", True),
+    },
+    "dev.superchunk.lithium.LowRiskBundleTest": {
+        ("fastMathFloorMatchesMathHelper()", False),
+        ("fastMathSinCosAreBitIdenticalToMathHelper()", False),
+        ("long2FloatMapRoundTripsOverwritesAndClears()", False),
+        ("objectPoolReusesReleasedInstancesAndCapsSize()", False),
+    },
     "dev.superchunk.lithium.PathNodeTypeCacheTest": {
         ("hookOverridingBlocksAreExcluded()", False),
         ("storeLookupRoundTrips()", False),
@@ -254,5 +276,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 81 tests / 0 failures / 0 errors / 7 skipped / 19 suites reproduced")
+print("[gate] PASS: 92 tests / 0 failures / 0 errors / 8 skipped / 22 suites reproduced")
 PYEOF
