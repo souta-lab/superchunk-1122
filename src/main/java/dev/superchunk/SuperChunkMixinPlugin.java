@@ -170,7 +170,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         }
         // q-superchunk-port-0260: the q-0246 upstream Lithium bundle
         // (dev.superchunk.lithium.mixin.*, registered by
-        // mixins.superchunk.lithium-upstream.json) is the same
+        // mixins.superchunk.lithium.json) is the same
         // Lithium-derived surface as the q-0245 tick bundle above, only
         // broader (alloc / collections / entity / world categories). It was
         // transcribed as UNVERIFIED transcriptions; under the

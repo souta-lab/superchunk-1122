@@ -159,7 +159,7 @@ tasks.named<Jar>("jar") {
         attributes(
             "FMLCorePluginContainsFMLMod" to "true",
             "ForceLoadAsMod" to "true",
-            "MixinConfigs" to "mixins.superchunk.json,mixins.superchunk.lithium-upstream.json",
+            "MixinConfigs" to "mixins.superchunk.json,mixins.superchunk.lithium.json",
             "SuperChunk-License" to "LGPL-3.0-only",
             "SuperChunk-Upstream" to "TheProKnightGamer/SuperChunk@bad6b42"
         )
