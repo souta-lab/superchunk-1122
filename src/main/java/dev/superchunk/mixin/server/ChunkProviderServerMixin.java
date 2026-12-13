@@ -445,6 +445,16 @@ public abstract class ChunkProviderServerMixin {
             if (!chunk.isPopulated()) {
                 chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
             }
+        } catch (RuntimeException | Error e) {
+            // pop254 §6 #2: a failed populate must not leave a permanently
+            // undecorated chunk in loadedChunks (later provideChunk calls
+            // would return it as-is with no retry). Evict only if the map
+            // still points at this exact chunk object, then propagate.
+            long key = TerrainPrefetchPool.key(chunk.x, chunk.z);
+            if (this.loadedChunks.get(key) == chunk) {
+                this.loadedChunks.remove(key);
+            }
+            throw e;
         } finally {
             OverworldGpuTerrain.setGenLockHeld(false);
             lock.unlock();

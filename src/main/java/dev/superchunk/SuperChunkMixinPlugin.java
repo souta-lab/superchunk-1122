@@ -135,14 +135,20 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.server."))) {
+                || mixinClassName.contains(".mixin.server.")
+                || mixinClassName.contains(".mixin.threading."))) {
             return false;
         }
         if (this.hasExternalLightingMod
                 && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
             return false;
         }
-        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
+        if (this.hasUniversalTweaks && (mixinClassName.contains(".mixin.chunkio.")
+                || mixinClassName.contains(".mixin.threading."))) {
+            // pop254 §6 #3: the AsyncCatcher mixins live in .mixin.threading.
+            // (incl. AnvilChunkLoaderAsyncCatcherMixin, same target class as
+            // the chunkio stand-down) and previously matched no stand-down
+            // condition at all. Compat wins: stand down.
             return false;
         }
         if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {

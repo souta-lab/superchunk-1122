@@ -8,7 +8,7 @@ import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeDecorator;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
-import net.minecraft.world.gen.feature.WorldGenMinable;
+import net.minecraft.world.gen.feature.WorldGenerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
@@ -51,37 +51,37 @@ public abstract class BiomeDecoratorDecorationStepCacheMixin {
     protected ChunkGeneratorSettings chunkProviderSettings;
 
     @Shadow
-    protected WorldGenMinable dirtGen;
+    protected WorldGenerator dirtGen;
 
     @Shadow
-    protected WorldGenMinable gravelOreGen;
+    protected WorldGenerator gravelOreGen;
 
     @Shadow
-    protected WorldGenMinable graniteGen;
+    protected WorldGenerator graniteGen;
 
     @Shadow
-    protected WorldGenMinable dioriteGen;
+    protected WorldGenerator dioriteGen;
 
     @Shadow
-    protected WorldGenMinable andesiteGen;
+    protected WorldGenerator andesiteGen;
 
     @Shadow
-    protected WorldGenMinable coalGen;
+    protected WorldGenerator coalGen;
 
     @Shadow
-    protected WorldGenMinable ironGen;
+    protected WorldGenerator ironGen;
 
     @Shadow
-    protected WorldGenMinable goldGen;
+    protected WorldGenerator goldGen;
 
     @Shadow
-    protected WorldGenMinable redstoneGen;
+    protected WorldGenerator redstoneGen;
 
     @Shadow
-    protected WorldGenMinable diamondGen;
+    protected WorldGenerator diamondGen;
 
     @Shadow
-    protected WorldGenMinable lapisGen;
+    protected WorldGenerator lapisGen;
 
     @Shadow
     protected abstract void genDecorations(Biome biomeIn, World worldIn, Random random);
