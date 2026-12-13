@@ -14,6 +14,10 @@ public final class VkKernelSource {
     public static final String NOISE_RESOURCE = "assets/superchunk/kernels/mc1122_noise.glsl";
     public static final String HEIGHTMAP_RESOURCE = "assets/superchunk/kernels/mc1122_overworld_heightmap.glsl";
     public static final String BLOCKS_RESOURCE = "assets/superchunk/kernels/mc1122_overworld_blocks.glsl";
+    public static final String NETHER_END_HEIGHTMAP_RESOURCE =
+            "assets/superchunk/kernels/mc1122_nether_end_heightmap.glsl";
+    public static final String NETHER_END_BLOCKS_RESOURCE =
+            "assets/superchunk/kernels/mc1122_nether_end_blocks.glsl";
 
     private VkKernelSource() {
     }
@@ -26,6 +30,16 @@ public final class VkKernelSource {
     /** Blocks program source: self-contained (own #version, no noise helpers). */
     public static String loadBlocksProgramSource() {
         return readResource(BLOCKS_RESOURCE);
+    }
+
+    /** Nether/End heightmap program source: shared noise chunk + nether/end main. */
+    public static String loadNetherEndHeightmapProgramSource() {
+        return readResource(NOISE_RESOURCE) + "\n" + readResource(NETHER_END_HEIGHTMAP_RESOURCE);
+    }
+
+    /** Nether/End blocks program source: self-contained (own #version, no noise helpers). */
+    public static String loadNetherEndBlocksProgramSource() {
+        return readResource(NETHER_END_BLOCKS_RESOURCE);
     }
 
     public static String readResource(String resourcePath) {
