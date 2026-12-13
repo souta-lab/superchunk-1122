@@ -291,6 +291,18 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                         || mixinClassName.contains(".mixin.lithium.collisions."))) {
             return false;
         }
+        // q-superchunk-port-0260: the q-0246 upstream Lithium bundle
+        // (dev.superchunk.lithium.upstream.mixin.*, registered by
+        // mixins.superchunk.lithium-upstream.json) is the same
+        // Lithium-derived surface as the q-0245 tick bundle above, only
+        // broader (alloc / collections / entity / world categories). It was
+        // transcribed as UNVERIFIED transcriptions; under the
+        // absolute-compat rule the whole bundle stands down when LoliASM is
+        // present, until the per-file overlap map (q-0263 follow-up) lands.
+        if (this.hasLoliASM
+                && mixinClassName.startsWith("dev.superchunk.lithium.upstream.mixin.")) {
+            return false;
+        }
         if (this.hasUniversalTweaks && (mixinClassName.contains(".mixin.chunkio.")
                 || mixinClassName.contains(".mixin.threading."))) {
             // pop254 §6 #3: the AsyncCatcher mixins live in .mixin.threading.

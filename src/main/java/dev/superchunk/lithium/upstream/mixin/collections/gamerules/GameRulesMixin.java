@@ -17,6 +17,16 @@ import java.util.Map;
 // Object2ObjectOpenHashMap へ置換する。Map 引数コンストラクタは存在しない。
 // GameRules.Value は package-private のため、シャドウは raw 型で受ける
 // (フィールドのディスクリプタは Ljava/util/Map; で同じである)。
+//
+// NOT REGISTERED (q-0260): the premise above is wrong at the bytecode level.
+// The 1.12.2 field descriptor is Ljava/util/TreeMap; (not Map), so this
+// @Shadow does not resolve (AP: "Cannot find target for @Shadow field"),
+// no refmap entry is generated, and the mixin would fail to apply in a
+// production (SRG) environment. Typing the shadow as TreeMap is not a fix
+// either: vanilla bytecode reads the field as TreeMap, so storing an
+// Object2ObjectOpenHashMap there would break every vanilla access.
+// Registering this mixin needs the swap approach rethought; left
+// unregistered until then.
 @Mixin(GameRules.class)
 public class GameRulesMixin {
     @Mutable
