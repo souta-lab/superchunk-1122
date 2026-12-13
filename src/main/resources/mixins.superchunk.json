@@ -16,7 +16,9 @@
     "worldgen.NoiseGeneratorOctavesMixin",
     "chunkio.RegionFileMixin",
     "lithium.WalkNodeProcessorMixin",
-    "lithium.BlockCollisionShapeMixin"
+    "lithium.BlockCollisionShapeMixin",
+    "dist.MixinPlayerChunkMapPredictiveGen",
+    "dev.superchunk.com.ishland.c2me.opts.scheduling.mixin.ordering.player_move.MixinServerPlayNetworkHandler"
   ],
   "client": [],
   "server": []

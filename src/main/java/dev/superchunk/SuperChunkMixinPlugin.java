@@ -6,7 +6,11 @@ import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 
 /**
@@ -75,6 +79,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private boolean hasUniversalTweaks;
     private boolean hasOpenTerrainGenerator;
     private boolean hasLoliASM;
+    private boolean distEnabled = true;
+    private boolean distPlayerMoveEnabled = true;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -124,6 +130,56 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasOpenTerrainGenerator) {
             LOGGER.info("Detected OpenTerrainGenerator; standing down SuperChunk worldgen mixins.");
         }
+        // Distribution (delivery) features, transcribed from upstream SuperChunk's
+        // player.predictiveGen cluster (dist.* keys here). Upstream gates the predictive
+        // hooks on the PredictiveGen.ENABLED static-final read from its Properties-backed
+        // config at boot; mixin-plugin time here runs before SuperChunkMod.preInit loads
+        // the file-backed SuperChunkConfig (which carries dist.*), so the gate reads
+        // superchunk.properties directly when it exists. System properties
+        // superchunk.dist.enabled / superchunk.dist.playerMoveOrdering override the file.
+        // Unreadable/missing file -> upstream defaults (both ON). The runtime hooks
+        // additionally re-check PredictiveGen.ENABLED per tick (post-preInit snapshot).
+        Properties distProps = readDistPropertiesQuietly();
+        this.distEnabled = parseDistFlag(distProps, "dist.predictiveGen",
+                "superchunk.dist.enabled", true);
+        this.distPlayerMoveEnabled = this.distEnabled && parseDistFlag(distProps,
+                "dist.playerMoveOrdering", "superchunk.dist.playerMoveOrdering", true);
+        if (!this.distEnabled || !this.distPlayerMoveEnabled) {
+            LOGGER.info("dist.* disabled in superchunk.properties/system property; standing down "
+                    + "predictive-gen mixins (predictiveGen={} playerMoveOrdering={}).",
+                    this.distEnabled, this.distPlayerMoveEnabled);
+        }
+        // Upstream calls PredictiveGen.logBootLine() here. PORT-NOTE: that snapshot is only
+        // file-backed after preInit in this tree, so the boot line is emitted by
+        // MixinPlayerChunkMapPredictiveGen on its first tick instead (see PredictiveGen).
+    }
+
+    private static Properties readDistPropertiesQuietly() {
+        Properties props = new Properties();
+        try {
+            File configDir = net.minecraftforge.fml.common.Loader.instance().getConfigDir();
+            File file = new File(configDir, "superchunk.properties");
+            if (file.isFile()) {
+                try (InputStream in = new FileInputStream(file)) {
+                    props.load(in);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Early/unusual launch paths (tests, dedicated loaders): defaults apply.
+        }
+        return props;
+    }
+
+    private static boolean parseDistFlag(Properties props, String key, String systemProperty, boolean fallback) {
+        String sys = System.getProperty(systemProperty);
+        if (sys != null && !sys.trim().isEmpty()) {
+            return Boolean.parseBoolean(sys.trim());
+        }
+        String raw = props.getProperty(key);
+        if (raw == null || raw.trim().isEmpty()) {
+            return fallback;
+        }
+        return Boolean.parseBoolean(raw.trim());
     }
 
     @Override
@@ -135,7 +191,19 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.server."))) {
+                || mixinClassName.contains(".mixin.server.")
+                || mixinClassName.contains(".mixin.dist."))) {
+            return false;
+        }
+        // dist.* (predictive generation + player-move ordering): config gate above.
+        // The predictive hook is @Inject-only (no @Overwrite), so VintageFix / LoliASM /
+        // UniversalTweaks / StellarCore / Pulsar / Alfheim need no presence stand-down;
+        // the dist.* toggles are the stand-down switch for this group.
+        if (mixinClassName.contains(".mixin.dist.") && !this.distEnabled) {
+            return false;
+        }
+        if (mixinClassName.contains(".opts.scheduling.mixin.ordering.player_move.")
+                && !this.distPlayerMoveEnabled) {
             return false;
         }
         if (this.hasExternalLightingMod

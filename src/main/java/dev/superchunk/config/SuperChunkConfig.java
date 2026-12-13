@@ -30,8 +30,31 @@ public record SuperChunkConfig(
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
         boolean lithiumShapes,
-        GpuConfig gpuConfig
+        GpuConfig gpuConfig,
+        DistConfig distConfig
 ) {
+    /**
+     * Distribution (delivery) features ported from upstream SuperChunk:
+     * predictive generation ahead of fast-moving players (upstream
+     * {@code player.predictiveGen}) and player-move ordering. Keys are
+     * {@code dist.*} in this tree (upstream {@code player.predictiveGen.*}).
+     */
+    public record DistConfig(
+            boolean predictiveGenEnabled,
+            double lookaheadSeconds,
+            int maxPredictedChunks,
+            double minSpeedBps,
+            int maxConcurrentPredictedLoads,
+            int corridorWidthChunks,
+            int recomputeIntervalTicks,
+            double hitWindowSeconds,
+            boolean logMetrics,
+            boolean playerMoveOrderingEnabled
+    ) {
+        public static DistConfig defaults() {
+            return new DistConfig(true, 4.0, 64, 8.0, 8, 5, 10, 10.0, false, true);
+        }
+    }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
     /**
@@ -180,7 +203,8 @@ public record SuperChunkConfig(
                 true,
                 // q-superchunk-port-0241: Lithium shapes (collision box cache).
                 true,
-                GpuConfig.defaults()
+                GpuConfig.defaults(),
+                DistConfig.defaults()
         );
     }
 
@@ -495,9 +519,23 @@ public record SuperChunkConfig(
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
+
+        // dist.* (distribution): predictive generation, upstream player.predictiveGen.*
+        boolean distPredicted = parseBool(props, "dist.predictiveGen", def.distConfig().predictiveGenEnabled());
+        double distLookahead = parseDouble(props, "dist.predictiveGen.lookaheadSeconds", def.distConfig().lookaheadSeconds(), 0.5, 30.0);
+        int distMaxPredicted = parseInt(props, "dist.predictiveGen.maxPredictedChunks", def.distConfig().maxPredictedChunks(), 1, 1024);
+        double distMinSpeed = parseDouble(props, "dist.predictiveGen.minSpeedBps", def.distConfig().minSpeedBps(), 0.5, 500.0);
+        int distMaxConcurrent = parseInt(props, "dist.predictiveGen.maxConcurrentPredictedLoads", def.distConfig().maxConcurrentPredictedLoads(), 1, 256);
+        int distCorridorWidth = parseInt(props, "dist.predictiveGen.corridorWidthChunks", def.distConfig().corridorWidthChunks(), 1, 15);
+        int distRecompute = parseInt(props, "dist.predictiveGen.recomputeIntervalTicks", def.distConfig().recomputeIntervalTicks(), 1, 100);
+        double distHitWindow = parseDouble(props, "dist.predictiveGen.hitWindowSeconds", def.distConfig().hitWindowSeconds(), 1.0, 120.0);
+        boolean distLogMetrics = parseBool(props, "dist.predictiveGen.logMetrics", def.distConfig().logMetrics());
+        boolean distPlayerMove = parseBool(props, "dist.playerMoveOrdering", def.distConfig().playerMoveOrderingEnabled());
+        DistConfig dist = new DistConfig(distPredicted, distLookahead, distMaxPredicted, distMinSpeed,
+                distMaxConcurrent, distCorridorWidth, distRecompute, distHitWindow, distLogMetrics, distPlayerMove);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius,
-                lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu);
+                lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu, dist);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -569,6 +607,22 @@ public record SuperChunkConfig(
                 # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
+
+                # Distribution (delivery): predictive generation ahead of
+                # fast-moving players (upstream player.predictiveGen.*).
+                # Corridor chunks are loaded via ChunkProviderServer.provideChunk
+                # (1.12.2 has no notickvd/FlowSched ticket pipeline).
+                dist.predictiveGen=%s
+                dist.predictiveGen.lookaheadSeconds=%s
+                dist.predictiveGen.maxPredictedChunks=%d
+                dist.predictiveGen.minSpeedBps=%s
+                dist.predictiveGen.maxConcurrentPredictedLoads=%d
+                dist.predictiveGen.corridorWidthChunks=%d
+                dist.predictiveGen.recomputeIntervalTicks=%d
+                dist.predictiveGen.hitWindowSeconds=%s
+                dist.predictiveGen.logMetrics=%s
+                # Player-move ordering hook (upstream player_move mixin).
+                dist.playerMoveOrdering=%s
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
@@ -589,7 +643,17 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().batchWindowMicros(),
                 cfg.gpuConfig().coalesceThreshold(),
                 cfg.gpuConfig().coalesceDwellMs(),
-                cfg.gpuConfig().coalesceCap()
+                cfg.gpuConfig().coalesceCap(),
+                cfg.distConfig().predictiveGenEnabled(),
+                cfg.distConfig().lookaheadSeconds(),
+                cfg.distConfig().maxPredictedChunks(),
+                cfg.distConfig().minSpeedBps(),
+                cfg.distConfig().maxConcurrentPredictedLoads(),
+                cfg.distConfig().corridorWidthChunks(),
+                cfg.distConfig().recomputeIntervalTicks(),
+                cfg.distConfig().hitWindowSeconds(),
+                cfg.distConfig().logMetrics(),
+                cfg.distConfig().playerMoveOrderingEnabled()
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);
@@ -602,6 +666,22 @@ public record SuperChunkConfig(
             return def;
         }
         return Boolean.parseBoolean(raw.trim());
+    }
+
+    private static double parseDouble(Properties props, String key, double def, double min, double max) {
+        String raw = props.getProperty(key);
+        if (raw == null || raw.isBlank()) {
+            return def;
+        }
+        try {
+            double parsed = Double.parseDouble(raw.trim());
+            if (Double.isNaN(parsed)) {
+                return def;
+            }
+            return Math.max(min, Math.min(max, parsed));
+        } catch (NumberFormatException ignored) {
+            return def;
+        }
     }
 
     private static int parseInt(Properties props, String key, int def, int min, int max) {
