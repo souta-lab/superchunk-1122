@@ -1,5 +1,0 @@
-// DETACHED (q-0246 adaptation): 1.21 Palette internal representation absent in 1.12.2. Original code preserved in git commit 101c1eb.
-package dev.superchunk.lithium.upstream.common.world.chunk;
-
-public class LithiumHashPalette<T> {
-}

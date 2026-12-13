@@ -4,11 +4,11 @@ package dev.superchunk.lithium.hopper;
 // 1.12.2 mapping: CompoundContainer -> InventoryLargeChest(String, ILockableContainer, ILockableContainer);
 // Container -> IInventory; Direction -> EnumFacing. fastutil ReferenceOpenHashSet is not bundled with 1.12.2,
 // replaced by an identity set (Collections.newSetFromMap(new IdentityHashMap<>())). The ctor passes name "".
-import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeEmitter;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeListener;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
+import dev.superchunk.lithium.api.inventory.LithiumInventory;
+import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeEmitter;
+import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeListener;
+import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
+import dev.superchunk.lithium.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
 import dev.superchunk.mixin.lithium.hopper.CompoundContainerAccessor;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.inventory.InventoryLargeChest;

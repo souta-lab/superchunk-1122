@@ -169,7 +169,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             return false;
         }
         // q-superchunk-port-0260: the q-0246 upstream Lithium bundle
-        // (dev.superchunk.lithium.upstream.mixin.*, registered by
+        // (dev.superchunk.lithium.mixin.*, registered by
         // mixins.superchunk.lithium-upstream.json) is the same
         // Lithium-derived surface as the q-0245 tick bundle above, only
         // broader (alloc / collections / entity / world categories). It was
@@ -177,7 +177,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // absolute-compat rule the whole bundle stands down when LoliASM is
         // present, until the per-file overlap map (q-0263 follow-up) lands.
         if (this.hasLoliASM
-                && mixinClassName.startsWith("dev.superchunk.lithium.upstream.mixin.")) {
+                && mixinClassName.startsWith("dev.superchunk.lithium.mixin.")) {
             return false;
         }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {

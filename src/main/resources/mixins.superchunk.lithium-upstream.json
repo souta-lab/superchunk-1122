@@ -1,6 +1,6 @@
 {
   "required": true,
-  "package": "dev.superchunk.lithium.upstream.mixin",
+  "package": "dev.superchunk.lithium.mixin",
   "compatibilityLevel": "JAVA_8",
   "refmap": "mixins.superchunk.refmap.json",
   "plugin": "dev.superchunk.SuperChunkMixinPlugin",

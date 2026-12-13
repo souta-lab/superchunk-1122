@@ -1,0 +1,6 @@
+// DETACHED (q-0246 adaptation): WorldServer has no entityManager/PersistentEntitySectionManager in 1.12.2
+// Original 1.21 code preserved in git commit 101c1eb; not deleted.
+package dev.superchunk.lithium.mixin.util.entity_movement_tracking;
+
+public interface ServerLevelAccessor {
+}
