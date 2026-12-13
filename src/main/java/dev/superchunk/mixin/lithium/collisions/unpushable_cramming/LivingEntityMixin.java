@@ -53,7 +53,7 @@ public abstract class LivingEntityMixin extends Entity {
         if (predicate == Predicates.alwaysFalse()) {
             return Collections.emptyList();
         }
-        if (predicate instanceof EntitySelectorMixin.PushablePredicate) {
+        if (predicate instanceof dev.superchunk.lithium.collisions.PushablePredicate) {
             // upstream: WorldHelper.getPushableEntities(world, EntitySectionStorage, except, box, predicate)
             // 1.12.2: no EntitySectionStorage; fall through to the vanilla
             // Chunk#entityLists-backed query below. TODO(verify)

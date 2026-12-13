@@ -2,6 +2,7 @@
 package dev.superchunk.mixin.lithium.collisions.unpushable_cramming;
 
 import com.google.common.base.Predicate;
+import dev.superchunk.lithium.collisions.PushablePredicate;
 import net.minecraft.util.EntitySelectors;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -29,21 +30,9 @@ import javax.annotation.Nullable;
 @Mixin(EntitySelectors.class)
 public abstract class EntitySelectorMixin {
 
-    /** Marker wrapper standing in for upstream EntityPushablePredicate. */
-    public static class PushablePredicate<T> implements Predicate<T> {
-        private final Predicate<T> first;
-        private final Predicate<? super T> second;
-
-        public PushablePredicate(Predicate<T> first, Predicate<? super T> second) {
-            this.first = first;
-            this.second = second;
-        }
-
-        @Override
-        public boolean apply(@Nullable T t) {
-            return this.first.apply(t) && this.second.apply(t);
-        }
-    }
+    // The PushablePredicate marker lives in dev.superchunk.lithium.collisions
+    // (integration, 2026-12-13): nested types of mixin classes are not
+    // loadable as regular classes at runtime.
 
     @Redirect(
             method = "getTeamCollisionPredicate",
