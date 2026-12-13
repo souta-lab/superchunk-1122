@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.tracking.entity;
 
-import dev.superchunk.lithium.upstream.common.tracking.entity.MovementTrackerHelper;
+import dev.superchunk.lithium.common.tracking.entity.MovementTrackerHelper;
 import net.minecraft.entity.Entity;
 import net.minecraft.world.World;
 

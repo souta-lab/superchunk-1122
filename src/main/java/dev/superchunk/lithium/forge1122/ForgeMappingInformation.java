@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.forge1122;
 
-import dev.superchunk.lithium.upstream.common.services.PlatformMappingInformation;
+import dev.superchunk.lithium.common.services.PlatformMappingInformation;
 import net.minecraft.launchwrapper.Launch;
 
 import java.lang.reflect.Method;

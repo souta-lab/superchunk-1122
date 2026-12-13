@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.forge1122;
 
-import dev.superchunk.lithium.upstream.common.services.PlatformModCompat;
+import dev.superchunk.lithium.common.services.PlatformModCompat;
 import net.minecraft.block.BlockHopper;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.tileentity.TileEntity;

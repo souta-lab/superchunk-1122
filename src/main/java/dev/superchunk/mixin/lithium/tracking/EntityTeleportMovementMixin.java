@@ -2,7 +2,7 @@ package dev.superchunk.mixin.lithium.tracking;
 
 import dev.superchunk.lithium.tracking.entity.EntityMovementChangeLog;
 import dev.superchunk.lithium.tracking.entity.EntityTrackingSupport;
-import dev.superchunk.lithium.upstream.common.tracking.entity.MovementTrackerHelper;
+import dev.superchunk.lithium.common.tracking.entity.MovementTrackerHelper;
 import net.minecraft.entity.Entity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;

@@ -1,0 +1,66 @@
+package dev.superchunk.lithium.common.world.chunk;
+
+import dev.superchunk.lithium.common.tracking.block.ChunkSectionChangeCallback;
+import net.minecraft.world.WorldServer;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.world.chunk.Chunk;
+
+import java.util.ArrayList;
+import java.util.function.BiConsumer;
+
+public class ChunkStatusTracker {
+
+    //Add other callback types in the future when needed
+    private static final ArrayList<BiConsumer<WorldServer, ChunkPos>> UNLOAD_CALLBACKS;
+    private static final ArrayList<BiConsumer<WorldServer, Chunk>> LOAD_CALLBACKS;
+
+    static {
+        UNLOAD_CALLBACKS = new ArrayList<>();
+        LOAD_CALLBACKS = new ArrayList<>();
+        ChunkSectionChangeCallback.init();
+        //Chunk.init() //We don't need to directly add the callbacks from LevelChunkMixin here, because
+        // Chunk will always be loaded before the first chunk becomes loaded. Thus, we don't need to synchronize
+        // the read access on the static fields here.
+    }
+
+    /**
+     * Callback will be invoked a bit before the chunk is set to be accessible via the chunk map.
+     * NOTE: There might be duplicate invocations
+     * @param callback Callback that receives the level and the chunk as argument.
+     */
+    public static void registerLoadCallback(BiConsumer<WorldServer, Chunk> callback) {
+        synchronized (LOAD_CALLBACKS) {
+            LOAD_CALLBACKS.add(callback);
+        }
+    }
+
+    /**
+     * Callback will be invoked immediately after the chunk is set to be inaccessible via the chunk map.
+     *
+     * @param callback Callback that receives the level and the chunk position as argument. The chunk itself is inaccessible now.
+     */
+    public static void registerUnloadCallback(BiConsumer<WorldServer, ChunkPos> callback) {
+        synchronized (UNLOAD_CALLBACKS) {
+            UNLOAD_CALLBACKS.add(callback);
+        }
+    }
+
+    public static void onChunkAccessible(WorldServer serverLevel, Chunk levelChunk) {
+        // 1.12.2 adaptation (q-0263): the wrong-thread assertion used Level.thread and
+        // SkeinCompat.isChunkTaskOwner; neither exists in this 1.12.2 port (LevelAccessor is
+        // DETACHED empty, Skein was never ported), so the assertion is dropped. The callback
+        // dispatch itself is unchanged.
+
+        for (int i = 0; i < LOAD_CALLBACKS.size(); i++) {
+            LOAD_CALLBACKS.get(i).accept(serverLevel, levelChunk);
+        }
+    }
+
+    public static void onChunkInaccessible(WorldServer serverLevel, ChunkPos pos) {
+        // (see onChunkAccessible for the dropped thread assertion)
+
+        for (int i = 0; i < UNLOAD_CALLBACKS.size(); i++) {
+            UNLOAD_CALLBACKS.get(i).accept(serverLevel, pos);
+        }
+    }
+}

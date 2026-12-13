@@ -1,7 +1,7 @@
 package dev.superchunk.lithium.forge1122;
 
-import dev.superchunk.lithium.upstream.common.config.Option;
-import dev.superchunk.lithium.upstream.common.services.PlatformMixinOverrides;
+import dev.superchunk.lithium.common.config.Option;
+import dev.superchunk.lithium.common.services.PlatformMixinOverrides;
 
 import java.util.Collections;
 import java.util.List;

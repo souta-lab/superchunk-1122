@@ -2,7 +2,7 @@
 // NO 1.12.2 EQUIVALENT: ChestBoat does not exist in 1.12.2 (no chest boat; EntityBoat has no inventory, rideTick/EntityInLevelCallback movement tracking absent). File kept for completeness, must not be registered as a functional mixin.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker;
+import dev.superchunk.lithium.common.tracking.entity.ToggleableMovementTracker;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityMinecart;
 import net.minecraft.util.math.Vec3d;

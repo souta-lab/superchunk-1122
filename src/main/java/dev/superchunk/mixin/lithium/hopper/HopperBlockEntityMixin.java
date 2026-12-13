@@ -1,8 +1,8 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.upstream.api.inventory.LithiumCooldownReceivingInventory;
-import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
+import dev.superchunk.lithium.api.inventory.LithiumCooldownReceivingInventory;
+import dev.superchunk.lithium.api.inventory.LithiumInventory;
 // q-0263: SleepingBlockEntity resolves to this branch's adapted interface (dev.superchunk.lithium.blockentity),
 // not the 0246 branch's DETACHED empty stub (upstream.common.block.entity): the sleeping mixins implement
 // this branch's interface, so the instanceof checks below only work against it.
@@ -12,15 +12,15 @@ import dev.superchunk.lithium.blockentity.SleepingBlockEntity;
 // Sectioned*EntityMovementTracker is the adapted implementation in
 // dev.superchunk.lithium.tracking.entity (q-superchunk-port-0280; Chunk entity lists
 // stand in for the EntitySections 1.12.2 does not have).
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeListener;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
-import dev.superchunk.lithium.upstream.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
+import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeListener;
+import dev.superchunk.lithium.common.block.entity.inventory_change_tracking.InventoryChangeTracker;
+import dev.superchunk.lithium.common.block.entity.inventory_comparator_tracking.ComparatorTracker;
 import dev.superchunk.lithium.hopper.*;
-import dev.superchunk.lithium.upstream.common.services.PlatformModCompat;
+import dev.superchunk.lithium.common.services.PlatformModCompat;
 import dev.superchunk.lithium.tracking.entity.EntityTrackingSupport;
 import dev.superchunk.lithium.tracking.entity.SectionedInventoryEntityMovementTracker;
 import dev.superchunk.lithium.tracking.entity.SectionedItemEntityMovementTracker;
-import dev.superchunk.lithium.upstream.common.tracking.entity.SectionedEntityMovementListener;
+import dev.superchunk.lithium.common.tracking.entity.SectionedEntityMovementListener;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockHopper;
 import net.minecraft.block.state.IBlockState;

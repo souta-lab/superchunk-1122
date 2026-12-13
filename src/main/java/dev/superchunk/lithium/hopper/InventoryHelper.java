@@ -2,7 +2,7 @@
 package dev.superchunk.lithium.hopper;
 
 // TODO(verify): LithiumInventory is transcribed by the api/inventory category (assumed package below).
-import dev.superchunk.lithium.upstream.api.inventory.LithiumInventory;
+import dev.superchunk.lithium.api.inventory.LithiumInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.NonNullList;
 

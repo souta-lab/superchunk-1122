@@ -1,6 +1,6 @@
 package dev.superchunk.lithium.forge1122;
 
-import dev.superchunk.lithium.upstream.common.services.PlatformRuntimeInformation;
+import dev.superchunk.lithium.common.services.PlatformRuntimeInformation;
 import net.minecraft.launchwrapper.Launch;
 import net.minecraftforge.fml.common.Loader;
 

@@ -1,7 +1,7 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.blockentityticking.support_cache;
 
-import dev.superchunk.lithium.upstream.common.world.blockentity.SupportCache;
+import dev.superchunk.lithium.common.world.blockentity.SupportCache;
 import net.minecraft.tileentity.TileEntity;
 import net.minecraft.world.World;
 import org.spongepowered.asm.mixin.Mixin;

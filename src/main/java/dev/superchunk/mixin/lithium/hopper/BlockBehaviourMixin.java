@@ -10,7 +10,7 @@
 // HopperBlockMixin; this file is the non-portable general form.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.upstream.common.block.entity.ShapeUpdateHandlingBlockBehaviour;
+import dev.superchunk.lithium.common.block.entity.ShapeUpdateHandlingBlockBehaviour;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.EnumFacing;
