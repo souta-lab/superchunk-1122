@@ -1,0 +1,125 @@
+package dev.superchunk.command;
+
+import dev.superchunk.SuperChunkMod;
+import dev.superchunk.pregen.PregenMemoryGate;
+import net.minecraft.command.CommandBase;
+import net.minecraft.command.CommandException;
+import net.minecraft.command.ICommandSender;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.text.TextComponentString;
+
+import javax.annotation.Nullable;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+/**
+ * Transcribed from upstream SuperChunk
+ * src/main/java/dev/superchunk/com/ishland/c2me/server/utils/common/C2MECommands.java
+ * (q-superchunk-port-0248, 2026-12-13). Unverified transcription: not
+ * compile-checked or runtime-tested yet.
+ *
+ * <p>1.12.2 (Forge/Cleanroom) equivalent of upstream's {@code /c2me} Brigadier
+ * command. Upstream registered a {@code c2me} literal dispatcher tree
+ * (permission level 2, a dev-only {@code debug} branch, and a commented-out
+ * {@code notick} branch for a module not yet merged) via
+ * {@code MixinCommandManager} into {@code Commands.<init>}. None of that exists
+ * on 1.12.2: Brigadier is absent, so this is a {@link CommandBase} with manual
+ * string-split subcommand parsing, registered from
+ * {@code SuperChunkMod.onServerStarting} via
+ * {@code FMLServerStartingEvent.registerServerCommand}.
+ *
+ * <p>Subcommands:
+ * <ul>
+ *   <li>{@code /sc pregen} — PregenMemoryGate status (the Chunky-linked state
+ *       upstream surfaces only through the mixin; on 1.12.2 the gate reads the
+ *       heap directly, so no Chunky/task state is involved).</li>
+ *   <li>{@code /sc diag} — state summary receiver: gate status plus the loaded
+ *       SuperChunk config summary. Per-pool TerrainPrefetchPool counters are
+ *       not reachable from here (pools are per-ChunkProviderServer instances
+ *       held in a mixin-side map with no global accessor); that limitation is
+ *       reported rather than hidden.</li>
+ * </ul>
+ */
+public final class ScCommand extends CommandBase {
+
+    /** Subcommand names, for usage text and tab completion. */
+    private static final List<String> SUBCOMMANDS =
+            Collections.unmodifiableList(Arrays.asList("pregen", "diag"));
+
+    @Override
+    public String getName() {
+        return "sc";
+    }
+
+    @Override
+    public String getUsage(ICommandSender sender) {
+        return "/sc <pregen|diag>";
+    }
+
+    /** Upstream gated the whole tree behind permission level 2. */
+    @Override
+    public int getRequiredPermissionLevel() {
+        return 2;
+    }
+
+    @Override
+    public void execute(net.minecraft.server.MinecraftServer server, ICommandSender sender,
+                        String[] args) throws CommandException {
+        if (args.length == 0) {
+            send(sender, "Usage: /sc <pregen|diag>");
+            return;
+        }
+        String sub = args[0].toLowerCase();
+        if ("pregen".equals(sub)) {
+            send(sender, PregenMemoryGate.describeStatus());
+        } else if ("diag".equals(sub)) {
+            send(sender, PregenMemoryGate.describeStatus());
+            send(sender, describeConfig());
+            send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
+                    + "(pools are per-provider, mixin-owned; no global registry).");
+        } else {
+            send(sender, "Unknown subcommand '" + args[0] + "'. Usage: /sc <pregen|diag>");
+        }
+    }
+
+    @Override
+    public List<String> getTabCompletions(net.minecraft.server.MinecraftServer server,
+                                          ICommandSender sender, String[] args,
+                                          @Nullable BlockPos targetPos) {
+        List<String> out = new ArrayList<>();
+        if (args.length == 1) {
+            String prefix = args[0].toLowerCase();
+            for (String sub : SUBCOMMANDS) {
+                if (sub.startsWith(prefix)) {
+                    out.add(sub);
+                }
+            }
+        }
+        return out;
+    }
+
+    /** True for the listed subcommands at argument position 0 (Forge client sync). */
+    @Override
+    public boolean isUsernameIndex(String[] args, int index) {
+        return false;
+    }
+
+    private static String describeConfig() {
+        try {
+            return "config gpu.enabled=" + SuperChunkMod.config().gpuConfig().enabled()
+                    + " worldgenThreads=" + SuperChunkMod.config().worldgenThreads()
+                    + " prefetchEnabled=" + SuperChunkMod.config().prefetchEnabled()
+                    + " prefetchRadius=" + SuperChunkMod.config().prefetchRadius()
+                    + " asyncChunkIo=" + SuperChunkMod.config().asyncChunkIo()
+                    + " loggingVerbose=" + SuperChunkMod.config().loggingVerbose();
+        } catch (Throwable t) {
+            return "config=unavailable (" + t.getClass().getSimpleName() + ")";
+        }
+    }
+
+    private static void send(ICommandSender sender, String line) {
+        sender.sendMessage(new TextComponentString(line));
+    }
+}

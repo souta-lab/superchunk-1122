@@ -299,7 +299,8 @@ class SuperChunkConfigTest {
                 false, 64, 10,
                 false,
                 true, 256, 1024, 250, true, 8.0,
-                true, 8, true, true, false, 48);
+                true, 8, true, true, false, 48,
+                true, 64);
         SuperChunkConfig.writeDefaultFile(pinFile, pinCfg);
         String written = Files.readString(pinFile);
         assertTrue(written.contains("worldgen.threads=64\n"), written);
