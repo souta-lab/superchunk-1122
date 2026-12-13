@@ -1,6 +1,7 @@
 package dev.superchunk.worldgen;
 
 import com.google.common.base.Predicate;
+import dev.superchunk.lithium.FastMath;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
@@ -200,6 +201,11 @@ public final class MinableRuns {
 
     // ---- generation --------------------------------------------------------
 
+    private static final ThreadLocal<dev.superchunk.lithium.ObjectPool<ChunkCache>> CHUNK_CACHE_POOL =
+            ThreadLocal.withInitial(() -> new dev.superchunk.lithium.ObjectPool<>(4, ChunkCache::new));
+    private static final ThreadLocal<dev.superchunk.lithium.ObjectPool<BlockPos.MutableBlockPos>> MUTABLE_POS_POOL =
+            ThreadLocal.withInitial(() -> new dev.superchunk.lithium.ObjectPool<>(4, BlockPos.MutableBlockPos::new));
+
     /** Per-call chunk-column cache: a vein touches a handful of chunks. */
     private static final class ChunkCache {
         private Chunk last;
@@ -209,6 +215,12 @@ public final class MinableRuns {
         private final int[] xs = new int[9];
         private final int[] zs = new int[9];
         private int count;
+
+        void reset() {
+            this.last = null;
+            this.count = 0;
+            java.util.Arrays.fill(this.chunks, null);
+        }
 
         Chunk get(World world, int cx, int cz) {
             if (last != null && cx == lastX && cz == lastZ) {
@@ -249,15 +261,32 @@ public final class MinableRuns {
         Predicate<IBlockState> predicate = config.predicate();
 
         float f = rand.nextFloat() * (float) Math.PI;
-        double d0 = (double) ((float) (position.getX() + 8) + MathHelper.sin(f) * (float) numberOfBlocks / 8.0F);
-        double d1 = (double) ((float) (position.getX() + 8) - MathHelper.sin(f) * (float) numberOfBlocks / 8.0F);
-        double d2 = (double) ((float) (position.getZ() + 8) + MathHelper.cos(f) * (float) numberOfBlocks / 8.0F);
-        double d3 = (double) ((float) (position.getZ() + 8) - MathHelper.cos(f) * (float) numberOfBlocks / 8.0F);
+        double d0 = (double) ((float) (position.getX() + 8) + FastMath.sin(f) * (float) numberOfBlocks / 8.0F);
+        double d1 = (double) ((float) (position.getX() + 8) - FastMath.sin(f) * (float) numberOfBlocks / 8.0F);
+        double d2 = (double) ((float) (position.getZ() + 8) + FastMath.cos(f) * (float) numberOfBlocks / 8.0F);
+        double d3 = (double) ((float) (position.getZ() + 8) - FastMath.cos(f) * (float) numberOfBlocks / 8.0F);
         double d4 = (double) (position.getY() + rand.nextInt(3) - 2);
         double d5 = (double) (position.getY() + rand.nextInt(3) - 2);
 
-        ChunkCache cache = new ChunkCache();
-        BlockPos.MutableBlockPos mutable = new BlockPos.MutableBlockPos();
+        // q-superchunk-port-0241 (C2ME alloc/object pooling): the per-vein
+        // scratch objects come from a thread-local pool instead of being
+        // allocated per call. ChunkCache is reset before release; the
+        // mutable pos is fully overwritten by setPos on every use.
+        ChunkCache cache = CHUNK_CACHE_POOL.get().acquire();
+        BlockPos.MutableBlockPos mutable = MUTABLE_POS_POOL.get().acquire();
+        try {
+            return generatePooled(worldIn, rand, position, config, oreBlock, numberOfBlocks, predicate, d0, d1, d2, d3, d4, d5, cache, mutable);
+        } finally {
+            cache.reset();
+            CHUNK_CACHE_POOL.get().release(cache);
+            MUTABLE_POS_POOL.get().release(mutable);
+        }
+    }
+
+    private static boolean generatePooled(World worldIn, Random rand, BlockPos position, Config config,
+                                          IBlockState oreBlock, int numberOfBlocks, Predicate<IBlockState> predicate,
+                                          double d0, double d1, double d2, double d3, double d4, double d5,
+                                          ChunkCache cache, BlockPos.MutableBlockPos mutable) {
 
         for (int i = 0; i < numberOfBlocks; ++i) {
             float f1 = (float) i / (float) numberOfBlocks;
@@ -265,8 +294,10 @@ public final class MinableRuns {
             double d7 = d4 + (d5 - d4) * (double) f1;
             double d8 = d2 + (d3 - d2) * (double) f1;
             double d9 = rand.nextDouble() * (double) numberOfBlocks / 16.0D;
-            double d10 = (double) (MathHelper.sin((float) Math.PI * f1) + 1.0F) * d9 + 1.0D;
-            double d11 = (double) (MathHelper.sin((float) Math.PI * f1) + 1.0F) * d9 + 1.0D;
+            // q-superchunk-port-0241: the two vanilla statements evaluate the
+            // identical sine; FastMath is bit-identical to MathHelper's table.
+            double d10 = (double) (FastMath.sin((float) Math.PI * f1) + 1.0F) * d9 + 1.0D;
+            double d11 = d10;
             int j = MathHelper.floor(d6 - d10 / 2.0D);
             int k = MathHelper.floor(d7 - d11 / 2.0D);
             int l = MathHelper.floor(d8 - d10 / 2.0D);

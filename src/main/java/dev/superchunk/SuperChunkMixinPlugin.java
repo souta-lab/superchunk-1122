@@ -1,12 +1,18 @@
 package dev.superchunk;
 
+import dev.superchunk.config.FullSpeedLoading;
+import dev.superchunk.config.PlayerLatency;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 
 /**
@@ -75,6 +81,9 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private boolean hasUniversalTweaks;
     private boolean hasOpenTerrainGenerator;
     private boolean hasLoliASM;
+    private boolean distEnabled = true;
+    private boolean distPlayerMoveEnabled = true;
+    private boolean distPlayerIndexEnabled = true;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -124,6 +133,72 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasOpenTerrainGenerator) {
             LOGGER.info("Detected OpenTerrainGenerator; standing down SuperChunk worldgen mixins.");
         }
+        // Distribution (delivery) features, transcribed from upstream SuperChunk's
+        // player.predictiveGen cluster (dist.* keys here). Upstream gates the predictive
+        // hooks on the PredictiveGen.ENABLED static-final read from its Properties-backed
+        // config at boot; mixin-plugin time here runs before SuperChunkMod.preInit loads
+        // the file-backed SuperChunkConfig (which carries dist.*), so the gate reads
+        // superchunk.properties directly when it exists. System properties
+        // superchunk.dist.enabled / superchunk.dist.playerMoveOrdering override the file.
+        // Unreadable/missing file -> upstream defaults (both ON). The runtime hooks
+        // additionally re-check PredictiveGen.ENABLED per tick (post-preInit snapshot).
+        Properties distProps = readDistPropertiesQuietly();
+        this.distEnabled = parseDistFlag(distProps, "dist.predictiveGen",
+                "superchunk.dist.enabled", true);
+        this.distPlayerMoveEnabled = this.distEnabled && parseDistFlag(distProps,
+                "dist.playerMoveOrdering", "superchunk.dist.playerMoveOrdering", true);
+        if (!this.distEnabled || !this.distPlayerMoveEnabled) {
+            LOGGER.info("dist.* disabled in superchunk.properties/system property; standing down "
+                    + "predictive-gen mixins (predictiveGen={} playerMoveOrdering={}).",
+                    this.distEnabled, this.distPlayerMoveEnabled);
+        }
+        // Upstream calls PredictiveGen.logBootLine() here. PORT-NOTE: that snapshot is only
+        // file-backed after preInit in this tree, so the boot line is emitted by
+        // MixinPlayerChunkMapPredictiveGen on its first tick instead (see PredictiveGen).
+        // Distribution cluster (dist.*) boot lines, upstream-shaped: one line per enabled
+        // flag, only when ON (FullSpeedLoading/PlayerLatency.logBootLine self-guard).
+        try {
+            FullSpeedLoading.logBootLine();
+            PlayerLatency.logBootLine();
+        } catch (Throwable ignored) {
+            // Boot lines must never break mixin application.
+        }
+        // The VMP player index (dist.playerIndex), q-superchunk-port-0242: same
+        // early-properties gate as above; the system property
+        // superchunk.dist.playerIndex overrides the file. Default ON.
+        this.distPlayerIndexEnabled = parseDistFlag(distProps, "dist.playerIndex",
+                "superchunk.dist.playerIndex", true);
+        if (!this.distPlayerIndexEnabled) {
+            LOGGER.info("dist.playerIndex disabled in superchunk.properties/system property; standing down the VMP player index mixin.");
+        }
+    }
+
+    private static Properties readDistPropertiesQuietly() {
+        Properties props = new Properties();
+        try {
+            File configDir = net.minecraftforge.fml.common.Loader.instance().getConfigDir();
+            File file = new File(configDir, "superchunk.properties");
+            if (file.isFile()) {
+                try (InputStream in = new FileInputStream(file)) {
+                    props.load(in);
+                }
+            }
+        } catch (Throwable ignored) {
+            // Early/unusual launch paths (tests, dedicated loaders): defaults apply.
+        }
+        return props;
+    }
+
+    private static boolean parseDistFlag(Properties props, String key, String systemProperty, boolean fallback) {
+        String sys = System.getProperty(systemProperty);
+        if (sys != null && !sys.trim().isEmpty()) {
+            return Boolean.parseBoolean(sys.trim());
+        }
+        String raw = props.getProperty(key);
+        if (raw == null || raw.trim().isEmpty()) {
+            return fallback;
+        }
+        return Boolean.parseBoolean(raw.trim());
     }
 
     @Override
@@ -135,17 +210,71 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.server."))) {
+                || mixinClassName.contains(".mixin.server.")
+                || mixinClassName.contains(".mixin.dist."))) {
+            return false;
+        }
+        // dist.* (predictive generation + player-move ordering): config gate above.
+        // The predictive hook is @Inject-only (no @Overwrite), so VintageFix / LoliASM /
+        // UniversalTweaks / StellarCore / Pulsar / Alfheim need no presence stand-down;
+        // the dist.* toggles are the stand-down switch for this group.
+        if (mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapPredictiveGen") && !this.distEnabled) {
+            return false;
+        }
+        if (mixinClassName.contains(".opts.scheduling.mixin.ordering.player_move.")
+                && !this.distPlayerMoveEnabled) {
+            return false;
+        }
+        // Distribution cluster (dist.*): per-feature config gates. The mixins are all
+        // @Inject/@ModifyConstant (no @Overwrite), so the competing-mod stand-down below
+        // is belt-and-braces on top of the hooks' own checked no-ops: UniversalTweaks
+        // (chunk send/save tweaks) stands the whole dist group down, CubicChunks above
+        // does the same via its chunk-storage rule. Config reads never throw out of the
+        // gate (Throwable -> apply; the hooks self-disable on their static-final flags).
+        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.dist.")) {
+            return false;
+        }
+        if (mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed")
+                && !distToggle(() -> FullSpeedLoading.ENABLED)) {
+            return false;
+        }
+        if ((mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapLatencyMetrics")
+                || mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapEntryLatencyMetrics"))
+                && !distToggle(() -> PlayerLatency.LATENCY_METRICS)) {
+            return false;
+        }
+        if (mixinClassName.contains(".mixin.dist.clientlink.")
+                && !distToggle(() -> dev.superchunk.clientlink.ClientLinkConfig.ENABLED)) {
             return false;
         }
         if (this.hasExternalLightingMod
                 && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
             return false;
         }
+        // q-superchunk-port-0241: LoliASM's data-structure/bugfix surface is
+        // the closest neighbour of the new lithium low-risk bundle; per the
+        // brief's absolute-compat rule the bundle's only mixin category
+        // (shapes / collision boxes) stands down when LoliASM is present.
+        // The math/alloc/collections parts are internal wiring inside
+        // SuperChunk's own classes with no LoliASM target overlap
+        // (q-superchunk-port-0213 census) and are unaffected.
+        if (this.hasLoliASM
+                && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
+            return false;
+        }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
             return false;
         }
         if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
+            return false;
+        }
+        // q-superchunk-port-0242: the VMP player index hooks PlayerChunkMap,
+        // whose semantics CubicChunks replaces wholesale; it also stands
+        // down on its own dist.playerIndex toggle. Upstream kept this
+        // mixin behind OverwriteStandDown for the same reason: nothing else
+        // reads the index, so leaving it out is always safe.
+        if (mixinClassName.equals("dev.superchunk.com.ishland.vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage")
+                && (this.hasCubicChunks || !this.distPlayerIndexEnabled)) {
             return false;
         }
         return true;
@@ -166,6 +295,15 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void postApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+    }
+
+    /** dist.* config gate read: any trouble applying the mixin is worse than a no-op hook. */
+    private static boolean distToggle(java.util.function.BooleanSupplier flag) {
+        try {
+            return flag.getAsBoolean();
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     private static boolean isClassPresent(String className) {

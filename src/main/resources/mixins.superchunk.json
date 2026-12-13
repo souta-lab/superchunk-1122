@@ -15,7 +15,15 @@
     "server.ChunkProviderServerMixin",
     "worldgen.NoiseGeneratorOctavesMixin",
     "chunkio.RegionFileMixin",
-    "lithium.WalkNodeProcessorMixin"
+    "lithium.WalkNodeProcessorMixin",
+    "lithium.BlockCollisionShapeMixin",
+    "dist.MixinPlayerChunkMapPredictiveGen",
+    "dist.MixinPlayerChunkMapFullSpeed",
+    "dist.MixinPlayerChunkMapLatencyMetrics",
+    "dist.MixinPlayerChunkMapEntryLatencyMetrics",
+    "dist.clientlink.MixinEntityPlayerMPClientLink",
+    "dist.clientlink.MixinPlayerChunkMapEntryClientLink",
+    "dist.clientlink.MixinPlayerChunkMapClientLink"
   ],
   "client": [],
   "server": []

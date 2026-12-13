@@ -29,8 +29,49 @@ public record SuperChunkConfig(
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
-        GpuConfig gpuConfig
+        boolean lithiumShapes,
+        GpuConfig gpuConfig,
+        DistConfig distConfig,
+        // dist.* distribution cluster (FullSpeedLoading / PlayerLatencyMetrics /
+        // ClientLink, transcribed from upstream 1.21.1 player.*). The config-package
+        // classes (FullSpeedLoading, PlayerLatency, ClientLinkConfig) are the runtime
+        // view used by hook sites; these record fields are the parsed/file view and
+        // the default-file contents, kept in lockstep by fromProperties/writeDefaultFile.
+        boolean distFullSpeedLoading,
+        int distFullSpeedChunksPerTick,
+        int distFullSpeedMaxUnackedBatches,
+        boolean distLatencyMetrics,
+        boolean distClientLink,
+        int distClientLinkMaxChunksPerTick,
+        int distClientLinkMaxInFlightChunks,
+        int distClientLinkMaxInFlightMillis,
+        boolean distClientLinkCameraOrder,
+        double distClientLinkTickBudgetMillis
 ) {
+    /**
+     * Distribution (delivery) features ported from upstream SuperChunk:
+     * predictive generation ahead of fast-moving players (upstream
+     * {@code player.predictiveGen}) and player-move ordering. Keys are
+     * {@code dist.*} in this tree (upstream {@code player.predictiveGen.*}).
+     */
+    public record DistConfig(
+            boolean predictiveGenEnabled,
+            double lookaheadSeconds,
+            int maxPredictedChunks,
+            double minSpeedBps,
+            int maxConcurrentPredictedLoads,
+            int corridorWidthChunks,
+            int recomputeIntervalTicks,
+            double hitWindowSeconds,
+            boolean logMetrics,
+            boolean playerMoveOrderingEnabled,
+            // q-superchunk-port-0242: VMP area player index (dist.playerIndex).
+            boolean playerIndexEnabled
+    ) {
+        public static DistConfig defaults() {
+            return new DistConfig(true, 4.0, 64, 8.0, 8, 5, 10, 10.0, false, true, true);
+        }
+    }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
     /**
@@ -177,7 +218,15 @@ public record SuperChunkConfig(
                 // q-superchunk-port-0218: Lithium-original feature toggles.
                 true,
                 true,
-                GpuConfig.defaults()
+                // q-superchunk-port-0241: Lithium shapes (collision box cache).
+                true,
+                GpuConfig.defaults(),
+                DistConfig.defaults(),
+                // dist.* defaults == upstream defaults (FullSpeedLoading/PlayerLatency/
+                // ClientLinkConfig).
+                false, 64, 10,
+                false,
+                true, 256, 1024, 250, true, 8.0
         );
     }
 
@@ -467,7 +516,45 @@ public record SuperChunkConfig(
      * (q-superchunk-port-0108) resolves to the dynamic default; a plain
      * number is an explicit pin.
      */
+    /**
+     * Properties snapshot for the config-package runtime views (upstream:
+     * {@code SuperChunkConfig.get()}). Set by {@link #loadOrCreate} / {@link #fromProperties};
+     * lazily loaded from {@code superchunk.properties} in the Forge config dir when a hook
+     * class is first touched before preInit (mixin plugin apply time), so the dist.*
+     * static-final views see the real file. Never throws.
+     */
+    private static volatile Properties snapshot;
+
+    public static Properties getSnapshot() {
+        Properties s = snapshot;
+        if (s != null) {
+            return s;
+        }
+        synchronized (SuperChunkConfig.class) {
+            if (snapshot != null) {
+                return snapshot;
+            }
+            Properties loaded = new Properties();
+            try {
+                java.io.File dir = net.minecraftforge.fml.common.Loader.instance().getConfigDir();
+                java.nio.file.Path path = dir.toPath().resolve("superchunk.properties");
+                if (Files.exists(path)) {
+                    try (java.io.InputStream in = Files.newInputStream(path)) {
+                        loaded.load(in);
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Loader not ready yet: empty snapshot == all defaults.
+            }
+            snapshot = loaded;
+            return loaded;
+        }
+    }
+
     public static SuperChunkConfig fromProperties(Properties props) {
+        if (props != null) {
+            snapshot = props;
+        }
         SuperChunkConfig def = defaults();
         boolean verbose = parseBool(props, "logging.verbose", def.loggingVerbose());
         int threads = parseThreads(props, def.worldgenThreads());
@@ -479,6 +566,7 @@ public record SuperChunkConfig(
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
         boolean lithiumAiPathing = parseBool(props, "lithium.aiPathing", def.lithiumAiPathing());
+        boolean lithiumShapes = parseBool(props, "lithium.shapes", def.lithiumShapes());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -491,9 +579,37 @@ public record SuperChunkConfig(
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
+
+        // dist.* (distribution): predictive generation, upstream player.predictiveGen.*
+        boolean distPredicted = parseBool(props, "dist.predictiveGen", def.distConfig().predictiveGenEnabled());
+        double distLookahead = parseDouble(props, "dist.predictiveGen.lookaheadSeconds", def.distConfig().lookaheadSeconds(), 0.5, 30.0);
+        int distMaxPredicted = parseInt(props, "dist.predictiveGen.maxPredictedChunks", def.distConfig().maxPredictedChunks(), 1, 1024);
+        double distMinSpeed = parseDouble(props, "dist.predictiveGen.minSpeedBps", def.distConfig().minSpeedBps(), 0.5, 500.0);
+        int distMaxConcurrent = parseInt(props, "dist.predictiveGen.maxConcurrentPredictedLoads", def.distConfig().maxConcurrentPredictedLoads(), 1, 256);
+        int distCorridorWidth = parseInt(props, "dist.predictiveGen.corridorWidthChunks", def.distConfig().corridorWidthChunks(), 1, 15);
+        int distRecompute = parseInt(props, "dist.predictiveGen.recomputeIntervalTicks", def.distConfig().recomputeIntervalTicks(), 1, 100);
+        double distHitWindow = parseDouble(props, "dist.predictiveGen.hitWindowSeconds", def.distConfig().hitWindowSeconds(), 1.0, 120.0);
+        boolean distLogMetrics = parseBool(props, "dist.predictiveGen.logMetrics", def.distConfig().logMetrics());
+        boolean distPlayerMove = parseBool(props, "dist.playerMoveOrdering", def.distConfig().playerMoveOrderingEnabled());
+        boolean distPlayerIndex = parseBool(props, "dist.playerIndex", def.distConfig().playerIndexEnabled());
+        DistConfig dist = new DistConfig(distPredicted, distLookahead, distMaxPredicted, distMinSpeed,
+                distMaxConcurrent, distCorridorWidth, distRecompute, distHitWindow, distLogMetrics, distPlayerMove,
+                distPlayerIndex);
+        boolean distFullSpeed = parseBool(props, "dist.fullSpeedLoading", def.distFullSpeedLoading());
+        int distFullSpeedChunks = parseInt(props, "dist.fullSpeedLoading.chunksPerTick", def.distFullSpeedChunksPerTick(), 1, 512);
+        int distFullSpeedUnacked = parseInt(props, "dist.fullSpeedLoading.maxUnackedBatches", def.distFullSpeedMaxUnackedBatches(), 1, 1000);
+        boolean distLatency = parseBool(props, "dist.latencyMetrics", def.distLatencyMetrics());
+        boolean distClientLink = parseBool(props, "dist.clientLink", def.distClientLink());
+        int distClPerTick = parseInt(props, "dist.clientLink.maxChunksPerTick", def.distClientLinkMaxChunksPerTick(), 1, 2048);
+        int distClInFlight = parseInt(props, "dist.clientLink.maxInFlightChunks", def.distClientLinkMaxInFlightChunks(), 64, 16384);
+        int distClInFlightMs = parseInt(props, "dist.clientLink.maxInFlightMillis", def.distClientLinkMaxInFlightMillis(), 50, 30000);
+        boolean distClCamera = parseBool(props, "dist.clientLink.cameraOrder", def.distClientLinkCameraOrder());
+        double distClBudget = parseDouble(props, "dist.clientLink.tickBudgetMillis", def.distClientLinkTickBudgetMillis(), 0.0, 40.0);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius,
-                lithiumBlockStateFlags, lithiumAiPathing, gpu);
+                lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu, dist,
+                distFullSpeed, distFullSpeedChunks, distFullSpeedUnacked, distLatency,
+                distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -546,6 +662,7 @@ public record SuperChunkConfig(
                 # LoliASM already covers are not implemented (see PLAN 4.1).
                 lithium.blockStateFlags=%s
                 lithium.aiPathing=%s
+                lithium.shapes=%s
 
                 # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -564,6 +681,49 @@ public record SuperChunkConfig(
                 # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
+
+                # Distribution (delivery): predictive generation ahead of
+                # fast-moving players (upstream player.predictiveGen.*).
+                # Corridor chunks are loaded via ChunkProviderServer.provideChunk
+                # (1.12.2 has no notickvd/FlowSched ticket pipeline).
+                dist.predictiveGen=%s
+                dist.predictiveGen.lookaheadSeconds=%s
+                dist.predictiveGen.maxPredictedChunks=%d
+                dist.predictiveGen.minSpeedBps=%s
+                dist.predictiveGen.maxConcurrentPredictedLoads=%d
+                dist.predictiveGen.corridorWidthChunks=%d
+                dist.predictiveGen.recomputeIntervalTicks=%d
+                dist.predictiveGen.hitWindowSeconds=%s
+                dist.predictiveGen.logMetrics=%s
+                # Player-move ordering hook (upstream player_move mixin).
+                dist.playerMoveOrdering=%s
+                # VMP area player index (upstream VMP player watching).
+                dist.playerIndex=%s
+                # Distribution cluster (dist.*): transcribed from upstream 1.21.1
+                # player.fullSpeedLoading / player.latencyMetrics / player.clientLink.
+                # Full-speed chunk sending: pins PlayerChunkMap.tick per-tick caps
+                # (49 generate+send, 81 pending-send) instead of vanilla constants.
+                dist.fullSpeedLoading=%s
+                # Ranges clamped: chunksPerTick 1-512, maxUnackedBatches 1-1000.
+                dist.fullSpeedLoading.chunksPerTick=%d
+                dist.fullSpeedLoading.maxUnackedBatches=%d
+                # dist.playerLatency.sendAtChunkSending / .priorityBias exist upstream
+                # but have no 1.12.2 counterpart and are not written here (see
+                # config/PlayerLatency.java PORT-NOTE).
+                # Proof metrics: 1s [player-latency] log lines (log-only; needs
+                # logging.verbose=true, as upstream's LogQuieter gate).
+                dist.latencyMetrics=%s
+                # ClientLink: faster delivery for clients running the SuperChunk
+                # Client mod (in testing upstream). Clients that never hello are
+                # sent to exactly as before.
+                dist.clientLink=%s
+                # Ranges clamped: maxChunksPerTick 1-2048, maxInFlightChunks
+                # 64-16384, maxInFlightMillis 50-30000, tickBudgetMillis 0-40.
+                dist.clientLink.maxChunksPerTick=%d
+                dist.clientLink.maxInFlightChunks=%d
+                dist.clientLink.maxInFlightMillis=%d
+                dist.clientLink.cameraOrder=%s
+                dist.clientLink.tickBudgetMillis=%s
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
@@ -576,6 +736,7 @@ public record SuperChunkConfig(
                 cfg.prefetchRadius(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
+                cfg.lithiumShapes(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),
@@ -583,7 +744,28 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().batchWindowMicros(),
                 cfg.gpuConfig().coalesceThreshold(),
                 cfg.gpuConfig().coalesceDwellMs(),
-                cfg.gpuConfig().coalesceCap()
+                cfg.gpuConfig().coalesceCap(),
+                cfg.distConfig().predictiveGenEnabled(),
+                cfg.distConfig().lookaheadSeconds(),
+                cfg.distConfig().maxPredictedChunks(),
+                cfg.distConfig().minSpeedBps(),
+                cfg.distConfig().maxConcurrentPredictedLoads(),
+                cfg.distConfig().corridorWidthChunks(),
+                cfg.distConfig().recomputeIntervalTicks(),
+                cfg.distConfig().hitWindowSeconds(),
+                cfg.distConfig().logMetrics(),
+                cfg.distConfig().playerMoveOrderingEnabled(),
+                cfg.distConfig().playerIndexEnabled(),
+                cfg.distFullSpeedLoading(),
+                cfg.distFullSpeedChunksPerTick(),
+                cfg.distFullSpeedMaxUnackedBatches(),
+                cfg.distLatencyMetrics(),
+                cfg.distClientLink(),
+                cfg.distClientLinkMaxChunksPerTick(),
+                cfg.distClientLinkMaxInFlightChunks(),
+                cfg.distClientLinkMaxInFlightMillis(),
+                cfg.distClientLinkCameraOrder(),
+                Double.toString(cfg.distClientLinkTickBudgetMillis())
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);
@@ -596,6 +778,22 @@ public record SuperChunkConfig(
             return def;
         }
         return Boolean.parseBoolean(raw.trim());
+    }
+
+    private static double parseDouble(Properties props, String key, double def, double min, double max) {
+        String raw = props.getProperty(key);
+        if (raw == null || raw.isBlank()) {
+            return def;
+        }
+        try {
+            double parsed = Double.parseDouble(raw.trim());
+            if (Double.isNaN(parsed)) {
+                return def;
+            }
+            return Math.max(min, Math.min(max, parsed));
+        } catch (NumberFormatException ignored) {
+            return def;
+        }
     }
 
     private static int parseInt(Properties props, String key, int def, int min, int max) {
