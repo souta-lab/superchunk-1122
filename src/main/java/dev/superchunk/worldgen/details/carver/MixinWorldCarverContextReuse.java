@@ -1,3 +1,12 @@
+// DETACHED (2026-12-13, integration stage-3 runtime evidence): unregistered
+// from mixins.superchunk.worldgen-details.json. The wildcard NEW wrap's
+// handler signature is invalid against the real 1.12.2 MapGenCaves sites
+// (InvalidInjectionException at mixin apply, server crash during level
+// preparation; crash-2026-12-13_06.31.22-server.txt in the integrate run).
+// The 1.12.2 mechanism mapping was speculative (see the transcription notes
+// below, including the unresolved wrap overlap with
+// MixinWorldCarverEllipsoidScratch). Re-register only after the wrap is
+// re-targeted at verified per-site signatures and re-measured.
 package dev.superchunk.worldgen.details.carver;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
