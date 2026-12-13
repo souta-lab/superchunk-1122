@@ -1,1 +1,13 @@
-{"client":[],"compatibilityLevel":"JAVA_8","mixins":["com.ishland.c2me.opts.scheduling.mixin.ordering.player_move.MixinServerPlayNetworkHandler","com.ishland.vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage"],"package":"dev.superchunk","plugin":"dev.superchunk.SuperChunkMixinPlugin","refmap":"mixins.superchunk.refmap.json","required":true,"server":[]}
+{
+  "client": [],
+  "compatibilityLevel": "JAVA_8",
+  "mixins": [
+    "c2me.opts.scheduling.mixin.ordering.player_move.MixinServerPlayNetworkHandler",
+    "vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage"
+  ],
+  "package": "dev.superchunk.com.ishland",
+  "plugin": "dev.superchunk.SuperChunkMixinPlugin",
+  "refmap": "mixins.superchunk.refmap.json",
+  "required": true,
+  "server": []
+}
