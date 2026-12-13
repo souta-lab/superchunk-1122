@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "dev.superchunk.com.ishland.vmp.mixins.playerwatching",
+  "refmap": "mixins.superchunk.refmap.json",
+  "compatibilityLevel": "JAVA_8",
+  "plugin": "dev.superchunk.SuperChunkMixinPlugin",
+  "mixins": [
+    "MixinThreadedAnvilChunkStorage"
+  ],
+  "client": [],
+  "server": []
+}
