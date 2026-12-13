@@ -11,6 +11,8 @@ import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
 import dev.superchunk.pregen.PregenMemoryGate;
+import dev.superchunk.scheduler.PopulatePoolRegistry;
+import net.minecraft.world.WorldServer;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -27,10 +29,14 @@ import java.nio.file.Path;
 /**
  * SuperChunk 1.12.2 (Cleanroom) entry point.
  *
- * <p>Lighting is delegated to Pulsar (q-superchunk-port-0239, decided
- * 2026-12-13): SuperChunk ships no lighting engine of its own, and Pulsar
- * is a hard FML dependency ({@code required-after:pulsar}) — without
- * Pulsar installed, SuperChunk itself does not load.
+ * <p>Lighting is layered on top of Pulsar (q-superchunk-port-0239 as
+ * amended by q-superchunk-port-0262, decided 2026-12-13): Pulsar is the
+ * base lighting engine and a hard FML dependency
+ * ({@code required-after:pulsar}) — without Pulsar installed,
+ * SuperChunk itself does not load — and SuperChunk ships no propagation
+ * engine of its own. What it stacks on top of that base is feed- and
+ * query-side only (the primer-to-storage ChunkFastBuilder and the
+ * StateFlagCache-backed light hooks); see {@code SuperChunkMixinPlugin}.
  */
 @Mod(
         modid = SuperChunkMod.MOD_ID,
@@ -43,7 +49,7 @@ public final class SuperChunkMod {
 
     public static final String MOD_ID = "superchunk";
     public static final String MOD_NAME = "SuperChunk 1.12.2";
-    public static final String VERSION = "0.1.0-alpha.1";
+    public static final String VERSION = "0.1.0-alpha.2";
 
     public static final Logger LOGGER = LogManager.getLogger("SuperChunk");
 
@@ -78,7 +84,7 @@ public final class SuperChunkMod {
 
         // Pulsar is a hard dependency (required-after:pulsar), so it is
         // guaranteed to be loaded by the time preInit runs.
-        LOGGER.info("Pulsar detected; lighting is handled by Pulsar (SuperChunk ships no lighting engine).");
+        LOGGER.info("Pulsar detected; it is the base lighting engine and SuperChunk layers on top of it.");
 
         // PregenMemoryGate (q-superchunk-port-0248, transcribed from upstream's
         // Chunky mixin wiring): arm the heap-pressure gate and log one
@@ -148,10 +154,19 @@ public final class SuperChunkMod {
     public void onWorldUnload(WorldEvent.Unload event) {
         OverworldGpuTerrain.unload(event.getWorld());
         NetherEndGpuTerrain.unload(event.getWorld());
+        // pop254 §6 #5: the per-provider populate pool belongs to this
+        // world's lifetime; close it here instead of leaking its threads
+        // for the rest of the JVM run.
+        if (event.getWorld() instanceof WorldServer) {
+            PopulatePoolRegistry.closeFor(((WorldServer) event.getWorld()).getChunkProvider());
+        }
     }
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
+        // pop254 §6 #5: backstop for any populate pool whose world unload
+        // was not observed.
+        PopulatePoolRegistry.closeAll();
         OverworldGpuTerrain.shutdown();
         NetherEndGpuTerrain.shutdown();
         VkComputeBackend.shutdown();

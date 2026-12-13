@@ -28,7 +28,8 @@ import java.util.function.Predicate;
  *
  * <p>What is transcribed is the cache shape, adapted to the 1.12.2 decoration unit: for the
  * duration of one {@code populate(x, z)} (see
- * {@code ChunkGeneratorOverworldDecorationBiomesMixin}, which brackets the call), a
+ * {@code ChunkDecorationFrameMixin}, which brackets the call in a
+ * try/finally — pop254 §6 #4), a
  * thread-local frame resolves the anchor biome at most once and fetches the chunk's 16x16
  * biome array from the biome provider at most once (lazily, only when a consumer asks).
  * Consumers inside the frame — decoration mixins and mods that call this class — reuse those

@@ -9,15 +9,18 @@ import net.minecraft.world.biome.Biome;
 import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Brackets {@code ChunkGeneratorOverworld.populate(x, z)} with a
- * {@link DecorationBiomes} frame and serves the populate anchor-biome lookup
- * ({@code world.getBiome(origin + (16, 0, 16))}) from that frame once it has been resolved
- * through vanilla itself (q-0243 Wave D transcription).
+ * Serves the populate anchor-biome lookup
+ * ({@code world.getBiome(origin + (16, 0, 16))}) from the current
+ * {@link DecorationBiomes} frame once it has been resolved through
+ * vanilla itself (q-0243 Wave D transcription). The frame itself is
+ * opened and closed by {@link ChunkDecorationFrameMixin}, which wraps
+ * the {@code generator.populate} invoke in {@code Chunk.populate} with
+ * a try/finally — the HEAD/RETURN inject pair that used to bracket the
+ * frame here leaked the frame into the thread whenever populate threw
+ * (pop254 §6 #4).
  *
  * <p>Upstream (1.21) hooks {@code ChunkGenerator#applyBiomeDecoration}: vanilla's collected
  * 3x3 biome set is noted at the {@code retainAll}, and when every collected biome lists a
@@ -34,22 +37,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  */
 @Mixin(ChunkGeneratorOverworld.class)
 public abstract class ChunkGeneratorOverworldDecorationBiomesMixin {
-
-    @Inject(method = {"populate(II)V", "func_185931_b(II)V"},
-            at = @At("HEAD"), remap = false, require = 0, allow = 1)
-    private void superchunk$beginDecorationBiomes(int x, int z, CallbackInfo ci) {
-        if (DecorationBiomes.ENABLED) {
-            DecorationBiomes.begin(x, z);
-        }
-    }
-
-    @Inject(method = {"populate(II)V", "func_185931_b(II)V"},
-            at = @At("RETURN"), remap = false, require = 0, allow = 1)
-    private void superchunk$endDecorationBiomes(int x, int z, CallbackInfo ci) {
-        if (DecorationBiomes.ENABLED) {
-            DecorationBiomes.end();
-        }
-    }
 
     @Redirect(method = {"populate(II)V", "func_185931_b(II)V"},
             at = @At(value = "INVOKE",
