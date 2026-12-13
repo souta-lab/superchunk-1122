@@ -2,6 +2,7 @@
 // NO 1.12.2 EQUIVALENT: net.minecraft.server.commands.data.EntityDataAccessor does not exist in 1.12.2.
 package dev.superchunk.mixin.lithium.hopper;
 
+import dev.superchunk.lithium.hopper.EntityAccessor;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.nbt.NBTTagCompound;

@@ -1,6 +1,6 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 // NO 1.12.2 EQUIVALENT: Entity has no levelCallback/EntityInLevelCallback in 1.12.2 (setPos-based movement only, no section tracking).
-package dev.superchunk.mixin.lithium.hopper;
+package dev.superchunk.lithium.hopper;
 
 /**
  * 1.21: @Accessor("levelCallback") EntityInLevelCallback getChangeListener() on Entity.
