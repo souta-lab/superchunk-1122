@@ -64,7 +64,7 @@ public final class ExtendedRenderDistance {
     @SubscribeEvent
     public void onConnectedToServer(FMLNetworkEvent.ClientConnectedToServerEvent event) {
         try {
-            int desired = Minecraft.getMinecraft().gameSettings.renderDistanceSetting;
+            int desired = Minecraft.getMinecraft().gameSettings.renderDistanceChunks;
             if (desired > 32) {
                 ServerExtNetworking.sendToServer(desired);
                 SuperChunkMod.LOGGER.info(

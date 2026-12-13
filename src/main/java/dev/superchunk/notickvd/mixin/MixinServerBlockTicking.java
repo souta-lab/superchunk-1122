@@ -1,12 +1,12 @@
 package dev.superchunk.notickvd.mixin;
 
 import dev.superchunk.notickvd.common.Config;
-import net.minecraft.world.gen.PlayerChunkMap.PlayerChunkMapEntry;
+import net.minecraft.server.management.PlayerChunkMapEntry;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Pseudo;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * 1.12.2 transcription of upstream {@code notickvd.mixin.MixinServerBlockTicking}.
@@ -33,8 +33,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(PlayerChunkMapEntry.class)
 public abstract class MixinServerBlockTicking {
 
+    // PlayerChunkMapEntry.sendToPlayers() returns boolean in 1.12.2, so the
+    // handler takes CallbackInfoReturnable<Boolean> (not CallbackInfo).
     @Inject(method = "sendToPlayers", at = @At("HEAD"), cancellable = true)
-    private void superchunk$preventDuplicateChunkSending(CallbackInfo ci) {
+    private void superchunk$preventDuplicateChunkSending(CallbackInfoReturnable<Boolean> cir) {
         if (!Config.ensureChunkCorrectness) {
             // TODO(1122): see class Javadoc - do NOT ci.cancel() here until
             // the no-tick sending path is integrated; upstream cancelled its duplicate send at

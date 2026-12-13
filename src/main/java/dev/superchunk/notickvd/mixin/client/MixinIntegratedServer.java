@@ -1,6 +1,6 @@
 package dev.superchunk.notickvd.mixin.client;
 
-import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.management.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;

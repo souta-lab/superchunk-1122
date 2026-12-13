@@ -106,7 +106,11 @@ public final class DirectChunkNbtEncoder {
                 }
             }
             case 12 -> {
-                long[] data = ((NBTTagLongArray) tag).getLongArray();
+                // 1.12.2 NBTTagLongArray has no getLongArray() accessor
+                // (added in later versions); read the private data field
+                // (field_193587_b) through Forge's ReflectionHelper.
+                long[] data = net.minecraftforge.fml.relauncher.ReflectionHelper.getPrivateValue(
+                        NBTTagLongArray.class, (NBTTagLongArray) tag, "data", "field_193587_b");
                 out.writeInt(data.length);
                 for (long value : data) {
                     out.writeLong(value);

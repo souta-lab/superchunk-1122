@@ -2,7 +2,7 @@ package dev.superchunk.notickvd.mixin;
 
 import dev.superchunk.notickvd.common.IPendingBroadcast;
 import net.minecraft.world.chunk.Chunk;
-import net.minecraft.world.gen.PlayerChunkMap.PlayerChunkMapEntry;
+import net.minecraft.server.management.PlayerChunkMapEntry;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
@@ -31,14 +31,19 @@ public abstract class MixinChunkHolder implements IPendingBroadcast {
     @Shadow
     private Chunk chunk;
 
+    @Shadow
+    private int changes;
+
     @Override
     public boolean superchunk$hasPendingBroadcast() {
-        // TODO(1122): upstream also OR-ed hasChangedSections and the
-        // block/sky light-change section filters; PlayerChunkMapEntry has no
-        // equivalents (lighting lives in Chunk itself in 1.12.2).
+        // 1.12.2 form: PlayerChunkMapEntry's own pending-broadcast state is
+        // its changed-block counter (changes != 0 is exactly what
+        // PlayerChunkMapEntry.update() flushes; changedSectionFilter is the
+        // section bitset those changes belong to). Chunk has no isDirty()
+        // in 1.12.2, so the entry counter is the real signal here.
         if (!this.sentToPlayers) {
             return true;
         }
-        return this.chunk != null && this.chunk.isDirty();
+        return this.chunk != null && this.changes != 0;
     }
 }

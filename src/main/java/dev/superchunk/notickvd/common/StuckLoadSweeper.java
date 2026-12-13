@@ -3,7 +3,7 @@ package dev.superchunk.notickvd.common;
 import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
 import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.gen.PlayerChunkMap;
+import net.minecraft.server.management.PlayerChunkMap;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;

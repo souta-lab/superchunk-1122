@@ -112,7 +112,8 @@ class DirectChunkNbtEncoderTest {
         assertBitExact(root);
 
         // And vanilla must read our bytes back into an equal tree.
-        NBTTagCompound readBack = CompressedStreamTools.read(new ByteArrayInputStream(directBytes(root)));
+        // 1.12.2 CompressedStreamTools.read takes a DataInputStream (no InputStream overload).
+        NBTTagCompound readBack = CompressedStreamTools.read(new java.io.DataInputStream(new ByteArrayInputStream(directBytes(root))));
         assertEquals(root, readBack);
     }
 }

@@ -26,7 +26,15 @@ public abstract class MixinMinecraftServer {
     @Inject(method = "stopServer", at = @At("HEAD"))
     private void superchunk$stopNoTickVD(CallbackInfo ci) {
         for (WorldServer world : this.worlds) {
-            ((ChunkTicketManagerExtension) (Object) world.getPlayerChunkMap()).c2me$closeNoTickVD();
+            // TODO(1122): MixinChunkTicketManager is DETACHED (the 1.21 ticket
+            // system has no 1.12.2 counterpart), so PlayerChunkMap does not
+            // currently implement ChunkTicketManagerExtension; guard the cast
+            // instead of assuming it. Revert to the direct call when a live
+            // mixin implements the extension again.
+            Object playerChunkMap = world.getPlayerChunkMap();
+            if (playerChunkMap instanceof ChunkTicketManagerExtension) {
+                ((ChunkTicketManagerExtension) playerChunkMap).c2me$closeNoTickVD();
+            }
         }
     }
 }

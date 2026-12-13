@@ -7,12 +7,12 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
-import it.unimi.dsi.fastutil.objects.ObjectBidirectionalIterator;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.gen.PlayerChunkMap;
+import net.minecraft.server.management.PlayerChunkMap;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -86,7 +86,12 @@ public class PlayerNoTickLoader {
     }
 
     public void addSource(ChunkPos chunkPos) {
-        this.iterators.computeIfAbsent(ChunkPos.asLong(chunkPos.x, chunkPos.z), this.createFunction);
+        // fastutil 7.1 (the 1.12.2 version) Long2ReferenceMap has no
+        // computeIfAbsent(long, LongFunction) overload; do get/put by hand.
+        long key = ChunkPos.asLong(chunkPos.x, chunkPos.z);
+        if (!this.iterators.containsKey(key)) {
+            this.iterators.put(key, this.createFunction.apply(key));
+        }
     }
 
     public void removeSource(ChunkPos chunkPos) {
@@ -107,7 +112,7 @@ public class PlayerNoTickLoader {
 
         if (this.recreateIterators) {
             this.dirtyManagedChunks = true;
-            ObjectBidirectionalIterator<Long2ReferenceMap.Entry<ChunkIterator>> iterator = this.iterators.long2ReferenceEntrySet().fastIterator();
+            ObjectIterator<Long2ReferenceMap.Entry<ChunkIterator>> iterator = this.iterators.long2ReferenceEntrySet().fastIterator();
             while (iterator.hasNext()) {
                 Long2ReferenceMap.Entry<ChunkIterator> entry = iterator.next();
                 entry.setValue(this.createFunction.apply(entry.getLongKey()));
@@ -117,23 +122,20 @@ public class PlayerNoTickLoader {
 
         if (this.dirtyManagedChunks) {
             LongIterator chunkIterator = this.managedChunks.iterator();
-            ObjectBidirectionalIterator<Long2ReferenceMap.Entry<ChunkIterator>> iteratorIterator = this.iterators.long2ReferenceEntrySet().fastIterator();
+            ObjectIterator<Long2ReferenceMap.Entry<ChunkIterator>> iteratorIterator = this.iterators.long2ReferenceEntrySet().fastIterator();
             while (chunkIterator.hasNext()) {
                 long pos = chunkIterator.nextLong();
                 int packedX = unpackX(pos);
                 int packedZ = unpackZ(pos);
 
                 boolean isUsed = false;
-                if (iteratorIterator.hasNext()) {
-                    while (iteratorIterator.hasNext()) {
-                        Long2ReferenceMap.Entry<ChunkIterator> entry = iteratorIterator.next();
-                        isUsed |= entry.getValue().isInRange(packedX, packedZ);
-                    }
-                } else if (iteratorIterator.hasPrevious()) {
-                    while (iteratorIterator.hasPrevious()) {
-                        Long2ReferenceMap.Entry<ChunkIterator> entry = iteratorIterator.previous();
-                        isUsed |= entry.getValue().isInRange(packedX, packedZ);
-                    }
+                // fastutil 7.1's fastIterator() is a plain ObjectIterator (not
+                // bidirectional), so the upstream hasPrevious()/previous()
+                // second pass is replaced by a fresh forward pass; the check
+                // only ORs isInRange over all sources, so order is irrelevant.
+                while (iteratorIterator.hasNext()) {
+                    Long2ReferenceMap.Entry<ChunkIterator> entry = iteratorIterator.next();
+                    isUsed |= entry.getValue().isInRange(packedX, packedZ);
                 }
 
                 if (!isUsed) {
@@ -167,7 +169,7 @@ public class PlayerNoTickLoader {
 
         {
             long pendingLoadsCount = 0L;
-            ObjectBidirectionalIterator<Long2ReferenceMap.Entry<ChunkIterator>> iterator = this.iterators.long2ReferenceEntrySet().fastIterator();
+            ObjectIterator<Long2ReferenceMap.Entry<ChunkIterator>> iterator = this.iterators.long2ReferenceEntrySet().fastIterator();
             while (iterator.hasNext()) {
                 Long2ReferenceMap.Entry<ChunkIterator> entry = iterator.next();
                 pendingLoadsCount += entry.getValue().remaining();
@@ -184,7 +186,7 @@ public class PlayerNoTickLoader {
     }
 
     private boolean addOneTicket() {
-        ObjectBidirectionalIterator<Long2ReferenceMap.Entry<ChunkIterator>> iteratorIterator = this.iterators.long2ReferenceEntrySet().fastIterator();
+        ObjectIterator<Long2ReferenceMap.Entry<ChunkIterator>> iteratorIterator = this.iterators.long2ReferenceEntrySet().fastIterator();
         while (iteratorIterator.hasNext()) {
             Long2ReferenceMap.Entry<ChunkIterator> entry = iteratorIterator.next();
             ChunkIterator iterator = entry.getValue();
@@ -221,7 +223,7 @@ public class PlayerNoTickLoader {
         // TODO(1122): also request a ForgeChunkManager force-load ticket for
         // (x, z) here (upstream's vanilla DistanceManager ticket at level 33).
         CompletableFuture<Void> future = new CompletableFuture<>();
-        WorldServer world = this.playerChunkMap.getWorld();
+        WorldServer world = this.playerChunkMap.getWorldServer();
         world.addScheduledTask(() -> {
             Chunk chunk;
             try {
@@ -246,7 +248,7 @@ public class PlayerNoTickLoader {
         // ticket and the vanilla DistanceManager ticket). No ticket is held
         // yet (see loadChunk0), so the removal is presently a no-op queued
         // for symmetry with the upstream main-thread handoff shape.
-        WorldServer world = this.playerChunkMap.getWorld();
+        WorldServer world = this.playerChunkMap.getWorldServer();
         world.addScheduledTask(() -> {
             // no-op until the ticket lifecycle lands (see TODO above)
         });

@@ -1,7 +1,7 @@
 package dev.superchunk.notickvd.mixin;
 
 import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.gen.PlayerChunkMap.PlayerChunkMapEntry;
+import net.minecraft.server.management.PlayerChunkMapEntry;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
