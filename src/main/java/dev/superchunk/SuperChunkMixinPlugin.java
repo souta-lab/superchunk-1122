@@ -104,7 +104,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // down on this signal today.
         this.hasLoliASM = isClassPresent("zone.rong.loliasm.core.LoliMixinPlugin");
         if (this.hasLoliASM) {
-            LOGGER.info("Detected LoliASM; no SuperChunk feature overlaps it (q-superchunk-port-0218 census), nothing stands down.");
+            LOGGER.info("Detected LoliASM; standing down SuperChunk lithium shapes mixin (q-superchunk-port-0241) and the lithium tick bundle (q-superchunk-port-0245).");
         }
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
@@ -151,6 +151,21 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // (q-superchunk-port-0213 census) and are unaffected.
         if (this.hasLoliASM
                 && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
+            return false;
+        }
+        // q-superchunk-port-0245: the Lithium tick bundle (hopper,
+        // block-entity ticking, tick scheduler, entity collisions) is the
+        // densest LoliASM-overlap group in the port (q-superchunk-port-0238
+        // classification: LoliASM itself ships Lithium-derived optimizations
+        // in these domains). The bundle was transcribed on 2026-12-13 as
+        // UNVERIFIED transcriptions; until the per-file overlap map and the
+        // standalone measurements land, the whole group stands down when
+        // LoliASM is present rather than risking double application.
+        if (this.hasLoliASM
+                && (mixinClassName.contains(".mixin.lithium.hopper.")
+                        || mixinClassName.contains(".mixin.lithium.blockentityticking.")
+                        || mixinClassName.contains(".mixin.lithium.tickscheduler.")
+                        || mixinClassName.contains(".mixin.lithium.collisions."))) {
             return false;
         }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
