@@ -14,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 // 1.21 NetherFortressPieces.PieceWeight.placeCount -> 1.12.2 same class/field names.
-@Mixin(StructureNetherBridgePieces.PieceWeight.class)
+@Mixin(targets = "net.minecraft.world.gen.structure.StructureNetherBridgePieces$PieceWeight")
 public class MixinNetherFortressGeneratorPieceData implements XPieceDataExtension {
 
     @Unique
@@ -22,14 +22,14 @@ public class MixinNetherFortressGeneratorPieceData implements XPieceDataExtensio
 
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.GETFIELD))
-    private int superchunk$redirectGetGeneratedCount(StructureNetherBridgePieces.PieceWeight pieceData) {
+    private int superchunk$redirectGetGeneratedCount(Object pieceData) {
         return this.superchunk$generatedCountThreadLocal.get();
     }
 
     @SuppressWarnings("MixinAnnotationTarget")
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD), require = 0, expect = 0)
-    private void superchunk$redirectSetGeneratedCount(StructureNetherBridgePieces.PieceWeight pieceData, int value) {
+    private void superchunk$redirectSetGeneratedCount(Object pieceData, int value) {
         if (value == 0) {
             superchunk$generatedCountThreadLocal.remove();
         } else {

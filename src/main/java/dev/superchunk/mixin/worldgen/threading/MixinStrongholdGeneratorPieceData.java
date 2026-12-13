@@ -17,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 // In-class readers in 1.12.2 are canSpawnMoreStructures/canSpawnMoreStructuresOfType
 // (there are no doPlace/isValid methods); outer-class accesses are redirected by
 // MixinStrongholdGenerator.
-@Mixin(StructureStrongholdPieces.PieceWeight.class)
+@Mixin(targets = "net.minecraft.world.gen.structure.StructureStrongholdPieces$PieceWeight")
 public class MixinStrongholdGeneratorPieceData implements XPieceDataExtension {
 
     @Unique
@@ -25,14 +25,14 @@ public class MixinStrongholdGeneratorPieceData implements XPieceDataExtension {
 
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.GETFIELD), require = 0)
-    private int superchunk$redirectGetGeneratedCount(StructureStrongholdPieces.PieceWeight pieceWeight) {
+    private int superchunk$redirectGetGeneratedCount(Object pieceWeight) {
         return this.superchunk$generatedCountThreadLocal.get();
     }
 
     @SuppressWarnings("MixinAnnotationTarget")
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.PUTFIELD), require = 0, expect = 0)
-    private void superchunk$redirectSetGeneratedCount(StructureStrongholdPieces.PieceWeight pieceWeight, int value) {
+    private void superchunk$redirectSetGeneratedCount(Object pieceWeight, int value) {
         if (value == 0) {
             superchunk$generatedCountThreadLocal.remove();
         } else {

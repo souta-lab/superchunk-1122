@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.Mixin;
  * {@code SuperChunkMixinPlugin.postApply} + {@code MixinTargetScan}, neither of which exists
  * in the 1.12.2 tree yet) can detect another mod hooking the same code.
  */
-@Mixin(value = {
+@Mixin(targets = {
         "net.minecraft.world.biome.Biome",
         "net.minecraft.world.biome.BiomeDecorator",
         "net.minecraft.world.biome.BiomeProvider",

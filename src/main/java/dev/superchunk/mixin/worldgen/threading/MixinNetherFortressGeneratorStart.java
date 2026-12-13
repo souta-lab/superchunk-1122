@@ -26,14 +26,14 @@ import java.util.List;
 @Mixin(StructureNetherBridgePieces.Start.class)
 public class MixinNetherFortressGeneratorStart {
 
-    @Shadow public List<StructureNetherBridgePieces.PieceWeight> primaryWeights;
-    @Shadow public List<StructureNetherBridgePieces.PieceWeight> secondaryWeights;
+    @Shadow public List primaryWeights;
+    @Shadow public List secondaryWeights;
 
     @MakeVolatile
-    @Shadow public StructureNetherBridgePieces.PieceWeight lastPlaced;
+    @Shadow public Object lastPlaced;
 
     @Redirect(method = "<init>(Ljava/util/Random;II)V", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD), require = 0)
-    private void superchunk$redirectSetPieceDataGeneratedCount(StructureNetherBridgePieces.PieceWeight pieceData, int value) {
+    private void superchunk$redirectSetPieceDataGeneratedCount(Object pieceData, int value) {
         if (value == 0) {
             ((XPieceDataExtension) pieceData).superchunk$getGeneratedCountThreadLocal().remove();
         } else {

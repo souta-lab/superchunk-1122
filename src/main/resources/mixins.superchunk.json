@@ -38,7 +38,7 @@
     "worldgen.threading.MixinStructureChecker",
     "worldgen.threading.MixinSwampHutGenerator",
     "worldgen.threading.MixinWoodlandMansionGeneratorGenerationPiece",
-    "worldgen.threading.MixinWoodlandMansionGeneratorMansionParameters",
+    "worldgen.threading.MixinWoodlandMansionGeneratorSimpleGridLock",
     "threading.MinecraftServerAsyncCatcherMixin",
     "threading.ChunkProviderServerAsyncCatcherMixin",
     "threading.AnvilChunkLoaderAsyncCatcherMixin",

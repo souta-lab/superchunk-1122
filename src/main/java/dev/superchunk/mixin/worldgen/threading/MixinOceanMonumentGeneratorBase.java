@@ -13,9 +13,9 @@ import org.spongepowered.asm.mixin.Shadow;
 public class MixinOceanMonumentGeneratorBase {
 
     @MakeVolatile
-    @Shadow private StructureOceanMonumentPieces.RoomDefinition sourceRoom;
+    @Shadow private Object sourceRoom;
 
     @MakeVolatile
-    @Shadow private StructureOceanMonumentPieces.RoomDefinition coreRoom;
+    @Shadow private Object coreRoom;
 
 }

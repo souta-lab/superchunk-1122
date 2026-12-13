@@ -162,6 +162,10 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // q-0257: wire the Phase0 volatile transformer. It only touches fields
+        // carrying @MakeVolatile (merged in from the threading mixins), so it
+        // is a no-op for every other target.
+        dev.superchunk.worldgen.threading.asm.ASMTransformerMakeVolatile.transform(targetClass);
     }
 
     @Override

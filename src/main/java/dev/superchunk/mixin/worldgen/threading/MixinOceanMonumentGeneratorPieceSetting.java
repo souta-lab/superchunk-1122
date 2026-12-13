@@ -9,7 +9,7 @@ import net.minecraft.world.gen.structure.StructureOceanMonumentPieces;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 
-@Mixin(StructureOceanMonumentPieces.RoomDefinition.class)
+@Mixin(targets = "net.minecraft.world.gen.structure.StructureOceanMonumentPieces$RoomDefinition")
 public class MixinOceanMonumentGeneratorPieceSetting {
 
     @MakeVolatile

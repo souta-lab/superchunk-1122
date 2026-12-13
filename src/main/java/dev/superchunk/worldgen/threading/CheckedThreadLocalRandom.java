@@ -27,7 +27,11 @@ public class CheckedThreadLocalRandom extends Random {
     /** Upstream: Config.enforceSafeWorldRandomAccess. */
     public static volatile boolean ENFORCE = true;
 
-    private static final ThreadLocal<Random> FALLBACK = ThreadLocal.withInitial(() -> new Random(new Random().nextLong()));
+    // Fallback instances are CheckedThreadLocalRandom with a null owner so the
+    // protected Random.next(int) stays callable through the subclass type
+    // (q-0257: calling next(int) on a plain Random reference does not compile).
+    private static final ThreadLocal<CheckedThreadLocalRandom> FALLBACK =
+            ThreadLocal.withInitial(() -> new CheckedThreadLocalRandom(new Random().nextLong(), () -> null));
 
     static {
         if (ENFORCE) {

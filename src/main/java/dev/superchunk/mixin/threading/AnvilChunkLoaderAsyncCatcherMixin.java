@@ -55,7 +55,9 @@ public abstract class AnvilChunkLoaderAsyncCatcherMixin {
         AsyncCatcher.requireOnServerThread(worldIn, "AnvilChunkLoader#loadChunk");
     }
 
-    @Inject(method = "loadEntities", at = @At("HEAD"))
+    // q-0257: loadEntities keeps its MCP name in SRG (no obfuscation mapping
+    // entry exists), so the AP mapping lookup must be skipped with remap=false.
+    @Inject(method = "loadEntities", at = @At("HEAD"), remap = false)
     private void superchunk$preventAsyncLoadEntities(World worldIn, NBTTagCompound compound, Chunk chunk, CallbackInfo ci) {
         AsyncCatcher.requireOnServerThread(worldIn, "AnvilChunkLoader#loadEntities");
     }

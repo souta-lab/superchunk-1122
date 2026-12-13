@@ -14,16 +14,16 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 // 1.21 NetherBridgePiece -> 1.12.2 Piece (base class). Upstream redirects target
 // updatePieceWeight/generatePiece; 1.12.2 Piece has generatePiece (weight sampling
 // lives there) - updatePieceWeight has no 1.12.2 counterpart method.
-@Mixin(StructureNetherBridgePieces.Piece.class)
+@Mixin(targets = "net.minecraft.world.gen.structure.StructureNetherBridgePieces$Piece")
 public class MixinNetherFortressGeneratorPiece {
 
     @Redirect(method = {"generatePiece"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.GETFIELD))
-    private int superchunk$redirectGetPieceDataGeneratedCount(StructureNetherBridgePieces.PieceWeight pieceData) {
+    private int superchunk$redirectGetPieceDataGeneratedCount(Object pieceData) {
         return ((XPieceDataExtension) pieceData).superchunk$getGeneratedCountThreadLocal().get();
     }
 
     @Redirect(method = "generatePiece", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD))
-    private void superchunk$redirectIncrementPieceDataGeneratedCount(StructureNetherBridgePieces.PieceWeight pieceData, int value) {
+    private void superchunk$redirectIncrementPieceDataGeneratedCount(Object pieceData, int value) {
         ((XPieceDataExtension) pieceData).superchunk$getGeneratedCountThreadLocal().set(value);
     }
 

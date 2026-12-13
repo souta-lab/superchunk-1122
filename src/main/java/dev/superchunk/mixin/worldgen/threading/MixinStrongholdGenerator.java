@@ -33,29 +33,29 @@ import java.util.List;
 public class MixinStrongholdGenerator implements IStrongholdGenerator {
 
     @Unique
-    private static final ThreadLocal<List<StructureStrongholdPieces.PieceWeight>> superchunk$currentPiecesThreadLocal = ThreadLocal.withInitial(ArrayList::new);
+    private static final ThreadLocal<List> superchunk$currentPiecesThreadLocal = ThreadLocal.withInitial(ArrayList::new);
     @Unique
     private static final ThreadLocal<Integer> superchunk$totalWeightThreadLocal = ThreadLocal.withInitial(() -> 0);
     @Unique
     private static final ThreadLocal<Class<? extends StructureStrongholdPieces.Stronghold>> superchunk$imposedPieceThreadLocal = new ThreadLocal<>();
 
     @Redirect(method = "prepareStructurePieces", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces;structurePieceList:Ljava/util/List;", opcode = Opcodes.PUTSTATIC), require = 0)
-    private static void superchunk$redirectSetCurrentPieces(List<StructureStrongholdPieces.PieceWeight> value) {
+    private static void superchunk$redirectSetCurrentPieces(List value) {
         superchunk$currentPiecesThreadLocal.set(value);
     }
 
     @Redirect(method = {"prepareStructurePieces", "generatePieceFromSmallDoor", "canAddStructurePieces"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces;structurePieceList:Ljava/util/List;", opcode = Opcodes.GETSTATIC), require = 0)
-    private static List<StructureStrongholdPieces.PieceWeight> superchunk$redirectGetCurrentPieces() {
+    private static List superchunk$redirectGetCurrentPieces() {
         return superchunk$currentPiecesThreadLocal.get();
     }
 
     @Redirect(method = {"generatePieceFromSmallDoor"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.GETFIELD), require = 0)
-    private static int superchunk$redirectGetPlaceCount(StructureStrongholdPieces.PieceWeight instance) {
+    private static int superchunk$redirectGetPlaceCount(Object instance) {
         return ((XPieceDataExtension) instance).superchunk$getGeneratedCountThreadLocal().get();
     }
 
     @Redirect(method = {"generatePieceFromSmallDoor"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.PUTFIELD), require = 0)
-    private static void superchunk$redirectSetPlaceCount(StructureStrongholdPieces.PieceWeight pieceWeight, int value) {
+    private static void superchunk$redirectSetPlaceCount(Object pieceWeight, int value) {
         if (value == 0) {
             ((XPieceDataExtension) pieceWeight).superchunk$getGeneratedCountThreadLocal().remove();
         } else {
