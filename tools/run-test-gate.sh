@@ -4,10 +4,11 @@
 # ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。VK 系 8 件
 # (live 7 件 + bench 1 件) はデバイス不在で skip され skipped=8 になる。
 # 固定点は 2026-12-13 の仕上げ (q-0262 統合 + pop254 §6 #1/#4/#5 処分) で
-# 再 pin: q-0262 の PulsarLayerContractTest (6 件) に加え、統合後の実態
-# (DirectChunkNbtEncoderTest 等、旧 pin 未収載の suite 群) と §6 契約
-# テスト 2 suites (PopulateGateContractTest 4 件 /
-# DecorationBiomesFrameTest 4 件) を合わせた実態値。
+# 再 pin し、同日の main 前進 (schedcore / peripheral / palette 着地) との
+# 統合後に実態値へ再 pin: q-0262 の PulsarLayerContractTest (6 件)、§6
+# 契約テスト 2 suites (PopulateGateContractTest 4 件 /
+# DecorationBiomesFrameTest 4 件)、main 側の ThreadLocalIntCacheTest
+# (4 件) を含む実態値。
 # PC 等で Vulkan device が見えれば VK 系が実行されて skipped が減り固定点
 # 不一致で FAIL するが、それは製品欠陥ではなく固定点の環境依存である。
 # PC の合否判定にこのスクリプトを使うな (PC 判定には別固定点が要る)
@@ -19,7 +20,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   104 tests / 0 failures / 0 errors / 8 skipped / 26 suites
+#   108 tests / 0 failures / 0 errors / 8 skipped / 27 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -93,8 +94,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 104, "failures": 0, "errors": 0, "skipped": 8}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 104 / skipped 8 / 26 suites)
+expected = {"tests": 108, "failures": 0, "errors": 0, "skipped": 8}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 108 / skipped 8 / 27 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -102,6 +103,7 @@ expected_suites = {
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.DirectChunkNbtEncoderTest": (3, 0),
     "dev.superchunk.chunkio.ExistingRegionFilesTest": (1, 0),
+    "dev.superchunk.chunkio.PaletteCountingTest": (4, 0),
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
     "dev.superchunk.config.SuperChunkConfigTest": (21, 0),
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
@@ -123,7 +125,7 @@ expected_suites = {
     "dev.superchunk.worldgen.MinableRunsTest": (4, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 104 件、skipped True は 8 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 108 件、skipped True は 8 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.PopulateGateContractTest": {
@@ -156,6 +158,12 @@ expected_cases = {
     },
     "dev.superchunk.chunkio.ExistingRegionFilesTest": {
         ("readFromNeverWrittenRegionReturnsNullAndCreatesNothing()", False),
+    },
+    "dev.superchunk.chunkio.PaletteCountingTest": {
+        ("allZeroStorageIsOneEntry()", False),
+        ("countsMatchNaiveWalkForEveryBitWidth()", False),
+        ("entriesSpanningLongBoundaries()", False),
+        ("partialLastLong()", False),
     },
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": {
         ("matchesJdkBufferedOutputStreamChunkingAndBytes()", False),
@@ -296,5 +304,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 104 tests / 0 failures / 0 errors / 8 skipped / 26 suites reproduced")
+print("[gate] PASS: 108 tests / 0 failures / 0 errors / 8 skipped / 27 suites reproduced")
 PYEOF
