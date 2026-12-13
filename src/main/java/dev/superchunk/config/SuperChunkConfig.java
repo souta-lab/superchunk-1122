@@ -29,6 +29,7 @@ public record SuperChunkConfig(
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
+        boolean lithiumShapes,
         GpuConfig gpuConfig
 ) {
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
@@ -176,6 +177,8 @@ public record SuperChunkConfig(
                 2,
                 // q-superchunk-port-0218: Lithium-original feature toggles.
                 true,
+                true,
+                // q-superchunk-port-0241: Lithium shapes (collision box cache).
                 true,
                 GpuConfig.defaults()
         );
@@ -479,6 +482,7 @@ public record SuperChunkConfig(
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
         boolean lithiumAiPathing = parseBool(props, "lithium.aiPathing", def.lithiumAiPathing());
+        boolean lithiumShapes = parseBool(props, "lithium.shapes", def.lithiumShapes());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -493,7 +497,7 @@ public record SuperChunkConfig(
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius,
-                lithiumBlockStateFlags, lithiumAiPathing, gpu);
+                lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -546,6 +550,7 @@ public record SuperChunkConfig(
                 # LoliASM already covers are not implemented (see PLAN 4.1).
                 lithium.blockStateFlags=%s
                 lithium.aiPathing=%s
+                lithium.shapes=%s
 
                 # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -576,6 +581,7 @@ public record SuperChunkConfig(
                 cfg.prefetchRadius(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
+                cfg.lithiumShapes(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),

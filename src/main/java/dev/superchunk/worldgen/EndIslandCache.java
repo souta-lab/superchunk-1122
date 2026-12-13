@@ -1,7 +1,6 @@
 package dev.superchunk.worldgen;
 
-import java.util.HashMap;
-import java.util.Map;
+import dev.superchunk.lithium.Long2FloatOpenHashMap;
 
 /**
  * Memoisation cache for {@code ChunkGeneratorEnd.getIslandHeightValue(int, int, int, int)}.
@@ -20,21 +19,42 @@ public final class EndIslandCache {
 
     public static final int MAX_ENTRIES = 16384;
 
-    private record Key(int islandX, int islandZ, int subX, int subZ) {
-    }
+    // q-superchunk-port-0241 (Lithium collections): the boxed
+    // HashMap<Key, Float> is replaced by a primitive open-addressing
+    // long->float map. The four int arguments pack losslessly into one
+    // long when each fits in a signed 16-bit field; outside that range
+    // the cache bypasses itself (get misses, put is a no-op) so an
+    // out-of-range coordinate can never alias another island's height.
+    private final Long2FloatOpenHashMap cache = new Long2FloatOpenHashMap();
 
-    private final Map<Key, Float> cache = new HashMap<>();
+    private static long pack(int islandX, int islandZ, int subX, int subZ) {
+        if ((islandX >> 15) != (islandX < 0 ? -1 : 0) || (islandZ >> 15) != (islandZ < 0 ? -1 : 0)
+                || (subX >> 15) != (subX < 0 ? -1 : 0) || (subZ >> 15) != (subZ < 0 ? -1 : 0)) {
+            return Long.MIN_VALUE;
+        }
+        return ((long) (islandX & 0xFFFF) << 48) | ((long) (islandZ & 0xFFFF) << 32)
+                | ((long) (subX & 0xFFFF) << 16) | (subZ & 0xFFFFL);
+    }
 
     /** Returns the cached height, or {@code null} on a miss. */
     public Float get(int islandX, int islandZ, int subX, int subZ) {
-        return this.cache.get(new Key(islandX, islandZ, subX, subZ));
+        long key = pack(islandX, islandZ, subX, subZ);
+        if (key == Long.MIN_VALUE) {
+            return null;
+        }
+        float value = this.cache.get(key);
+        return Float.isNaN(value) ? null : value;
     }
 
     public void put(int islandX, int islandZ, int subX, int subZ, float value) {
+        long key = pack(islandX, islandZ, subX, subZ);
+        if (key == Long.MIN_VALUE) {
+            return;
+        }
         if (this.cache.size() >= MAX_ENTRIES) {
             this.cache.clear();
         }
-        this.cache.put(new Key(islandX, islandZ, subX, subZ), value);
+        this.cache.put(key, value);
     }
 
     public int size() {

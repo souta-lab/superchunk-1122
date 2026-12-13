@@ -142,6 +142,17 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
             return false;
         }
+        // q-superchunk-port-0241: LoliASM's data-structure/bugfix surface is
+        // the closest neighbour of the new lithium low-risk bundle; per the
+        // brief's absolute-compat rule the bundle's only mixin category
+        // (shapes / collision boxes) stands down when LoliASM is present.
+        // The math/alloc/collections parts are internal wiring inside
+        // SuperChunk's own classes with no LoliASM target overlap
+        // (q-superchunk-port-0213 census) and are unaffected.
+        if (this.hasLoliASM
+                && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
+            return false;
+        }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
             return false;
         }
