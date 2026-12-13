@@ -1,0 +1,36 @@
+package dev.superchunk.lithium.upstream.mixin.util.block_tracking;
+
+import dev.superchunk.lithium.upstream.common.block.BlockStateFlagHolder;
+import dev.superchunk.lithium.upstream.common.block.BlockStateFlags;
+import dev.superchunk.lithium.upstream.common.block.TrackedBlockStatePredicate;
+import net.minecraft.block.state.BlockStateContainer;
+import net.minecraft.block.state.IBlockState;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+
+@Mixin(value = BlockStateContainer.StateImplementation.class, priority = 1010)
+public class BlockStateBaseMixin implements BlockStateFlagHolder {
+    @Unique
+    private int flags;
+
+    @Override
+    public void lithium$initializeFlags() {
+        TrackedBlockStatePredicate.FULLY_INITIALIZED.set(true);
+
+        int flags = 0;
+
+        for (int i = 0; i < BlockStateFlags.FLAGS.length; i++) {
+            //noinspection ConstantConditions
+            if (BlockStateFlags.FLAGS[i].test((IBlockState) (Object) this)) {
+                flags |= 1 << i;
+            }
+        }
+
+        this.flags = flags;
+    }
+
+    @Override
+    public int lithium$getAllFlags() {
+        return this.flags;
+    }
+}

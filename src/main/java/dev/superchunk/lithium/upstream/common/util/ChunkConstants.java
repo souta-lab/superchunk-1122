@@ -1,0 +1,23 @@
+package dev.superchunk.lithium.upstream.common.util;
+
+import sun.misc.Unsafe;
+
+import java.lang.reflect.Field;
+import net.minecraft.world.chunk.EmptyChunk;
+import net.minecraft.world.chunk.Chunk;
+
+public class ChunkConstants {
+    public static final Chunk DUMMY_CHUNK;
+
+    static {
+        try {
+            Field f = Unsafe.class.getDeclaredField("theUnsafe");
+            f.setAccessible(true);
+            Unsafe unsafe = (Unsafe) f.get(null);
+            DUMMY_CHUNK = (Chunk) unsafe.allocateInstance(EmptyChunk.class);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+}
