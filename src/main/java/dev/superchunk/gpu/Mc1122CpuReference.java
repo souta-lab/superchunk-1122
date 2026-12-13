@@ -19,7 +19,7 @@ import java.util.Arrays;
 public final class Mc1122CpuReference {
 
     private static final double CELL_EPS = 1.0e-3;
-    private static final long FULL_Y33_MASK = (1L << 33) - 1L;
+    private static final int ALL_Z5_MASK = 0x1F;
 
     private static final class Scratch {
         final double[] depthRegion = new double[25];
@@ -88,6 +88,13 @@ public final class Mc1122CpuReference {
         return a + t * (b - a);
     }
 
+    private static double wrapCoord(double v) {
+        long k = lfloor(v);
+        v -= k;
+        k %= 16777216L;
+        return v + k;
+    }
+
     /** Exact vanilla 1.12.2 {@code NoiseGeneratorOctaves.generateNoiseOctaves} (ySize == 1). */
     public static double[] generateOctaves2D(
             OctaveTables tables, int octaveOffset, int octaves,
@@ -104,91 +111,113 @@ public final class Mc1122CpuReference {
             double[] out, OctaveTables tables, int octaveOffset, int octaves,
             int xOffset, int zOffset, int xSize, int zSize,
             double xScale, double zScale, Scratch sc) {
-        int[][] perms512 = tables.perms512;
-        double[][] gradX512 = tables.gradX512;
-        double[][] gradY512 = tables.gradY512;
-        double[][] gradZ512 = tables.gradZ512;
         double[] coords = tables.coords();
+        double d3 = 1.0;
+        for (int j = 0; j < octaves; j++) {
+            int slot = octaveOffset + j;
+            accumulateOctave2D(out,
+                    tables.perms512[slot], tables.gradX512[slot], tables.gradY512[slot], tables.gradZ512[slot],
+                    coords[slot * 3], coords[slot * 3 + 2],
+                    wrapCoord(xOffset * d3 * xScale), wrapCoord(zOffset * d3 * zScale),
+                    xSize, zSize, xScale * d3, zScale * d3, 1.0 / d3, sc);
+            d3 /= 2.0;
+        }
+    }
 
+    private static void accumulateOctave2D(
+            double[] out, int[] p, double[] gx, double[] gy, double[] gz,
+            double xo, double zo, double d0, double d2,
+            int xSize, int zSize, double xScaleOct, double zScaleOct, double d16, Scratch sc) {
         int[] l6Arr = sc.i4Arr;
         double[] d19Arr = sc.d7Arr;
         double[] d19m1Arr = sc.d7m1Arr;
         double[] d20Arr = sc.d8Arr;
 
-        double d3 = 1.0;
-        for (int j = 0; j < octaves; j++) {
-            int slot = octaveOffset + j;
-            int[] p = perms512[slot];
-            double[] gx = gradX512[slot];
-            double[] gy = gradY512[slot];
-            double[] gz = gradZ512[slot];
-            double xo = coords[slot * 3];
-            double zo = coords[slot * 3 + 2];
+        precomputeZ(d2, zScaleOct, zo, zSize, l6Arr, d19Arr, d19m1Arr, d20Arr);
 
-            double d0 = xOffset * d3 * xScale;
-            double d2 = zOffset * d3 * zScale;
-            long k = lfloor(d0);
-            long l = lfloor(d2);
-            d0 -= k;
-            d2 -= l;
-            k %= 16777216L;
-            l %= 16777216L;
-            d0 += k;
-            d2 += l;
+        int idx = 0;
+        for (int j2 = 0; j2 < xSize; j2++) {
+            double d17 = d0 + j2 * xScaleOct + xo;
+            int i6 = (int) d17;
+            if (d17 < i6) {
+                i6--;
+            }
+            int k2 = i6 & 0xFF;
+            d17 -= i6;
+            double d18 = d17 * d17 * d17 * (d17 * (d17 * 6.0 - 15.0) + 10.0);
+            double d17m1 = d17 - 1.0;
 
-            double xScaleOct = xScale * d3;
-            double zScaleOct = zScale * d3;
-            double d16 = 1.0 / d3;
+            int pi5 = p[p[k2]];
+            int pj_ = p[p[k2 + 1]];
 
             for (int j6 = 0; j6 < zSize; j6++) {
-                double d19 = d2 + j6 * zScaleOct + zo;
-                int k6 = (int) d19;
-                if (d19 < k6) {
-                    k6--;
-                }
-                l6Arr[j6] = k6 & 0xFF;
-                d19 -= k6;
-                d19Arr[j6] = d19;
-                d19m1Arr[j6] = d19 - 1.0;
-                d20Arr[j6] = d19 * d19 * d19 * (d19 * (d19 * 6.0 - 15.0) + 10.0);
+                int l6 = l6Arr[j6];
+                double d19 = d19Arr[j6];
+                double d19m1 = d19m1Arr[j6];
+                double d20 = d20Arr[j6];
+
+                int j5 = pi5 + l6;
+                int k5 = pj_ + l6;
+
+                double g00 = gx[j5] * d17 + gz[j5] * d19;
+                double g10 = gx[k5] * d17m1 + gy[k5] * 0.0 + gz[k5] * d19;
+                double g01 = gx[j5 + 1] * d17 + gy[j5 + 1] * 0.0 + gz[j5 + 1] * d19m1;
+                double g11 = gx[k5 + 1] * d17m1 + gy[k5 + 1] * 0.0 + gz[k5 + 1] * d19m1;
+
+                double d14 = lerp(d18, g00, g10);
+                double d15 = lerp(d18, g01, g11);
+                out[idx++] += lerp(d20, d14, d15) * d16;
             }
+        }
+    }
 
-            int idx = 0;
-            for (int j2 = 0; j2 < xSize; j2++) {
-                double d17 = d0 + j2 * xScaleOct + xo;
-                int i6 = (int) d17;
-                if (d17 < i6) {
-                    i6--;
-                }
-                int k2 = i6 & 0xFF;
-                d17 -= i6;
-                double d18 = d17 * d17 * d17 * (d17 * (d17 * 6.0 - 15.0) + 10.0);
-                double d17m1 = d17 - 1.0;
-
-                int pi5 = p[p[k2]];
-                int pj_ = p[p[k2 + 1]];
-
-                for (int j6 = 0; j6 < zSize; j6++) {
-                    int l6 = l6Arr[j6];
-                    double d19 = d19Arr[j6];
-                    double d19m1 = d19m1Arr[j6];
-                    double d20 = d20Arr[j6];
-
-                    int j5 = pi5 + l6;
-                    int k5 = pj_ + l6;
-
-                    double g00 = gx[j5] * d17 + gz[j5] * d19;
-                    double g10 = gx[k5] * d17m1 + gy[k5] * 0.0 + gz[k5] * d19;
-                    double g01 = gx[j5 + 1] * d17 + gy[j5 + 1] * 0.0 + gz[j5 + 1] * d19m1;
-                    double g11 = gx[k5 + 1] * d17m1 + gy[k5 + 1] * 0.0 + gz[k5 + 1] * d19m1;
-
-                    double d14 = lerp(d18, g00, g10);
-                    double d15 = lerp(d18, g01, g11);
-                    double d21 = lerp(d20, d14, d15);
-                    out[idx++] += d21 * d16;
-                }
+    private static boolean precomputeY(
+            double d1, double yScaleOct, double yo, int ySize,
+            int[] l4Arr, int[] runIdArr, double[] d9FirstArr, double[] d9m1FirstArr, double[] d10Arr) {
+        boolean allYChanged = true;
+        int prevL = -1;
+        int run = 0;
+        double firstD9 = 0.0;
+        double firstD9m1 = 0.0;
+        for (int j4 = 0; j4 < ySize; j4++) {
+            double d9 = d1 + j4 * yScaleOct + yo;
+            int k4 = (int) d9;
+            if (d9 < k4) {
+                k4--;
             }
-            d3 /= 2.0;
+            int l4 = k4 & 0xFF;
+            d9 -= k4;
+            if (j4 == 0 || l4 != prevL) {
+                run++;
+                firstD9 = d9;
+                firstD9m1 = d9 - 1.0;
+                prevL = l4;
+            } else {
+                allYChanged = false;
+            }
+            l4Arr[j4] = l4;
+            runIdArr[j4] = run;
+            d9FirstArr[j4] = firstD9;
+            d9m1FirstArr[j4] = firstD9m1;
+            d10Arr[j4] = d9 * d9 * d9 * (d9 * (d9 * 6.0 - 15.0) + 10.0);
+        }
+        return allYChanged;
+    }
+
+    private static void precomputeZ(
+            double d2, double zScaleOct, double zo, int zSize,
+            int[] i4Arr, double[] d7Arr, double[] d7m1Arr, double[] d8Arr) {
+        for (int k3 = 0; k3 < zSize; k3++) {
+            double d7 = d2 + k3 * zScaleOct + zo;
+            int l3 = (int) d7;
+            if (d7 < l3) {
+                l3--;
+            }
+            i4Arr[k3] = l3 & 0xFF;
+            d7 -= l3;
+            d7Arr[k3] = d7;
+            d7m1Arr[k3] = d7 - 1.0;
+            d8Arr[k3] = d7 * d7 * d7 * (d7 * (d7 * 6.0 - 15.0) + 10.0);
         }
     }
 
@@ -210,231 +239,201 @@ public final class Mc1122CpuReference {
             double[] out, OctaveTables tables, int octaveOffset, int octaves,
             int xOffset, int yOffset, int zOffset, int xSize, int ySize, int zSize,
             double xScale, double yScale, double zScale, Scratch sc) {
-        int[][] perms512 = tables.perms512;
-        double[][] gradX512 = tables.gradX512;
-        double[][] gradY512 = tables.gradY512;
-        double[][] gradZ512 = tables.gradZ512;
         double[] coords = tables.coords();
-
-        int[] l4Arr = sc.l4Arr;
-        double[] d9FirstArr = sc.d9FirstArr;
-        double[] d9m1FirstArr = sc.d9m1FirstArr;
-        double[] d10Arr = sc.d10Arr;
-
-        int[] i4Arr = sc.i4Arr;
-        double[] d7Arr = sc.d7Arr;
-        double[] d7m1Arr = sc.d7m1Arr;
-        double[] d8Arr = sc.d8Arr;
-
-        double[] v1Arr = sc.v1Arr;
-        double[] v2Arr = sc.v2Arr;
-        double[] v3Arr = sc.v3Arr;
-        double[] v4Arr = sc.v4Arr;
-
         double d3 = 1.0;
-        int xzStride = zSize * ySize;
-
         for (int j = 0; j < octaves; j++) {
             int slot = octaveOffset + j;
-            int[] p = perms512[slot];
-            double[] gx = gradX512[slot];
-            double[] gy = gradY512[slot];
-            double[] gz = gradZ512[slot];
             double xo = coords[slot * 3];
             double yo = coords[slot * 3 + 1];
             double zo = coords[slot * 3 + 2];
 
-            double d0 = xOffset * d3 * xScale;
+            double d0 = wrapCoord(xOffset * d3 * xScale);
             double d1 = yOffset * d3 * yScale;
-            double d2 = zOffset * d3 * zScale;
-            long k = lfloor(d0);
-            long l = lfloor(d2);
-            d0 -= k;
-            d2 -= l;
-            k %= 16777216L;
-            l %= 16777216L;
-            d0 += k;
-            d2 += l;
-
+            double d2 = wrapCoord(zOffset * d3 * zScale);
             double xScaleOct = xScale * d3;
             double yScaleOct = yScale * d3;
             double zScaleOct = zScale * d3;
             double invScale = 1.0 / d3;
 
-            boolean allYChanged = true;
-            int prevL = -1;
-            for (int j4 = 0; j4 < ySize; j4++) {
-                double d9 = d1 + j4 * yScaleOct + yo;
-                int k4 = (int) d9;
-                if (d9 < k4) {
-                    k4--;
-                }
-                int l4 = k4 & 0xFF;
-                d9 -= k4;
-                l4Arr[j4] = l4;
-                d9FirstArr[j4] = d9;
-                d9m1FirstArr[j4] = d9 - 1.0;
-                d10Arr[j4] = d9 * d9 * d9 * (d9 * (d9 * 6.0 - 15.0) + 10.0);
-                if (j4 > 0 && l4 == prevL) {
-                    allYChanged = false;
-                }
-                prevL = l4;
-            }
-
-            for (int k3 = 0; k3 < zSize; k3++) {
-                double d7 = d2 + k3 * zScaleOct + zo;
-                int l3 = (int) d7;
-                if (d7 < l3) {
-                    l3--;
-                }
-                i4Arr[k3] = l3 & 0xFF;
-                d7 -= l3;
-                d7Arr[k3] = d7;
-                d7m1Arr[k3] = d7 - 1.0;
-                d8Arr[k3] = d7 * d7 * d7 * (d7 * (d7 * 6.0 - 15.0) + 10.0);
-            }
+            boolean allYChanged = precomputeY(d1, yScaleOct, yo, ySize,
+                    sc.l4Arr, sc.runIdArr, sc.d9FirstArr, sc.d9m1FirstArr, sc.d10Arr);
+            precomputeZ(d2, zScaleOct, zo, zSize, sc.i4Arr, sc.d7Arr, sc.d7m1Arr, sc.d8Arr);
 
             if (allYChanged) {
-                for (int l2 = 0; l2 < xSize; l2++) {
-                    double d5 = d0 + l2 * xScaleOct + xo;
-                    int i3 = (int) d5;
-                    if (d5 < i3) {
-                        i3--;
-                    }
-                    int j3 = i3 & 0xFF;
-                    d5 -= i3;
-                    double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
-                    double d5m1 = d5 - 1.0;
-                    int permX0 = p[j3];
-                    int permX1 = p[j3 + 1];
-                    int xBase = l2 * xzStride;
-
-                    for (int j4 = 0; j4 < ySize; j4++) {
-                        int l4 = l4Arr[j4];
-                        double d9 = d9FirstArr[j4];
-                        double d9m1 = d9m1FirstArr[j4];
-                        double d10 = d10Arr[j4];
-
-                        int ll = permX0 + l4;
-                        int p_ll = p[ll];
-                        int p_ll1 = p[ll + 1];
-                        int k1 = permX1 + l4;
-                        int p_k1 = p[k1];
-                        int p_k11 = p[k1 + 1];
-
-                        int outIdx = xBase + j4;
-                        for (int k3 = 0; k3 < zSize; k3++) {
-                            int i4 = i4Arr[k3];
-                            double d7 = d7Arr[k3];
-                            double d7m1 = d7m1Arr[k3];
-                            double d8 = d8Arr[k3];
-
-                            int i1 = p_ll + i4;
-                            int j1 = p_ll1 + i4;
-                            int l1 = p_k1 + i4;
-                            int i2 = p_k11 + i4;
-
-                            double v1 = lerp(d6,
-                                    gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
-                                    gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
-                            double v2 = lerp(d6,
-                                    gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
-                                    gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
-                            double v3 = lerp(d6,
-                                    gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
-                                    gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
-                            double v4 = lerp(d6,
-                                    gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
-                                    gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
-
-                            double d11 = lerp(d10, v1, v2);
-                            double d12 = lerp(d10, v3, v4);
-                            double d13 = lerp(d8, d11, d12);
-                            out[outIdx] += d13 * invScale;
-                            outIdx += ySize;
-                        }
-                    }
-                }
+                accumulateOctave3DAllY(out,
+                        tables.perms512[slot], tables.gradX512[slot], tables.gradY512[slot], tables.gradZ512[slot],
+                        xo, d0, xScaleOct, invScale, xSize, ySize, zSize, sc);
             } else {
-                for (int l2 = 0; l2 < xSize; l2++) {
-                    double d5 = d0 + l2 * xScaleOct + xo;
-                    int i3 = (int) d5;
-                    if (d5 < i3) {
-                        i3--;
+                accumulateOctave3DCached(out,
+                        tables.perms512[slot], tables.gradX512[slot], tables.gradY512[slot], tables.gradZ512[slot],
+                        xo, d0, xScaleOct, invScale, xSize, ySize, zSize, sc);
+            }
+            d3 /= 2.0;
+        }
+    }
+
+    private static void accumulateOctave3DAllY(
+            double[] out, int[] p, double[] gx, double[] gy, double[] gz,
+            double xo, double d0, double xScaleOct, double invScale,
+            int xSize, int ySize, int zSize, Scratch sc) {
+        int[] l4Arr = sc.l4Arr;
+        double[] d9Arr = sc.d9FirstArr;
+        double[] d9m1Arr = sc.d9m1FirstArr;
+        double[] d10Arr = sc.d10Arr;
+        int[] i4Arr = sc.i4Arr;
+        double[] d7Arr = sc.d7Arr;
+        double[] d7m1Arr = sc.d7m1Arr;
+        double[] d8Arr = sc.d8Arr;
+        int xzStride = zSize * ySize;
+
+        for (int l2 = 0; l2 < xSize; l2++) {
+            double d5 = d0 + l2 * xScaleOct + xo;
+            int i3 = (int) d5;
+            if (d5 < i3) {
+                i3--;
+            }
+            int j3 = i3 & 0xFF;
+            d5 -= i3;
+            double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
+            double d5m1 = d5 - 1.0;
+            int permX0 = p[j3];
+            int permX1 = p[j3 + 1];
+            int xBase = l2 * xzStride;
+
+            for (int j4 = 0; j4 < ySize; j4++) {
+                int l4 = l4Arr[j4];
+                double d9 = d9Arr[j4];
+                double d9m1 = d9m1Arr[j4];
+                double d10 = d10Arr[j4];
+
+                int ll = permX0 + l4;
+                int p_ll = p[ll];
+                int p_ll1 = p[ll + 1];
+                int k1 = permX1 + l4;
+                int p_k1 = p[k1];
+                int p_k11 = p[k1 + 1];
+
+                int outIdx = xBase + j4;
+                for (int k3 = 0; k3 < zSize; k3++) {
+                    int i4 = i4Arr[k3];
+                    double d7 = d7Arr[k3];
+                    double d7m1 = d7m1Arr[k3];
+                    int i1 = p_ll + i4;
+                    int j1 = p_ll1 + i4;
+                    int l1 = p_k1 + i4;
+                    int i2 = p_k11 + i4;
+
+                    double v1 = lerp(d6,
+                            gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
+                            gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
+                    double v2 = lerp(d6,
+                            gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
+                            gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
+                    double v3 = lerp(d6,
+                            gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
+                            gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
+                    double v4 = lerp(d6,
+                            gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
+                            gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
+
+                    double d11 = lerp(d10, v1, v2);
+                    double d12 = lerp(d10, v3, v4);
+                    out[outIdx] += lerp(d8Arr[k3], d11, d12) * invScale;
+                    outIdx += ySize;
+                }
+            }
+        }
+    }
+
+    private static void accumulateOctave3DCached(
+            double[] out, int[] p, double[] gx, double[] gy, double[] gz,
+            double xo, double d0, double xScaleOct, double invScale,
+            int xSize, int ySize, int zSize, Scratch sc) {
+        int[] l4Arr = sc.l4Arr;
+        double[] d9Arr = sc.d9FirstArr;
+        double[] d9m1Arr = sc.d9m1FirstArr;
+        double[] d10Arr = sc.d10Arr;
+        int[] i4Arr = sc.i4Arr;
+        double[] d7Arr = sc.d7Arr;
+        double[] d7m1Arr = sc.d7m1Arr;
+        double[] d8Arr = sc.d8Arr;
+        double[] v1Arr = sc.v1Arr;
+        double[] v2Arr = sc.v2Arr;
+        double[] v3Arr = sc.v3Arr;
+        double[] v4Arr = sc.v4Arr;
+        int xzStride = zSize * ySize;
+
+        for (int l2 = 0; l2 < xSize; l2++) {
+            double d5 = d0 + l2 * xScaleOct + xo;
+            int i3 = (int) d5;
+            if (d5 < i3) {
+                i3--;
+            }
+            int j3 = i3 & 0xFF;
+            d5 -= i3;
+            double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
+            double d5m1 = d5 - 1.0;
+            int permX0 = p[j3];
+            int permX1 = p[j3 + 1];
+            int xBase = l2 * xzStride;
+
+            int prevL4 = -1;
+            for (int j4 = 0; j4 < ySize; j4++) {
+                int l4 = l4Arr[j4];
+                double d10 = d10Arr[j4];
+                int outIdx = xBase + j4;
+
+                if (j4 == 0 || l4 != prevL4) {
+                    prevL4 = l4;
+                    double d9 = d9Arr[j4];
+                    double d9m1 = d9m1Arr[j4];
+                    int ll = permX0 + l4;
+                    int p_ll = p[ll];
+                    int p_ll1 = p[ll + 1];
+                    int k1 = permX1 + l4;
+                    int p_k1 = p[k1];
+                    int p_k11 = p[k1 + 1];
+
+                    for (int k3 = 0; k3 < zSize; k3++) {
+                        int i4 = i4Arr[k3];
+                        double d7 = d7Arr[k3];
+                        double d7m1 = d7m1Arr[k3];
+                        int i1 = p_ll + i4;
+                        int j1 = p_ll1 + i4;
+                        int l1 = p_k1 + i4;
+                        int i2 = p_k11 + i4;
+
+                        double v1 = lerp(d6,
+                                gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
+                                gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
+                        double v2 = lerp(d6,
+                                gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
+                                gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
+                        double v3 = lerp(d6,
+                                gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
+                                gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
+                        double v4 = lerp(d6,
+                                gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
+                                gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
+                        v1Arr[k3] = v1;
+                        v2Arr[k3] = v2;
+                        v3Arr[k3] = v3;
+                        v4Arr[k3] = v4;
+
+                        double d11 = lerp(d10, v1, v2);
+                        double d12 = lerp(d10, v3, v4);
+                        out[outIdx] += lerp(d8Arr[k3], d11, d12) * invScale;
+                        outIdx += ySize;
                     }
-                    int j3 = i3 & 0xFF;
-                    d5 -= i3;
-                    double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
-                    double d5m1 = d5 - 1.0;
-                    int permX0 = p[j3];
-                    int permX1 = p[j3 + 1];
-                    int xBase = l2 * xzStride;
-
-                    int prevL4 = -1;
-                    for (int j4 = 0; j4 < ySize; j4++) {
-                        int l4 = l4Arr[j4];
-                        double d10 = d10Arr[j4];
-                        int outIdx = xBase + j4;
-
-                        if (j4 == 0 || l4 != prevL4) {
-                            prevL4 = l4;
-                            double d9 = d9FirstArr[j4];
-                            double d9m1 = d9m1FirstArr[j4];
-
-                            int ll = permX0 + l4;
-                            int p_ll = p[ll];
-                            int p_ll1 = p[ll + 1];
-                            int k1 = permX1 + l4;
-                            int p_k1 = p[k1];
-                            int p_k11 = p[k1 + 1];
-
-                            for (int k3 = 0; k3 < zSize; k3++) {
-                                int i4 = i4Arr[k3];
-                                double d7 = d7Arr[k3];
-                                double d7m1 = d7m1Arr[k3];
-                                double d8 = d8Arr[k3];
-
-                                int i1 = p_ll + i4;
-                                int j1 = p_ll1 + i4;
-                                int l1 = p_k1 + i4;
-                                int i2 = p_k11 + i4;
-
-                                double v1 = lerp(d6,
-                                        gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
-                                        gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
-                                double v2 = lerp(d6,
-                                        gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
-                                        gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
-                                double v3 = lerp(d6,
-                                        gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
-                                        gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
-                                double v4 = lerp(d6,
-                                        gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
-                                        gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
-                                v1Arr[k3] = v1;
-                                v2Arr[k3] = v2;
-                                v3Arr[k3] = v3;
-                                v4Arr[k3] = v4;
-
-                                double d11 = lerp(d10, v1, v2);
-                                double d12 = lerp(d10, v3, v4);
-                                double d13 = lerp(d8, d11, d12);
-                                out[outIdx] += d13 * invScale;
-                                outIdx += ySize;
-                            }
-                        } else {
-                            for (int k3 = 0; k3 < zSize; k3++) {
-                                double d11 = lerp(d10, v1Arr[k3], v2Arr[k3]);
-                                double d12 = lerp(d10, v3Arr[k3], v4Arr[k3]);
-                                double d13 = lerp(d8Arr[k3], d11, d12);
-                                out[outIdx] += d13 * invScale;
-                                outIdx += ySize;
-                            }
-                        }
+                } else {
+                    for (int k3 = 0; k3 < zSize; k3++) {
+                        double d11 = lerp(d10, v1Arr[k3], v2Arr[k3]);
+                        double d12 = lerp(d10, v3Arr[k3], v4Arr[k3]);
+                        out[outIdx] += lerp(d8Arr[k3], d11, d12) * invScale;
+                        outIdx += ySize;
                     }
                 }
             }
-            d3 /= 2.0;
         }
     }
 
@@ -447,234 +446,232 @@ public final class Mc1122CpuReference {
             double[] out, OctaveTables tables, int octaveOffset, int octaves,
             int xOffset, int zOffset, double xScale, double yScale, double zScale,
             long[] colMasks, long[] xMasks, int[] zMasks, Scratch sc) {
-        int[][] perms512 = tables.perms512;
-        double[][] gradX512 = tables.gradX512;
-        double[][] gradY512 = tables.gradY512;
-        double[][] gradZ512 = tables.gradZ512;
         double[] coords = tables.coords();
-
-        int[] l4Arr = sc.l4Arr;
-        int[] runIdArr = sc.runIdArr;
-        double[] d9FirstArr = sc.d9FirstArr;
-        double[] d9m1FirstArr = sc.d9m1FirstArr;
-        double[] d10Arr = sc.d10Arr;
-
-        int[] i4Arr = sc.i4Arr;
-        double[] d7Arr = sc.d7Arr;
-        double[] d7m1Arr = sc.d7m1Arr;
-        double[] d8Arr = sc.d8Arr;
-
         double d3 = 1.0;
 
         for (int j = 0; j < octaves; j++) {
             int slot = octaveOffset + j;
-            int[] p = perms512[slot];
-            double[] gx = gradX512[slot];
-            double[] gy = gradY512[slot];
-            double[] gz = gradZ512[slot];
             double xo = coords[slot * 3];
             double yo = coords[slot * 3 + 1];
             double zo = coords[slot * 3 + 2];
 
-            double d0 = xOffset * d3 * xScale;
-            double d2 = zOffset * d3 * zScale;
-            long k = lfloor(d0);
-            long l = lfloor(d2);
-            d0 -= k;
-            d2 -= l;
-            k %= 16777216L;
-            l %= 16777216L;
-            d0 += k;
-            d2 += l;
-
+            double d0 = wrapCoord(xOffset * d3 * xScale);
+            double d2 = wrapCoord(zOffset * d3 * zScale);
             double xScaleOct = xScale * d3;
             double yScaleOct = yScale * d3;
             double zScaleOct = zScale * d3;
             double invScale = 1.0 / d3;
 
-            boolean allYChanged = true;
-            int prevL = -1;
-            int run = 0;
-            double firstD9 = 0.0;
-            double firstD9m1 = 0.0;
-            for (int j4 = 0; j4 < 33; j4++) {
-                double d9 = 0.0 + j4 * yScaleOct + yo;
-                int k4 = (int) d9;
-                if (d9 < k4) {
-                    k4--;
-                }
-                int l4 = k4 & 0xFF;
-                d9 -= k4;
-                if (j4 == 0 || l4 != prevL) {
-                    run++;
-                    firstD9 = d9;
-                    firstD9m1 = d9 - 1.0;
-                    prevL = l4;
-                } else {
-                    allYChanged = false;
-                }
-                l4Arr[j4] = l4;
-                runIdArr[j4] = run;
-                d9FirstArr[j4] = firstD9;
-                d9m1FirstArr[j4] = firstD9m1;
-                d10Arr[j4] = d9 * d9 * d9 * (d9 * (d9 * 6.0 - 15.0) + 10.0);
-            }
-
-            for (int k3 = 0; k3 < 5; k3++) {
-                double d7 = d2 + k3 * zScaleOct + zo;
-                int l3 = (int) d7;
-                if (d7 < l3) {
-                    l3--;
-                }
-                i4Arr[k3] = l3 & 0xFF;
-                d7 -= l3;
-                d7Arr[k3] = d7;
-                d7m1Arr[k3] = d7 - 1.0;
-                d8Arr[k3] = d7 * d7 * d7 * (d7 * (d7 * 6.0 - 15.0) + 10.0);
-            }
+            boolean allYChanged = precomputeY(0.0, yScaleOct, yo, 33,
+                    sc.l4Arr, sc.runIdArr, sc.d9FirstArr, sc.d9m1FirstArr, sc.d10Arr);
+            precomputeZ(d2, zScaleOct, zo, 5, sc.i4Arr, sc.d7Arr, sc.d7m1Arr, sc.d8Arr);
 
             if (allYChanged) {
-                for (int l2 = 0; l2 < 5; l2++) {
-                    long xm = xMasks[l2];
-                    if (xm == 0L) {
-                        continue;
-                    }
-                    double d5 = d0 + l2 * xScaleOct + xo;
-                    int i3 = (int) d5;
-                    if (d5 < i3) {
-                        i3--;
-                    }
-                    int j3 = i3 & 0xFF;
-                    d5 -= i3;
-                    double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
-                    double d5m1 = d5 - 1.0;
-                    int permX0 = p[j3];
-                    int permX1 = p[j3 + 1];
-                    int xBase = l2 * 165;
-                    int zMaskBase = l2 * 33;
-
-                    while (xm != 0L) {
-                        int j4 = Long.numberOfTrailingZeros(xm);
-                        xm &= xm - 1L;
-
-                        int l4 = l4Arr[j4];
-                        double d9 = d9FirstArr[j4];
-                        double d9m1 = d9m1FirstArr[j4];
-                        double d10 = d10Arr[j4];
-
-                        int ll = permX0 + l4;
-                        int p_ll = p[ll];
-                        int p_ll1 = p[ll + 1];
-                        int k1 = permX1 + l4;
-                        int p_k1 = p[k1];
-                        int p_k11 = p[k1 + 1];
-
-                        int zm = zMasks[zMaskBase + j4];
-                        while (zm != 0) {
-                            int k3 = Integer.numberOfTrailingZeros(zm);
-                            zm &= zm - 1;
-
-                            int i4 = i4Arr[k3];
-                            double d7 = d7Arr[k3];
-                            double d7m1 = d7m1Arr[k3];
-                            double d8 = d8Arr[k3];
-
-                            int i1 = p_ll + i4;
-                            int j1 = p_ll1 + i4;
-                            int l1 = p_k1 + i4;
-                            int i2 = p_k11 + i4;
-
-                            double v1 = lerp(d6,
-                                    gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
-                                    gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
-                            double v2 = lerp(d6,
-                                    gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
-                                    gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
-                            double v3 = lerp(d6,
-                                    gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
-                                    gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
-                            double v4 = lerp(d6,
-                                    gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
-                                    gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
-
-                            double d11 = lerp(d10, v1, v2);
-                            double d12 = lerp(d10, v3, v4);
-                            double d13 = lerp(d8, d11, d12);
-                            out[xBase + k3 * 33 + j4] += d13 * invScale;
-                        }
-                    }
-                }
+                accumulateOctave3DMaskedAllY(out,
+                        tables.perms512[slot], tables.gradX512[slot], tables.gradY512[slot], tables.gradZ512[slot],
+                        xo, d0, xScaleOct, invScale, xMasks, zMasks, sc);
             } else {
-                for (int l2 = 0; l2 < 5; l2++) {
-                    if (xMasks[l2] == 0L) {
-                        continue;
-                    }
-                    double d5 = d0 + l2 * xScaleOct + xo;
-                    int i3 = (int) d5;
-                    if (d5 < i3) {
-                        i3--;
-                    }
-                    int j3 = i3 & 0xFF;
-                    d5 -= i3;
-                    double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
-                    double d5m1 = d5 - 1.0;
-                    int permX0 = p[j3];
-                    int permX1 = p[j3 + 1];
-                    int colBase = l2 * 5;
+                accumulateOctave3DMaskedCached(out,
+                        tables.perms512[slot], tables.gradX512[slot], tables.gradY512[slot], tables.gradZ512[slot],
+                        xo, d0, xScaleOct, invScale, colMasks, xMasks, sc);
+            }
+            d3 /= 2.0;
+        }
+    }
 
+    private static void accumulateOctave3DMaskedAllY(
+            double[] out, int[] p, double[] gx, double[] gy, double[] gz,
+            double xo, double d0, double xScaleOct, double invScale,
+            long[] xMasks, int[] zMasks, Scratch sc) {
+        int[] l4Arr = sc.l4Arr;
+        double[] d9Arr = sc.d9FirstArr;
+        double[] d9m1Arr = sc.d9m1FirstArr;
+        double[] d10Arr = sc.d10Arr;
+        int[] i4Arr = sc.i4Arr;
+        double[] d7Arr = sc.d7Arr;
+        double[] d7m1Arr = sc.d7m1Arr;
+        double[] d8Arr = sc.d8Arr;
+
+        for (int l2 = 0; l2 < 5; l2++) {
+            long xm = xMasks[l2];
+            if (xm == 0L) {
+                continue;
+            }
+            double d5 = d0 + l2 * xScaleOct + xo;
+            int i3 = (int) d5;
+            if (d5 < i3) {
+                i3--;
+            }
+            int j3 = i3 & 0xFF;
+            d5 -= i3;
+            double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
+            double d5m1 = d5 - 1.0;
+            int permX0 = p[j3];
+            int permX1 = p[j3 + 1];
+            int xBase = l2 * 165;
+            int zMaskBase = l2 * 33;
+
+            while (xm != 0L) {
+                int j4 = Long.numberOfTrailingZeros(xm);
+                xm &= xm - 1L;
+
+                int l4 = l4Arr[j4];
+                double d9 = d9Arr[j4];
+                double d9m1 = d9m1Arr[j4];
+                double d10 = d10Arr[j4];
+
+                int ll = permX0 + l4;
+                int p_ll = p[ll];
+                int p_ll1 = p[ll + 1];
+                int k1 = permX1 + l4;
+                int p_k1 = p[k1];
+                int p_k11 = p[k1 + 1];
+
+                int zm = zMasks[zMaskBase + j4];
+                if (zm == ALL_Z5_MASK) {
+                    int outIdx = xBase + j4;
                     for (int k3 = 0; k3 < 5; k3++) {
-                        long cm = colMasks[colBase + k3];
-                        if (cm == 0L) {
-                            continue;
-                        }
                         int i4 = i4Arr[k3];
                         double d7 = d7Arr[k3];
                         double d7m1 = d7m1Arr[k3];
-                        double d8 = d8Arr[k3];
-                        int outBase = (colBase + k3) * 33;
+                        int i1 = p_ll + i4;
+                        int j1 = p_ll1 + i4;
+                        int l1 = p_k1 + i4;
+                        int i2 = p_k11 + i4;
 
-                        int prevRun = 0;
-                        double v1 = 0.0, v2 = 0.0, v3 = 0.0, v4 = 0.0;
-                        while (cm != 0L) {
-                            int j4 = Long.numberOfTrailingZeros(cm);
-                            cm &= cm - 1L;
-                            int r = runIdArr[j4];
-                            if (r != prevRun) {
-                                prevRun = r;
-                                int l4 = l4Arr[j4];
-                                double d9 = d9FirstArr[j4];
-                                double d9m1 = d9m1FirstArr[j4];
+                        double v1 = lerp(d6,
+                                gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
+                                gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
+                        double v2 = lerp(d6,
+                                gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
+                                gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
+                        double v3 = lerp(d6,
+                                gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
+                                gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
+                        double v4 = lerp(d6,
+                                gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
+                                gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
 
-                                int ll = permX0 + l4;
-                                int i1 = p[ll] + i4;
-                                int j1 = p[ll + 1] + i4;
-                                int k1 = permX1 + l4;
-                                int l1 = p[k1] + i4;
-                                int i2 = p[k1 + 1] + i4;
+                        double d11 = lerp(d10, v1, v2);
+                        double d12 = lerp(d10, v3, v4);
+                        out[outIdx] += lerp(d8Arr[k3], d11, d12) * invScale;
+                        outIdx += 33;
+                    }
+                } else {
+                    while (zm != 0) {
+                        int k3 = Integer.numberOfTrailingZeros(zm);
+                        zm &= zm - 1;
 
-                                v1 = lerp(d6,
-                                        gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
-                                        gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
-                                v2 = lerp(d6,
-                                        gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
-                                        gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
-                                v3 = lerp(d6,
-                                        gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
-                                        gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
-                                v4 = lerp(d6,
-                                        gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
-                                        gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
-                            }
-                            double d10 = d10Arr[j4];
-                            double d11 = lerp(d10, v1, v2);
-                            double d12 = lerp(d10, v3, v4);
-                            double d13 = lerp(d8, d11, d12);
-                            out[outBase + j4] += d13 * invScale;
-                        }
+                        int i4 = i4Arr[k3];
+                        double d7 = d7Arr[k3];
+                        double d7m1 = d7m1Arr[k3];
+                        int i1 = p_ll + i4;
+                        int j1 = p_ll1 + i4;
+                        int l1 = p_k1 + i4;
+                        int i2 = p_k11 + i4;
+
+                        double v1 = lerp(d6,
+                                gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
+                                gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
+                        double v2 = lerp(d6,
+                                gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
+                                gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
+                        double v3 = lerp(d6,
+                                gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
+                                gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
+                        double v4 = lerp(d6,
+                                gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
+                                gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
+
+                        double d11 = lerp(d10, v1, v2);
+                        double d12 = lerp(d10, v3, v4);
+                        out[xBase + k3 * 33 + j4] += lerp(d8Arr[k3], d11, d12) * invScale;
                     }
                 }
             }
-            d3 /= 2.0;
+        }
+    }
+
+    private static void accumulateOctave3DMaskedCached(
+            double[] out, int[] p, double[] gx, double[] gy, double[] gz,
+            double xo, double d0, double xScaleOct, double invScale,
+            long[] colMasks, long[] xMasks, Scratch sc) {
+        int[] l4Arr = sc.l4Arr;
+        int[] runIdArr = sc.runIdArr;
+        double[] d9FirstArr = sc.d9FirstArr;
+        double[] d9m1FirstArr = sc.d9m1FirstArr;
+        double[] d10Arr = sc.d10Arr;
+        int[] i4Arr = sc.i4Arr;
+        double[] d7Arr = sc.d7Arr;
+        double[] d7m1Arr = sc.d7m1Arr;
+        double[] d8Arr = sc.d8Arr;
+
+        for (int l2 = 0; l2 < 5; l2++) {
+            if (xMasks[l2] == 0L) {
+                continue;
+            }
+            double d5 = d0 + l2 * xScaleOct + xo;
+            int i3 = (int) d5;
+            if (d5 < i3) {
+                i3--;
+            }
+            int j3 = i3 & 0xFF;
+            d5 -= i3;
+            double d6 = d5 * d5 * d5 * (d5 * (d5 * 6.0 - 15.0) + 10.0);
+            double d5m1 = d5 - 1.0;
+            int permX0 = p[j3];
+            int permX1 = p[j3 + 1];
+            int colBase = l2 * 5;
+
+            for (int k3 = 0; k3 < 5; k3++) {
+                long cm = colMasks[colBase + k3];
+                if (cm == 0L) {
+                    continue;
+                }
+                int i4 = i4Arr[k3];
+                double d7 = d7Arr[k3];
+                double d7m1 = d7m1Arr[k3];
+                double d8 = d8Arr[k3];
+                int outBase = (colBase + k3) * 33;
+
+                int prevRun = 0;
+                double v1 = 0.0, v2 = 0.0, v3 = 0.0, v4 = 0.0;
+                while (cm != 0L) {
+                    int j4 = Long.numberOfTrailingZeros(cm);
+                    cm &= cm - 1L;
+                    int r = runIdArr[j4];
+                    if (r != prevRun) {
+                        prevRun = r;
+                        int l4 = l4Arr[j4];
+                        double d9 = d9FirstArr[j4];
+                        double d9m1 = d9m1FirstArr[j4];
+
+                        int ll = permX0 + l4;
+                        int i1 = p[ll] + i4;
+                        int j1 = p[ll + 1] + i4;
+                        int k1 = permX1 + l4;
+                        int l1 = p[k1] + i4;
+                        int i2 = p[k1 + 1] + i4;
+
+                        v1 = lerp(d6,
+                                gx[i1] * d5 + gy[i1] * d9 + gz[i1] * d7,
+                                gx[l1] * d5m1 + gy[l1] * d9 + gz[l1] * d7);
+                        v2 = lerp(d6,
+                                gx[j1] * d5 + gy[j1] * d9m1 + gz[j1] * d7,
+                                gx[i2] * d5m1 + gy[i2] * d9m1 + gz[i2] * d7);
+                        v3 = lerp(d6,
+                                gx[i1 + 1] * d5 + gy[i1 + 1] * d9 + gz[i1 + 1] * d7m1,
+                                gx[l1 + 1] * d5m1 + gy[l1 + 1] * d9 + gz[l1 + 1] * d7m1);
+                        v4 = lerp(d6,
+                                gx[j1 + 1] * d5 + gy[j1 + 1] * d9m1 + gz[j1 + 1] * d7m1,
+                                gx[i2 + 1] * d5m1 + gy[i2 + 1] * d9m1 + gz[i2 + 1] * d7m1);
+                    }
+                    double d10 = d10Arr[j4];
+                    double d11 = lerp(d10, v1, v2);
+                    double d12 = lerp(d10, v3, v4);
+                    out[outBase + j4] += lerp(d8, d11, d12) * invScale;
+                }
+            }
         }
     }
 
@@ -706,9 +703,25 @@ public final class Mc1122CpuReference {
                 x, 0, z, 5, 33, 5,
                 f / s.mainNoiseScaleX(), f1 / s.mainNoiseScaleY(), f / s.mainNoiseScaleZ(), sc);
 
-        // Build exact demand masks for minRegion and maxRegion from mainRegion's clampedLerp slide:
-        //   d4 < 0.0 => maxRegion[i] is never used
-        //   d4 > 1.0 => minRegion[i] is never used
+        int anyFlags = buildDemandMasks(mainRegion, sc);
+        if ((anyFlags & 1) != 0) {
+            Arrays.fill(minRegion, 0.0);
+            accumulateOctaves3DMasked5x33x5(minRegion,
+                    tables, Mc1122OverworldParams.MIN_LIMIT_OFFSET, Mc1122OverworldParams.MIN_LIMIT_OCTAVES,
+                    x, z, f, f1, f, sc.minColMasks, sc.minXMasks, sc.minZMasks, sc);
+        }
+        if ((anyFlags & 2) != 0) {
+            Arrays.fill(maxRegion, 0.0);
+            accumulateOctaves3DMasked5x33x5(maxRegion,
+                    tables, Mc1122OverworldParams.MAX_LIMIT_OFFSET, Mc1122OverworldParams.MAX_LIMIT_OCTAVES,
+                    x, z, f, f1, f, sc.maxColMasks, sc.maxXMasks, sc.maxZMasks, sc);
+        }
+
+        return assembleHeightmap(s, biomeWeights, biomeBaseHeights, biomeHeightVars, biomeOffset,
+                depthRegion, mainRegion, minRegion, maxRegion);
+    }
+
+    private static int buildDemandMasks(double[] mainRegion, Scratch sc) {
         long[] minColMasks = sc.minColMasks;
         long[] maxColMasks = sc.maxColMasks;
         long[] minXMasks = sc.minXMasks;
@@ -751,20 +764,13 @@ public final class Mc1122CpuReference {
             anyMin |= minX;
             anyMax |= maxX;
         }
+        return (anyMin != 0L ? 1 : 0) | (anyMax != 0L ? 2 : 0);
+    }
 
-        if (anyMin != 0L) {
-            Arrays.fill(minRegion, 0.0);
-            accumulateOctaves3DMasked5x33x5(minRegion,
-                    tables, Mc1122OverworldParams.MIN_LIMIT_OFFSET, Mc1122OverworldParams.MIN_LIMIT_OCTAVES,
-                    x, z, f, f1, f, minColMasks, minXMasks, minZMasks, sc);
-        }
-        if (anyMax != 0L) {
-            Arrays.fill(maxRegion, 0.0);
-            accumulateOctaves3DMasked5x33x5(maxRegion,
-                    tables, Mc1122OverworldParams.MAX_LIMIT_OFFSET, Mc1122OverworldParams.MAX_LIMIT_OCTAVES,
-                    x, z, f, f1, f, maxColMasks, maxXMasks, maxZMasks, sc);
-        }
-
+    private static double[] assembleHeightmap(
+            Settings s, float[] biomeWeights,
+            float[] biomeBaseHeights, float[] biomeHeightVars, int biomeOffset,
+            double[] depthRegion, double[] mainRegion, double[] minRegion, double[] maxRegion) {
         double[] heightMap = new double[Mc1122OverworldParams.HEIGHTMAP_SIZE];
         int i = 0;
         int j = 0;
@@ -788,7 +794,7 @@ public final class Mc1122CpuReference {
 
                 for (int j1 = -2; j1 <= 2; j1++) {
                     int bRow = biomeOffset + (k + j1 + 2);
-                    int wRow = (j1 + 2);
+                    int wRow = j1 + 2;
                     for (int k1 = -2; k1 <= 2; k1++) {
                         int bIdx = bRow + (l + k1 + 2) * 10;
                         float b1Base = biomeBaseHeights[bIdx];
@@ -893,67 +899,73 @@ public final class Mc1122CpuReference {
                     double n3 = heightMap[k1 + i2 + 1];
                     double n4 = heightMap[l1 + i2 + 1];
 
-                    double maxBot = Math.max(Math.max(d1, d2), Math.max(d3, d4));
-                    double maxTop = Math.max(Math.max(n1, n2), Math.max(n3, n4));
-                    double maxAll = Math.max(maxBot, maxTop);
+                    double maxAll = Math.max(Math.max(Math.max(d1, d2), Math.max(d3, d4)),
+                            Math.max(Math.max(n1, n2), Math.max(n3, n4)));
                     int yBase = i2 << 3;
 
                     if (maxAll < -CELL_EPS) {
                         if (yBase >= seaLevel) {
-                            // Whole 4x4x8 cell is air above sea level; primerOut is zero-initialised.
                             continue;
                         }
                         if (yBase + 7 < seaLevel) {
-                            // Whole 4x4x8 cell is ocean below sea level.
                             fillCell(primerOut, primerOffset, iBase, lBase, yBase, oceanStateId);
                             continue;
                         }
                     } else {
-                        double minBot = Math.min(Math.min(d1, d2), Math.min(d3, d4));
-                        double minTop = Math.min(Math.min(n1, n2), Math.min(n3, n4));
-                        if (Math.min(minBot, minTop) > CELL_EPS) {
-                            // Whole 4x4x8 cell is solid stone.
+                        double minAll = Math.min(Math.min(Math.min(d1, d2), Math.min(d3, d4)),
+                                Math.min(Math.min(n1, n2), Math.min(n3, n4)));
+                        if (minAll > CELL_EPS) {
                             fillCell(primerOut, primerOffset, iBase, lBase, yBase, stoneStateId);
                             continue;
                         }
                     }
 
-                    double d5 = (n1 - d1) * 0.125;
-                    double d6 = (n2 - d2) * 0.125;
-                    double d7 = (n3 - d3) * 0.125;
-                    double d8 = (n4 - d4) * 0.125;
-
-                    for (int j2 = 0; j2 < 8; j2++) {
-                        double d10 = d1;
-                        double d11 = d2;
-                        double d12 = (d3 - d1) * 0.25;
-                        double d13 = (d4 - d2) * 0.25;
-                        int wy = yBase + j2;
-                        char belowSea = wy < seaLevel ? oceanStateId : 0;
-
-                        for (int k2 = 0; k2 < 4; k2++) {
-                            double d15 = d10;
-                            double d16 = (d11 - d10) * 0.25;
-                            d15 -= d16;
-                            int wxShift = (iBase + k2) << 12;
-
-                            for (int l2 = 0; l2 < 4; l2++) {
-                                d15 += d16;
-                                char state = d15 > 0.0 ? stoneStateId : belowSea;
-                                if (state != 0) {
-                                    primerOut[primerOffset + (wxShift | ((lBase + l2) << 8) | wy)] = state;
-                                }
-                            }
-                            d10 += d12;
-                            d11 += d13;
-                        }
-                        d1 += d5;
-                        d2 += d6;
-                        d3 += d7;
-                        d4 += d8;
-                    }
+                    fillMixedCell(d1, d2, d3, d4, n1, n2, n3, n4,
+                            yBase, seaLevel, stoneStateId, oceanStateId,
+                            primerOut, primerOffset, iBase, lBase);
                 }
             }
+        }
+    }
+
+    private static void fillMixedCell(
+            double d1, double d2, double d3, double d4,
+            double n1, double n2, double n3, double n4,
+            int yBase, int seaLevel, char stoneStateId, char oceanStateId,
+            char[] primerOut, int primerOffset, int iBase, int lBase) {
+        double d5 = (n1 - d1) * 0.125;
+        double d6 = (n2 - d2) * 0.125;
+        double d7 = (n3 - d3) * 0.125;
+        double d8 = (n4 - d4) * 0.125;
+
+        for (int j2 = 0; j2 < 8; j2++) {
+            double d10 = d1;
+            double d11 = d2;
+            double d12 = (d3 - d1) * 0.25;
+            double d13 = (d4 - d2) * 0.25;
+            int wy = yBase + j2;
+            char belowSea = wy < seaLevel ? oceanStateId : 0;
+
+            for (int k2 = 0; k2 < 4; k2++) {
+                double d15 = d10;
+                double d16 = (d11 - d10) * 0.25;
+                d15 -= d16;
+                int wxShift = (iBase + k2) << 12;
+
+                for (int l2 = 0; l2 < 4; l2++) {
+                    d15 += d16;
+                    char state = d15 > 0.0 ? stoneStateId : belowSea;
+                    if (state != 0) {
+                        primerOut[primerOffset + (wxShift | ((lBase + l2) << 8) | wy)] = state;
+                    }
+                }
+                d10 += d12;
+                d11 += d13;
+            }
+            d1 += d5;
+            d2 += d6;
+            d3 += d7;
+            d4 += d8;
         }
     }
 
