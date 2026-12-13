@@ -67,7 +67,11 @@ public record SuperChunkConfig(
         boolean lithiumFluidFlow,
         // C2ME chunk system (2026-12-13): status-scheduled chunk pipeline
         // (worldgen.chunkSystem). Appended at the end like the bundles above.
-        boolean chunkSystemEnabled
+        boolean chunkSystemEnabled,
+        // q-superchunk-port-0280 (2026-12-13): Lithium sectioned entity
+        // movement tracking adapted to Chunk entity lists (hopper fast
+        // paths). Appended at the end like the bundles above.
+        boolean lithiumEntityTracking
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -115,7 +119,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true);
+                false, defaultWorkerCount(), true, true, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -288,6 +292,8 @@ public record SuperChunkConfig(
                 true,
                 // C2ME chunk system default: on (eligible providers only;
                 // worldgen.chunkSystem=false is the kill switch).
+                true,
+                // q-superchunk-port-0280: lithium.entityTracking default on.
                 true
         );
     }
@@ -659,6 +665,7 @@ public record SuperChunkConfig(
         int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
         boolean lithiumFluidFlow = parseBool(props, "lithium.fluidFlow", def.lithiumFluidFlow());
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
+        boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -715,7 +722,8 @@ public record SuperChunkConfig(
                 distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
-                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled);
+                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
+                lithiumEntityTracking);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -805,6 +813,11 @@ public record SuperChunkConfig(
                 # BlockDynamicLiquid): BFS + cached block states instead of
                 # the vanilla recursive slope search (q-0272 re-review).
                 lithium.fluidFlow=%s
+                # Sectioned entity movement tracking (Lithium entity
+                # tracking adapted to 1.12.2 Chunk entity lists): hopper
+                # entity scans are skipped while nothing moved in range
+                # (q-superchunk-port-0280).
+                lithium.entityTracking=%s
 
                 # Vulkan GPU terrain offload (opt-in; falls back to CPU if unavailable)
                 gpu.enabled=%s
@@ -904,6 +917,7 @@ public record SuperChunkConfig(
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),
                 cfg.lithiumFluidFlow(),
+                cfg.lithiumEntityTracking(),
                 cfg.gpuConfig().enabled(),
                 cfg.gpuConfig().desiredFp().token(),
                 cfg.gpuConfig().deviceFilter(),

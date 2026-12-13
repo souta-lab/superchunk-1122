@@ -6,7 +6,9 @@ import it.unimi.dsi.fastutil.longs.Long2ReferenceLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ReferenceMap;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
 import dev.superchunk.SuperChunkMod;
@@ -79,6 +81,15 @@ public class PlayerNoTickLoader {
     private boolean recreateIterators = false;
     private volatile long pendingLoadsCountSnapshot = 0L;
     private volatile int managedChunksCountSnapshot = 0;
+    // q-superchunk-port-0277: immutable copy of managedChunks, refreshed on
+    // the same cadence as the count snapshot, so the tick gates can query
+    // membership from the server thread without touching the live set
+    // (mutated on the scheduler thread). A refresh lag of one scheduler
+    // tick is safe in both directions: a newly managed chunk ticks for a
+    // few more ticks (performance only), and a released chunk either has
+    // a player entry by then (the gates check entries first) or is no
+    // longer in the block-tick iterable at all.
+    private volatile LongSet managedChunksSnapshot = LongSets.EMPTY_SET;
 
     // ForgeChunkManager keep-alive state. Mutated only on the server thread
     // (every entry point below runs inside a scheduled task there).
@@ -198,11 +209,19 @@ public class PlayerNoTickLoader {
         }
 
         this.managedChunksCountSnapshot = this.managedChunks.size();
+        this.managedChunksSnapshot = this.managedChunks.isEmpty()
+                ? LongSets.EMPTY_SET
+                : LongSets.unmodifiable(new LongOpenHashSet(this.managedChunks));
     }
 
     /** Diagnostic gauge: size of the no-tick ring this loader holds. */
     public int getManagedChunksCount() {
         return this.managedChunksCountSnapshot;
+    }
+
+    /** q-superchunk-port-0277: snapshot membership query (any thread). */
+    public boolean isManagedChunk(long pos) {
+        return this.managedChunksSnapshot.contains(pos);
     }
 
     private boolean addOneTicket() {

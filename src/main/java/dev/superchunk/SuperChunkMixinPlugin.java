@@ -256,6 +256,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.contains(".mixin.server.")
                 || mixinClassName.contains(".mixin.dist.")
                 || mixinClassName.contains(".mixin.threading.")
+                || mixinClassName.contains(".mixin.lithium.tracking.")
                 || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
@@ -335,6 +336,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 && (mixinClassName.contains(".mixin.lithium.hopper.")
                         || mixinClassName.contains(".mixin.lithium.blockentityticking.")
                         || mixinClassName.contains(".mixin.lithium.tickscheduler.")
+                        || mixinClassName.contains(".mixin.lithium.tracking.")
                         || mixinClassName.contains(".mixin.lithium.collisions."))) {
             return false;
         }
