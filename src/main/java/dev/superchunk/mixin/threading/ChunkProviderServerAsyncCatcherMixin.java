@@ -43,7 +43,8 @@ public abstract class ChunkProviderServerAsyncCatcherMixin {
     public WorldServer world;
 
     @Inject(method = "tick", at = @At("HEAD"))
-    private void superchunk$preventAsyncTick(CallbackInfo ci) {
+    private void superchunk$preventAsyncTick(
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Boolean> cir) {
         AsyncCatcher.requireOnServerThread(this.world, "ChunkProviderServer#tick");
     }
 }

@@ -51,7 +51,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class AnvilChunkLoaderAsyncCatcherMixin {
 
     @Inject(method = "loadChunk", at = @At("HEAD"))
-    private void superchunk$preventAsyncEntityLoad(World worldIn, int x, int z, CallbackInfo ci) {
+    private void superchunk$preventAsyncEntityLoad(World worldIn, int x, int z,
+            org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<Chunk> cir) {
         AsyncCatcher.requireOnServerThread(worldIn, "AnvilChunkLoader#loadChunk");
     }
 
