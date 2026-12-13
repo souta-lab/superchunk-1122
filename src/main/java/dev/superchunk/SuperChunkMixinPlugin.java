@@ -224,7 +224,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 || mixinClassName.contains(".mixin.chunkio.")
                 || mixinClassName.contains(".mixin.server.")
                 || mixinClassName.contains(".mixin.dist.")
-                || mixinClassName.contains(".mixin.threading."))) {
+                || mixinClassName.contains(".mixin.threading.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         // dist.* (predictive generation + player-move ordering): config gate above.
@@ -298,7 +299,8 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             // condition at all. Compat wins: stand down.
             return false;
         }
-        if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
+        if (this.hasOpenTerrainGenerator && (mixinClassName.contains(".mixin.worldgen.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         // q-superchunk-port-0242: the VMP player index hooks PlayerChunkMap,
