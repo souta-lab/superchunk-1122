@@ -24,8 +24,9 @@ import org.apache.logging.log4j.Logger;
  * {@code ntManaged} = notickvd {@code PlayerNoTickLoader} managed-chunk count; {@code ntPending}
  * = its outstanding spiral-iterator loads. Plus global {@code mspt} and JVM heap.
  * [1.12.2] Only {@code loaded} has a counterpart ({@code ChunkProviderServer.loadedChunks});
- * {@code item}/{@code ntManaged}/{@code ntPending} stay -1 (no FlowSched/notickvd here) and
- * {@code mspt} stays -1.0 (no public average-tick-time accessor).
+ * {@code item} stays -1 (no FlowSched here); {@code ntManaged}/{@code ntPending} read the
+ * notickvd NoTickSystem when the module is enabled and stay -1 otherwise. {@code mspt}
+ * stays -1.0 (no public average-tick-time accessor).
  *
  * <p>Enabled by default while we chase the fly-straight leak; disable with
  * {@code -Dsuperchunk.diag.chunkCensus=false}.
@@ -98,14 +99,19 @@ public final class ChunkCensus {
                     }
                 } catch (Throwable ignored) {
                 }
-                // No 1.12.2 counterpart: the upstream item/ntManaged/ntPending columns
-                // read the FlowSched chunk system and the notickvd NoTickSystem, neither
-                // of which exists on the 1.12.2 side (prefetch counters live behind
-                // private state in TerrainPrefetchPool / SuperChunkDiag with no accessor).
-                // Columns kept at the -1 sentinel so the log shape matches upstream.
+                // The upstream item column reads the FlowSched chunk system,
+                // which has no 1.12.2 counterpart, so it stays at the -1
+                // sentinel. The nt columns read the notickvd NoTickSystem
+                // through ChunkTicketManagerExtension (peripheral wiring
+                // pass); they stay -1 when the notickvd module is disabled
+                // and the extension was never applied to the player chunk map.
                 int item = -1;
                 int ntManaged = -1;
                 long ntPending = -1;
+                if (level.getPlayerChunkMap() instanceof dev.superchunk.notickvd.common.ChunkTicketManagerExtension ext) {
+                    ntManaged = ext.c2me$getManagedChunksCount();
+                    ntPending = ext.c2me$getPendingLoadsCount();
+                }
                 sb.append(' ').append(level.provider.getDimensionType().getName())
                         .append("[item=").append(item)
                         .append(" loaded=").append(loaded)

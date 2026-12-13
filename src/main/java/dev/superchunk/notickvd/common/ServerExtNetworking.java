@@ -58,7 +58,11 @@ public final class ServerExtNetworking {
         }
     }
 
-    private static final class ServerHandler implements IMessageHandler<ExtRenderDistance, IMessage> {
+    // Public: SimpleNetworkWrapper.registerMessage(Class, ...) instantiates
+    // the handler reflectively, so a private nested class crashes channel
+    // registration with IllegalAccessException (found by the peripheral
+    // wiring pass's first live run of NoTickVDInitializer.init()).
+    public static final class ServerHandler implements IMessageHandler<ExtRenderDistance, IMessage> {
 
         @Override
         public IMessage onMessage(ExtRenderDistance message, MessageContext ctx) {
