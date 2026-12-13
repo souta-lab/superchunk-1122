@@ -9,13 +9,20 @@ import it.unimi.dsi.fastutil.longs.LongLinkedOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
+import dev.superchunk.SuperChunkMod;
 import net.minecraft.world.WorldServer;
 import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.gen.ChunkProviderServer;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.server.management.PlayerChunkMap;
+import net.minecraftforge.common.ForgeChunkManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongFunction;
@@ -38,13 +45,15 @@ import java.util.function.LongFunction;
  *       there (the existing SuperChunk prefetch wiring inside
  *       ChunkProviderServer handles generation), and the returned chunk
  *       completes the future.</li>
- *   <li>TODO(1122): force-loading tickets. Upstream's vanilla ticket kept
- *       DistanceManager from unloading no-tick chunks. 1.12.2's analogue is
- *       a ForgeChunkManager ticket (or a PlayerChunkMap-side keep-alive);
- *       no such request is issued yet, so managed chunks rely on the
- *       surrounding vanilla player chunks / prefetch ring to stay loaded.
- *       Integration stage must add the ForgeChunkManager ticket lifecycle
- *       (request on addTicket, release on removeTicket0).</li>
+ *   <li>Force-loading tickets (peripheral wiring pass): upstream's vanilla
+ *       ticket kept DistanceManager from unloading no-tick chunks. The 1.12.2
+ *       analogue is a ForgeChunkManager ticket lifecycle: a chunk is forced
+ *       when its load completes ({@code loadChunk0}) and unforced when its
+ *       ticket is removed ({@code removeTicket0}), after which the chunk is
+ *       handed back to vanilla unloading. Tickets are requested lazily, one
+ *       per {@code getMaxChunkListDepth()} forced chunks, and all released
+ *       when the loader closes. If Forge's ticket budget is exhausted the
+ *       load still proceeds unforced (the pre-wiring behaviour).</li>
  * </ul>
  */
 public class PlayerNoTickLoader {
@@ -70,6 +79,13 @@ public class PlayerNoTickLoader {
     private boolean recreateIterators = false;
     private volatile long pendingLoadsCountSnapshot = 0L;
     private volatile int managedChunksCountSnapshot = 0;
+
+    // ForgeChunkManager keep-alive state. Mutated only on the server thread
+    // (every entry point below runs inside a scheduled task there).
+    private final List<ForgeChunkManager.Ticket> forceTickets = new ArrayList<>();
+    private final Map<Long, ForgeChunkManager.Ticket> forceTicketByChunk = new HashMap<>();
+    private boolean forceTicketUnavailable = false;
+    private boolean ticketsReleased = false;
 
     /** 1.12.2 ChunkPos has no static getX/getZ(long); unpack ChunkPos.asLong by hand. */
     private static int unpackX(long packed) {
@@ -107,6 +123,10 @@ public class PlayerNoTickLoader {
     public void tick() {
         if (this.closing.get()) {
             clearTickets();
+            if (!this.ticketsReleased) {
+                this.ticketsReleased = true;
+                releaseAllForceTickets();
+            }
             return;
         }
 
@@ -219,9 +239,9 @@ public class PlayerNoTickLoader {
     private CompletableFuture<Void> loadChunk0(int x, int z) {
         // 1.12.2 adaptation (see class Javadoc): upstream added a chunk-system
         // ticket and awaited SERVER_ACCESSIBLE; here the load is queued onto
-        // the server thread and ChunkProviderServer.provideChunk completes it.
-        // TODO(1122): also request a ForgeChunkManager force-load ticket for
-        // (x, z) here (upstream's vanilla DistanceManager ticket at level 33).
+        // the server thread and ChunkProviderServer.provideChunk completes it,
+        // and the ForgeChunkManager ticket (upstream's vanilla DistanceManager
+        // ticket at level 33) is requested for the loaded chunk.
         CompletableFuture<Void> future = new CompletableFuture<>();
         WorldServer world = this.playerChunkMap.getWorldServer();
         world.addScheduledTask(() -> {
@@ -233,6 +253,7 @@ public class PlayerNoTickLoader {
                 return;
             }
             if (chunk != null) {
+                this.forceLoad(x, z);
                 future.complete(null);
             } else {
                 future.completeExceptionally(new IllegalStateException(
@@ -242,15 +263,80 @@ public class PlayerNoTickLoader {
         return future;
     }
 
+    /** Server thread only: keep (x, z) loaded via a ForgeChunkManager ticket. */
+    private void forceLoad(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        if (this.forceTicketByChunk.containsKey(key)) {
+            return;
+        }
+        ForgeChunkManager.Ticket ticket = null;
+        for (ForgeChunkManager.Ticket candidate : this.forceTickets) {
+            if (candidate.getChunkList().size() < candidate.getMaxChunkListDepth()) {
+                ticket = candidate;
+                break;
+            }
+        }
+        if (ticket == null) {
+            if (SuperChunkMod.INSTANCE == null) {
+                return;
+            }
+            try {
+                ticket = ForgeChunkManager.requestTicket(SuperChunkMod.INSTANCE,
+                        this.playerChunkMap.getWorldServer(), ForgeChunkManager.Type.NORMAL);
+            } catch (Throwable t) {
+                ticket = null;
+            }
+            if (ticket == null) {
+                if (!this.forceTicketUnavailable) {
+                    this.forceTicketUnavailable = true;
+                    LOGGER.warn("ForgeChunkManager ticket budget exhausted; no-tick chunks will not be force-kept");
+                }
+                return;
+            }
+            this.forceTickets.add(ticket);
+        }
+        ForgeChunkManager.forceChunk(ticket, new ChunkPos(x, z));
+        this.forceTicketByChunk.put(key, ticket);
+    }
+
     private void removeTicket0(int x, int z) {
-        // TODO(1122): release the ForgeChunkManager force-load ticket for
-        // (x, z) on the server thread (upstream removed both the chunk-system
-        // ticket and the vanilla DistanceManager ticket). No ticket is held
-        // yet (see loadChunk0), so the removal is presently a no-op queued
-        // for symmetry with the upstream main-thread handoff shape.
+        // Release the ForgeChunkManager force-load ticket for (x, z) on the
+        // server thread (upstream removed both the chunk-system ticket and the
+        // vanilla DistanceManager ticket), then hand the chunk back to vanilla
+        // unloading unless a player entry is watching it.
         WorldServer world = this.playerChunkMap.getWorldServer();
         world.addScheduledTask(() -> {
-            // no-op until the ticket lifecycle lands (see TODO above)
+            long key = ChunkPos.asLong(x, z);
+            ForgeChunkManager.Ticket ticket = this.forceTicketByChunk.remove(key);
+            if (ticket != null) {
+                ForgeChunkManager.unforceChunk(ticket, new ChunkPos(x, z));
+                if (ticket.getChunkList().isEmpty() && this.forceTickets.size() > 1) {
+                    this.forceTickets.remove(ticket);
+                    ForgeChunkManager.releaseTicket(ticket);
+                }
+            }
+            if (this.playerChunkMap.getEntry(x, z) == null
+                    && world.getChunkProvider() instanceof ChunkProviderServer) {
+                Chunk chunk = ((ChunkProviderServer) world.getChunkProvider()).loadedChunks.get(key);
+                if (chunk != null) {
+                    ((ChunkProviderServer) world.getChunkProvider()).queueUnload(chunk);
+                }
+            }
+        });
+    }
+
+    /** Server thread only (scheduled by the caller): release every ticket. */
+    private void releaseAllForceTickets() {
+        WorldServer world = this.playerChunkMap.getWorldServer();
+        world.addScheduledTask(() -> {
+            for (ForgeChunkManager.Ticket ticket : this.forceTickets) {
+                try {
+                    ForgeChunkManager.releaseTicket(ticket);
+                } catch (Throwable ignored) {
+                }
+            }
+            this.forceTickets.clear();
+            this.forceTicketByChunk.clear();
         });
     }
 

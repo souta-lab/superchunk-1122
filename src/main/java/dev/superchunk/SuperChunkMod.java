@@ -47,6 +47,9 @@ public final class SuperChunkMod {
 
     public static final Logger LOGGER = LogManager.getLogger("SuperChunk");
 
+    @Mod.Instance(MOD_ID)
+    public static SuperChunkMod INSTANCE;
+
     private static volatile SuperChunkConfig config = SuperChunkConfig.defaults();
 
     public static SuperChunkConfig config() {
@@ -95,6 +98,24 @@ public final class SuperChunkMod {
 
         ThreadStateWatchdog.start();
         MinecraftForge.EVENT_BUS.register(this);
+
+        // No-Tick VD module entry (peripheral wiring pass): register the ext
+        // render distance channel listeners. Upstream called this from its
+        // Fabric ModInitializer; the 1.12.2 entry point is preInit here.
+        dev.superchunk.notickvd.common.NoTickVDInitializer.init();
+
+        // ForgeChunkManager tickets held by PlayerNoTickLoader are
+        // session-scoped state (the loader rebuilds them per server run), so
+        // any ticket Forge restores from a world save is released unclaimed.
+        net.minecraftforge.common.ForgeChunkManager.setForcedChunkLoadingCallback(INSTANCE,
+                (tickets, world) -> tickets.forEach(
+                        net.minecraftforge.common.ForgeChunkManager::releaseTicket));
+
+        // Client half of the extended render distance protocol (client dist
+        // only; the class is never loaded on a dedicated server).
+        if (event.getSide() == net.minecraftforge.fml.relauncher.Side.CLIENT) {
+            dev.superchunk.client.ExtendedRenderDistance.init();
+        }
     }
 
     /**
