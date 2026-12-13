@@ -27,9 +27,6 @@ public record SuperChunkConfig(
         boolean asyncChunkIo,
         boolean prefetchEnabled,
         int prefetchRadius,
-        boolean lightingEnabled,
-        boolean lightingSkyLight,
-        boolean lightingBlockLight,
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
         GpuConfig gpuConfig
@@ -177,13 +174,6 @@ public record SuperChunkConfig(
                 // memo in): urgent+undiscovered 35 -> 21, GEN unchanged, ring total
                 // 356,800; cost resident 127 -> 254, wasteEvict 0 -> 18.
                 2,
-                // q-superchunk-port-0219: native lighting engine on by default;
-                // the mixin plugin stands the whole lighting group down when an
-                // external lighting engine (Pulsar/Alfheim/Phosphor/Hesperus)
-                // is present, so the default only takes effect standalone.
-                true,
-                true,
-                true,
                 // q-superchunk-port-0218: Lithium-original feature toggles.
                 true,
                 true,
@@ -487,9 +477,6 @@ public record SuperChunkConfig(
         boolean asyncChunkIo = parseBool(props, "chunkio.async", def.asyncChunkIo());
         boolean prefetchEnabled = parseBool(props, "worldgen.prefetch", def.prefetchEnabled());
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
-        boolean lightingEnabled = parseBool(props, "lighting.enabled", def.lightingEnabled());
-        boolean lightingSkyLight = parseBool(props, "lighting.skyLight", def.lightingSkyLight());
-        boolean lightingBlockLight = parseBool(props, "lighting.blockLight", def.lightingBlockLight());
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
         boolean lithiumAiPathing = parseBool(props, "lithium.aiPathing", def.lithiumAiPathing());
 
@@ -505,7 +492,7 @@ public record SuperChunkConfig(
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
-                prefetchEnabled, prefetchRadius, lightingEnabled, lightingSkyLight, lightingBlockLight,
+                prefetchEnabled, prefetchRadius,
                 lithiumBlockStateFlags, lithiumAiPathing, gpu);
     }
 
@@ -547,14 +534,12 @@ public record SuperChunkConfig(
                 # (q-superchunk-port-0106); once stamped, an explicit 1 is kept.
                 worldgen.prefetchRadius=%d
 
-                # Native lighting engine (q-superchunk-port-0219). Hybrid rule:
-                # when Pulsar / Alfheim / Phosphor / Hesperus is present the
-                # whole lighting mixin group stands down in the mixin plugin
-                # and these toggles have no effect. skyLight/blockLight route
-                # World.checkLightFor per light type.
-                lighting.enabled=%s
-                lighting.skyLight=%s
-                lighting.blockLight=%s
+                # Lighting: SuperChunk ships no lighting engine of its own
+                # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
+                # delegated to the Pulsar mod: install Pulsar for optimized
+                # lighting; without it, vanilla lighting applies unchanged.
+                # There are no lighting.* keys anymore; keys left over from
+                # older versions are ignored.
 
                 # Lithium-original features (q-superchunk-port-0218). Each
                 # feature is individually toggleable; features whose domain
@@ -589,9 +574,6 @@ public record SuperChunkConfig(
                 cfg.asyncChunkIo(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
-                cfg.lightingEnabled(),
-                cfg.lightingSkyLight(),
-                cfg.lightingBlockLight(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.gpuConfig().enabled(),

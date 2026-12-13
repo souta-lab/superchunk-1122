@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # run-test-gate.sh — superchunk-1122 test ゲート恒常化スクリプト (q-superchunk-port-0059)
 #
-# ★ VM 専用ゲート ★ 前提は fp64 OpenCL device 不在 (現行 VM)。live 系 5 件は
-# OpenCLBackend.isAvailable() (fp64 device 有無) で skip され skipped=5 になる。
-# PC 等で fp64 device が見えれば 5 件が実行されて skipped=0 となり固定点不一致で
-# FAIL するが、それは製品欠陥ではなく固定点の環境依存である。PC の合否判定に
-# このスクリプトを使うな (PC 判定には別固定点が要る) (q-superchunk-port-0101)。
+# ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。live VK 系 7 件は
+# デバイス不在で skip され skipped=7 になる (q-superchunk-port-0239 で
+# OpenCL 撤去後・q-0236 の Nether/End VK suites 追加後の固定点へ再 pin。
+# 旧固定点は OpenCL live 系 5 件 skip 前提)。
+# PC 等で Vulkan device が見えれば 7 件が実行されて skipped=0 となり固定点
+# 不一致で FAIL するが、それは製品欠陥ではなく固定点の環境依存である。
+# PC の合否判定にこのスクリプトを使うな (PC 判定には別固定点が要る)
+# (q-superchunk-port-0101)。
 #
 # gate46 完走形を 1 コマンドへ固定したもの:
 #   JDK 25 + GRADLE_USER_HOME=guh46 + IPv4 優先 (GRADLE_OPTS / JAVA_TOOL_OPTIONS 両方)
@@ -13,7 +16,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   98 tests / 0 failures / 0 errors / 5 skipped / 23 suites
+#   81 tests / 0 failures / 0 errors / 7 skipped / 19 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -87,23 +90,22 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 98, "failures": 0, "errors": 0, "skipped": 5}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 98 / skipped 5 / 23 suites)
+expected = {"tests": 81, "failures": 0, "errors": 0, "skipped": 7}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 81 / skipped 7 / 19 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
     "dev.superchunk.config.SuperChunkConfigTest": (21, 0),
-    "dev.superchunk.gpu.CLProgramCacheTest": (3, 0),
+
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
-    "dev.superchunk.gpu.Mc1122BatchBenchTest": (1, 1),
-    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": (2, 2),
-    "dev.superchunk.gpu.Mc1122OverworldParityTest": (6, 0),
+
+    "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
+    "dev.superchunk.gpu.VkOverworldParityTest": (2, 2),
     "dev.superchunk.gpu.NetherEndCpuReferenceTest": (3, 0),
-    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": (2, 2),
-    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": (3, 0),
-    "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 0),
-    "dev.superchunk.lighting.LightEngineTest": (6, 0),
+    "dev.superchunk.gpu.NetherEndVkTerrainLiveTest": (2, 2),
+    "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
+
     "dev.superchunk.lithium.PathNodeTypeCacheTest": (3, 0),
     "dev.superchunk.lithium.StateFlagCacheTest": (3, 0),
     "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (18, 0),
@@ -114,7 +116,7 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 98 件、skipped True は 5 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 81 件、skipped True は 7 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.SuperChunkDiagLeadTest": {
@@ -152,53 +154,13 @@ expected_cases = {
         ("versionedExplicitRadiusOneIsUntouched(Path)", False),
         ("writesDefaultFileAndReloadsIdentically(Path)", False),
     },
-    "dev.superchunk.gpu.CLProgramCacheTest": {
-        ("cacheKeyDependsOnDeviceOptionsAndSource()", False),
-        ("effectiveOptionsIsIdempotent()", False),
-        ("gracefulNullWhenOpenCLUnavailable(Path)", False),
-    },
+
     "dev.superchunk.gpu.K1BypassTest": {
         ("bypassBelowEfficientBatchSize()", False),
         ("diagOffByDefault()", False),
         ("genLockFlagIsThreadLocalAndClearable()", False),
     },
-    "dev.superchunk.gpu.Mc1122BatchBenchTest": {
-        ("batchSweep()", True),
-    },
-    "dev.superchunk.gpu.Mc1122LiveOpenCLTest": {
-        ("netherAndEndKernelsMatchVanillaDensityAndPrimer()", True),
-        ("overworldBridgeMatchesVanillaPrimerAndHeightMap()", True),
-    },
-    "dev.superchunk.gpu.Mc1122OverworldParityTest": {
-        ("batcherCpuFallbackMatchesReferenceBitForBit()", False),
-        ("cpuReferenceMatchesRealVanillaNoiseGeneratorOctavesBitForBit()", False),
-        ("fp64BitExactParityAmplifiedOverworld128Chunks()", False),
-        ("fp64BitExactParityDefaultOverworld256Chunks()", False),
-        ("kernelResourcesLoadAndContainRequiredDirectives()", False),
-        ("liveOpenCLParityIfDevicePresent()", False),
-    },
-    "dev.superchunk.gpu.NetherEndCpuReferenceTest": {
-        ("applyPrimerPreservesUpperHalf()", False),
-        ("endCpuReferenceMatchesVanilla()", False),
-        ("netherCpuReferenceMatchesVanilla()", False),
-    },
-    "dev.superchunk.gpu.NetherEndGpuTerrainLiveTest": {
-        ("endBridgeMatchesVanillaPrimerAndBuffer()", True),
-        ("hellBridgeMatchesVanillaPrimerAndBuffer()", True),
-    },
-    "dev.superchunk.gpu.OverworldGpuTerrainCaptureTest": {
-        ("captureMatchesSharedFieldExtraction()", False),
-        ("captureUsesVanillaGridCoordinates()", False),
-        ("chunkKeyIsPositionUnique()", False),
-    },
-    "dev.superchunk.lighting.LightEngineTest": {
-        ("blockLightAfterRandomEditsMatchesFixpoint()", False),
-        ("blockLightFromDarkMatchesFixpoint()", False),
-        ("rawLightRules()", False),
-        ("skyLightAfterCeilingEditMatchesFixpoint()", False),
-        ("skyLightFromDarkMatchesFixpoint()", False),
-        ("unloadedAreaReturnsFalseAndChangesNothing()", False),
-    },
+
     "dev.superchunk.lithium.PathNodeTypeCacheTest": {
         ("hookOverridingBlocksAreExcluded()", False),
         ("storeLookupRoundTrips()", False),
@@ -230,7 +192,24 @@ expected_cases = {
         ("singleFreshPositionFallsBackToPerPositionPath()", False),
     },
     "dev.superchunk.gpu.VkMinableRunsParityTest": {
-        ("vkRunsMatchCpuBitExact()", False),
+        ("vkRunsMatchCpuBitExact()", True),
+    },
+    "dev.superchunk.gpu.VkOverworldParityTest": {
+        ("vkOverworldParityAmplified64Chunks()", True),
+        ("vkOverworldParityDefault256Chunks()", True),
+    },
+    "dev.superchunk.gpu.NetherEndCpuReferenceTest": {
+        ("applyPrimerPreservesUpperHalf()", False),
+        ("endCpuReferenceMatchesVanilla()", False),
+        ("netherCpuReferenceMatchesVanilla()", False),
+    },
+    "dev.superchunk.gpu.NetherEndVkTerrainLiveTest": {
+        ("endBridgeMatchesVanillaPrimerAndBuffer()", True),
+        ("hellBridgeMatchesVanillaPrimerAndBuffer()", True),
+    },
+    "dev.superchunk.gpu.VkNetherEndParityTest": {
+        ("vkEndParity()", True),
+        ("vkNetherParity()", True),
     },
     "dev.superchunk.worldgen.EndIslandCacheTest": {
         ("cacheIsBounded()", False),
@@ -275,5 +254,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 98 tests / 0 failures / 0 errors / 5 skipped / 23 suites reproduced")
+print("[gate] PASS: 81 tests / 0 failures / 0 errors / 7 skipped / 19 suites reproduced")
 PYEOF

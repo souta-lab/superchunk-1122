@@ -6,6 +6,7 @@ import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
+import net.minecraftforge.fml.common.Loader;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.common.event.FMLPreInitializationEvent;
 import net.minecraftforge.fml.common.event.FMLServerAboutToStartEvent;
@@ -18,12 +19,19 @@ import java.nio.file.Path;
 
 /**
  * SuperChunk 1.12.2 (Cleanroom) entry point.
+ *
+ * <p>Lighting is delegated to Pulsar (q-superchunk-port-0239, decided
+ * 2026-12-13): SuperChunk ships no lighting engine of its own. Pulsar is
+ * the required companion for the lighting slot — the {@code after:pulsar}
+ * dependency only pins load order, so without Pulsar the game still runs
+ * and vanilla lighting applies unchanged.
  */
 @Mod(
         modid = SuperChunkMod.MOD_ID,
         name = SuperChunkMod.MOD_NAME,
         version = SuperChunkMod.VERSION,
-        acceptableRemoteVersions = "*"
+        acceptableRemoteVersions = "*",
+        dependencies = "after:pulsar"
 )
 public final class SuperChunkMod {
 
@@ -43,6 +51,12 @@ public final class SuperChunkMod {
     public void onPreInit(FMLPreInitializationEvent event) {
         Path configPath = event.getModConfigurationDirectory().toPath().resolve("superchunk.properties");
         config = SuperChunkConfig.loadOrCreate(configPath);
+
+        if (Loader.isModLoaded("pulsar")) {
+            LOGGER.info("Pulsar detected; lighting is handled by Pulsar (SuperChunk ships no lighting engine).");
+        } else {
+            LOGGER.info("Pulsar not detected; vanilla lighting applies (SuperChunk ships no lighting engine — install Pulsar for optimized lighting).");
+        }
 
         if (config.loggingVerbose()) {
             LOGGER.info("{} {} loaded (gpu.enabled={}, gpu.desiredFp={}, worldgen.threads={}, chunkio.async={})",

@@ -293,7 +293,7 @@ class SuperChunkConfigTest {
         // writeDefaultFile with a non-default cfg keeps the explicit pin.
         Path pinFile = tempDir.resolve("pin.properties");
         SuperChunkConfig pinCfg = new SuperChunkConfig(false, 64, true, true, true, true, true, 2,
-                true, true, true, true, true,
+                true, true,
                 GpuConfig.defaults());
         SuperChunkConfig.writeDefaultFile(pinFile, pinCfg);
         String written = Files.readString(pinFile);

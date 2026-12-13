@@ -38,18 +38,19 @@ import java.util.Set;
  *   when OTG is present, in every world, rather than risking interference in the
  *   worlds OTG does not own. Chunk IO and the server prefetch pool do not touch
  *   generator semantics and stay enabled.</li>
- *   <li>Native lighting engine (q-superchunk-port-0219, hybrid rule decided
- *   2026-12-12): SuperChunk's {@code mixin.lighting} group routes
- *   {@code World.checkLightFor} through its own engine. Pulsar, Alfheim,
- *   Phosphor and Hesperus are replacement lighting engines that own the
- *   same entry points (Pulsar/Alfheim {@code @Overwrite} Chunk lighting
- *   methods, Phosphor/Hesperus rewrite {@code World.checkLightFor}), so
- *   the whole lighting group stands down when any of them is detected and
- *   only runs standalone — the same detection set that already stands
- *   down {@code ChunkFastBuilderMixin}. UniversalTweaks' smooth-lighting
- *   tweak was checked against the co-load jar (2026-12-13): it targets
- *   client {@code BlockModelRenderer} ambient occlusion, not the light
- *   engine, so it is not part of this set.</li>
+ *   <li>Lighting is delegated to Pulsar (q-superchunk-port-0239, decided
+ *   2026-12-13, replacing the q-0219 hybrid rule): SuperChunk ships no
+ *   lighting engine of its own — its former native engine and the
+ *   {@code mixin.lighting} group were removed, and lighting optimization
+ *   is Pulsar's job (a required companion for the lighting slot; without
+ *   Pulsar, vanilla lighting applies unchanged). The external-lighting
+ *   detection set (Pulsar / Alfheim / Phosphor / Hesperus) is kept
+ *   because those engines own Chunk construction semantics, so
+ *   {@code ChunkFastBuilderMixin} still stands down when any of them is
+ *   present. UniversalTweaks' smooth-lighting tweak was checked against
+ *   the co-load jar (2026-12-13): it targets client
+ *   {@code BlockModelRenderer} ambient occlusion, not the light engine,
+ *   so it is not part of this set.</li>
  *   <li>Lithium-original features (q-superchunk-port-0218): the
  *   {@code mixin.lithium} group (path-node-type cache) has no stand-down
  *   entry. The LoliASM 5.32 jar was censused directly (2026-12-13,
@@ -92,7 +93,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             LOGGER.info("Detected CubicChunks; standing down SuperChunk chunk-storage mixins.");
         }
         if (this.hasExternalLightingMod) {
-            LOGGER.info("Detected Alfheim/Phosphor/Pulsar/Hesperus; standing down SuperChunk ChunkFastBuilder and lighting mixins.");
+            LOGGER.info("Detected Alfheim/Phosphor/Pulsar/Hesperus; standing down SuperChunk ChunkFastBuilder mixin.");
         }
         // LoliASM marker verified against the co-load jar (loliasm-5.32,
         // 2026-12-13 census): zone.rong.loliasm.core.LoliMixinPlugin is the
@@ -137,8 +138,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             return false;
         }
         if (this.hasExternalLightingMod
-                && (mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")
-                || mixinClassName.contains(".mixin.lighting."))) {
+                && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
             return false;
         }
         if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
