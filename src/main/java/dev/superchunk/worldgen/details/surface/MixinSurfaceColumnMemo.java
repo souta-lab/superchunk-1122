@@ -1,16 +1,19 @@
 package dev.superchunk.worldgen.details.surface;
 
+import dev.superchunk.worldgen.FastChunkBuilder;
+import dev.superchunk.worldgen.detailsimpl.surface.SurfaceMemoScope;
 import dev.superchunk.worldgen.detailsimpl.surface.SurfaceTiming;
 
-import dev.superchunk.worldgen.detailsimpl.surface.SurfaceColumn;
-
+import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.init.Blocks;
 import net.minecraft.world.chunk.ChunkPrimer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 // 1122-ADAPT: transcribed from upstream dev.superchunk.mixin.MixinSurfaceColumnMemo. Upstream memoizes the
 // anonymous BlockColumn (SurfaceSystem$1) inside SurfaceSystem.buildSurface, redirecting its
@@ -18,61 +21,63 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 // ProtoChunk without below-zero retrogen, with ProtoChunkWrites heightmap writes in the set path. 1.12.2 has
 // no BlockColumn, no ProtoChunk and no below-zero retrogen: generation reads/writes a ChunkPrimer through
 // getBlockState(int x, int y, int z) / setBlockState(int x, int y, int z, IBlockState) (chunk-local coords,
-// fixed height 256, minBuild 0). The memo is therefore re-targeted onto ChunkPrimer (@Mixin target read to
-// the 1.12.2 class): same fields, epoch invalidation, verify mode, section-at-a-time reads (now a 16-high
-// primer read band; a primer has no hasOnlyAir() section fast path, so the band is read block by block) and
-// write-through update. Dropped with this note: the exact-class+retrogen gate (a primer is always exactly
-// ChunkPrimer here -- kept as the exact-class check), ProtoChunkWrites.bind/set heightmap writes (no WG
-// heightmaps on a primer), the isMoving flag and old-state return (ChunkPrimer.setBlockState is void).
-// dev.superchunk.worldgen.ForeignHooks is an upstream dependency not ported in this tree; the section-hook
-// scan below keeps its upstream shape (see superchunk$sectionsUnhooked).
+// fixed height 256, minBuild 0).
 
 /**
- * SuperChunk surface-build optimisation: write-through per-column block memo on the
- * anonymous {@code BlockColumn} inside {@code SurfaceSystem.buildSurface}
- * ({@code SurfaceSystem$1}).
+ * SuperChunk surface-build optimisation: write-through per-column block memo over
+ * {@code ChunkPrimer} reads/writes, active only inside
+ * {@code ChunkGeneratorOverworld.replaceBiomeBlocks} (see {@link SurfaceMemoScope} and
+ * {@link MixinSurfaceColumnMemoScope}).
  *
- * <p><b>Why.</b> The column scan reads every block from surface to minBuildHeight with a
- * ~1.9× amplification: each solid block is read once by the stone-depth LOOKAHEAD
- * (scanning down from the cursor) and again by the MAIN loop when the cursor reaches it;
- * the badlands/frozen-ocean extensions re-read on top. Every read pays the full
- * {@code ProtoChunk.getBlockState} palette decode (~23% of surface CPU). The memo makes
- * each (column, y) decode once.
+ * <p><b>Why.</b> The 1.12.2 surface pass ({@code Biome.generateBiomeTerrain} and its
+ * biome-specific overrides) scans every column from y=255 down, re-reading blocks with
+ * the stone-depth lookahead: each solid block is read once by the lookahead and again
+ * when the main cursor reaches it. Every read pays the full
+ * {@code ChunkPrimer.getBlockState} id-table decode. The memo makes each (column, y)
+ * decode once per column pass.
  *
- * <p><b>Why bit-identical.</b> Within one column, every {@code BlockColumn} read of a
- * given y strictly precedes any write to that y (main scan writes only at the cursor
- * after reading it; the lookahead reads only below the cursor; both extensions
- * read-then-write descending) — and writes go through {@code setBlock}, which
- * write-through-updates the memo with the exact stored state ({@code PalettedContainer}
- * returns the identical canonical reference on re-read; the air-into-empty-section
- * early-return returns the same canonical AIR state a re-read would). Reads/writes are
- * wrapped AROUND the vanilla calls — heightmap updates, fluid post-processing marks and
- * light bookkeeping in {@code setBlockState} all run unchanged.
- *
- * <p><b>Safety gates.</b> Exact-class {@code ProtoChunk} only (excludes
- * {@code ImposterProtoChunk} and modded chunk classes), and no below-zero retrogen
- * (whose generation height-accessor differs from the chunk's). Column switch is detected
- * by (x,z) and invalidates via epoch bump (no per-column array clearing). The only
- * theoretical exposure is a modded {@code RuleSource} writing to the chunk directly
- * (bypassing the BlockColumn) mid-column — no known mod does this; kill-switch:
+ * <p><b>Why bit-identical.</b> Within the armed scope, every primer write routes
+ * through {@code ChunkPrimer.setBlockState} (the only write API the surface pass has),
+ * and the memo's write-through hook updates the memo entry with the exact stored state
+ * at the same moment. Reads served from the memo therefore return the identical
+ * canonical {@link IBlockState} reference a fresh decode would. Writers that bypass
+ * {@code setBlockState} by poking the primer's raw data array (the GPU/CPU terrain
+ * builders) all run BEFORE {@code replaceBiomeBlocks} in {@code generateChunk}, so no
+ * in-scope staleness is possible. Kill switch:
  * {@code -Dsuperchunk.worldgen.surfaceColumnMemo=false}.
  *
- * <p><b>A section at a time.</b> A miss reads the column's 16 blocks of that section at once, the way
- * {@code ProtoChunk.getBlockState} reads each ({@code hasOnlyAir}, then the section's {@code getBlockState}), into
- * the entries the memo does not hold yet. The invariant above makes the order of reads irrelevant: no block of the
- * column changes except through {@code setBlock}, which updates the memo. It stands down when another mod hooks
- * those reads; kill switch {@code -Dsuperchunk.worldgen.surfaceColumnMemo.sections=false}.
+ * <p><b>A section at a time.</b> A miss reads the column's 16 blocks of that section at
+ * once, directly from the primer's raw data array (the verbatim body of
+ * {@code ChunkPrimer.getBlockState}: {@code BLOCK_STATE_IDS.getByValue(data[x << 12 |
+ * z << 8 | y])}, null mapping to the canonical AIR state). Reading the array directly —
+ * rather than calling {@code getBlockState} — also keeps the fill path out of this
+ * hook, so there is no re-entrancy. It stands down when another mod hooks those reads;
+ * kill switch {@code -Dsuperchunk.worldgen.surfaceColumnMemo.sections=false}.
  *
- * <p>{@code @Redirect} rather than {@code @WrapOperation}: these run for every block of every column, and a wrapped
- * call passes its arguments to the original as an array.
+ * <p><b>Firing-audit relocation (2026-12-13).</b> The previous form put two
+ * {@code @Redirect}s on {@code ChunkPrimer} targeting INVOKE call sites of
+ * {@code getBlockState}/{@code setBlockState} INSIDE {@code ChunkPrimer}'s own methods.
+ * {@code ChunkPrimer} never calls its own accessors, so the injection-point count was
+ * zero and the memo never engaged (silently, require = 0) — the audit's probe runs
+ * confirmed zero hits across full world generation. Relocated to {@code @Inject} hooks
+ * on the accessor methods themselves, gated by the {@code replaceBiomeBlocks} scope,
+ * with a first-fire log line so a future silent death is visible in the boot log.
  */
 @Mixin(ChunkPrimer.class)
 public abstract class MixinSurfaceColumnMemo {
 
     @Unique
+    private static final org.apache.logging.log4j.Logger SUPERCHUNK$LOGGER =
+            org.apache.logging.log4j.LogManager.getLogger("SuperChunk-Worldgen");
+
+    @Unique
+    private static final java.util.concurrent.atomic.AtomicBoolean SUPERCHUNK$LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    @Unique
     private static final boolean SUPERCHUNK$ENABLED =
             Boolean.parseBoolean(System.getProperty("superchunk.worldgen.surfaceColumnMemo", "true"));
-    /** Lockstep verify: every memo HIT is re-read from the chunk and compared by reference. */
+    /** Lockstep verify: every memo HIT is re-read from the primer data and compared by reference. */
     @Unique
     private static final boolean SUPERCHUNK$VERIFY =
             Boolean.getBoolean("superchunk.worldgen.surfaceColumnMemo.verify");
@@ -88,7 +93,6 @@ public abstract class MixinSurfaceColumnMemo {
     private static final java.util.concurrent.atomic.AtomicLong SUPERCHUNK$MISMATCHES =
             new java.util.concurrent.atomic.AtomicLong();
 
-    // 1122-ADAPT: ChunkAccess -> ChunkPrimer; Heightmap[] superchunk$heightmaps (ProtoChunkWrites) dropped.
     @Unique
     private ChunkPrimer superchunk$chunk;
     @Unique
@@ -112,8 +116,7 @@ public abstract class MixinSurfaceColumnMemo {
     @Unique
     private void superchunk$initFor(ChunkPrimer chunk) {
         this.superchunk$chunk = chunk;
-        // 1122-ADAPT: upstream exact-class ProtoChunk + no below-zero retrogen gate; a ChunkPrimer has no
-        // retrogen variant, so only the exact-class half survives.
+        // Exact-class gate: a primer subclass (modded) keeps vanilla behaviour.
         this.superchunk$usable = chunk.getClass() == ChunkPrimer.class;
         if (this.superchunk$usable) {
             this.superchunk$minBuild = 0;
@@ -146,46 +149,55 @@ public abstract class MixinSurfaceColumnMemo {
         return state == 1; // == ForeignHooks.CLEAR
     }
 
+    /** The verbatim ChunkPrimer.getBlockState body, read off the raw data array. */
+    @Unique
+    private static IBlockState superchunk$directRead(char[] data, int x, int y, int z) {
+        IBlockState state = Block.BLOCK_STATE_IDS.getByValue(data[x << 12 | z << 8 | y]);
+        return state == null ? Blocks.AIR.getDefaultState() : state;
+    }
+
     /**
-     * {@code ProtoChunk.getBlockState} for the column's 16 blocks of the section holding memo entry {@code idx}, into
-     * the entries not held yet; returns entry {@code idx}. The memo spans whole sections: build limits are multiples of 16.
+     * The column's 16 blocks of the section holding memo entry {@code idx}, into the
+     * entries not held yet; returns entry {@code idx}. Reads the raw primer data
+     * directly (no hook re-entry).
      */
     @Unique
-    private IBlockState superchunk$readSection(ChunkPrimer chunk, int x, int y, int z, int idx) {
-        // 1122-ADAPT: upstream read a LevelChunkSection (hasOnlyAir fast path stamping AIR, else per-block
-        // section.getBlockState). A ChunkPrimer has no sections; the 16-high band is read block by block.
+    private IBlockState superchunk$readSection(char[] data, int x, int y, int z, int idx) {
         IBlockState[] memo = this.superchunk$memo;
         int[] epochs = this.superchunk$epochs;
         int epoch = this.superchunk$epoch;
         int base = idx & ~15;
-        int lx = x & 15;
-        int lz = z & 15;
         for (int i = base; i < base + 16; i++) {
             if (epochs[i] != epoch) {
-                memo[i] = chunk.getBlockState(lx, i, lz);
+                memo[i] = superchunk$directRead(data, x, i, z);
                 epochs[i] = epoch;
             }
         }
         return memo[idx];
     }
 
-    // 1122-ADAPT: upstream redirected ChunkAccess.getBlockState(BlockPos) inside the anonymous BlockColumn's
-    // getBlock; here the read is ChunkPrimer.getBlockState(int,int,int) with chunk-local coordinates.
-    @Redirect(
-            method = "getBlockState",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/chunk/ChunkPrimer;getBlockState(III)Lnet/minecraft/block/state/IBlockState;"),
-            require = 0)
-    private IBlockState superchunk$memoGet(ChunkPrimer chunk, int x, int y, int z) {
+    @Inject(method = "getBlockState", at = @At("HEAD"), cancellable = true, require = 0)
+    private void superchunk$memoGet(int x, int y, int z, CallbackInfoReturnable<IBlockState> cir) {
         if (!SUPERCHUNK$ENABLED) {
-            return chunk.getBlockState(x, y, z);
+            return;
         }
-        if (chunk != this.superchunk$chunk) {
-            this.superchunk$initFor(chunk);
+        ChunkPrimer self = (ChunkPrimer) (Object) this;
+        if (!SurfaceMemoScope.activeFor(self)) {
+            return;
+        }
+        char[] data = FastChunkBuilder.primerData(self);
+        if (data == null) {
+            return; // raw access unavailable: vanilla path, no memo
+        }
+        if (self != this.superchunk$chunk) {
+            this.superchunk$initFor(self);
         }
         if (!this.superchunk$usable) {
-            return chunk.getBlockState(x, y, z);
+            return;
+        }
+        if (SUPERCHUNK$LOGGED.compareAndSet(false, true)) {
+            SUPERCHUNK$LOGGER.info("[surfacememo] write-through column memo active (verify={})",
+                    SUPERCHUNK$VERIFY);
         }
         if (x != this.superchunk$x || z != this.superchunk$z) {
             this.superchunk$x = x;
@@ -195,12 +207,13 @@ public abstract class MixinSurfaceColumnMemo {
         int idx = y - this.superchunk$minBuild;
         IBlockState[] memo = this.superchunk$memo;
         if (idx < 0 || idx >= memo.length) {
-            return chunk.getBlockState(x, y, z); // 1122-ADAPT: out-of-range: vanilla air path
+            cir.setReturnValue(superchunk$directRead(data, x, y, z)); // == vanilla result
+            return;
         }
         if (this.superchunk$epochs[idx] == this.superchunk$epoch) {
             IBlockState cached = memo[idx];
             if (SUPERCHUNK$VERIFY) {
-                IBlockState actual = chunk.getBlockState(x, y, z);
+                IBlockState actual = superchunk$directRead(data, x, y, z);
                 long h = SUPERCHUNK$HITS.incrementAndGet();
                 if (actual != cached) {
                     long m = SUPERCHUNK$MISMATCHES.incrementAndGet();
@@ -214,30 +227,29 @@ public abstract class MixinSurfaceColumnMemo {
                             "[surfaceMemo-verify] hits={} mismatches={}", h, SUPERCHUNK$MISMATCHES.get());
                 }
             }
-            return cached;
+            cir.setReturnValue(cached);
+            return;
         }
         if (this.superchunk$sections && (SurfaceTiming.off() & SurfaceTiming.COLUMN_SECTIONS) == 0) {
-            return this.superchunk$readSection(chunk, x, y, z, idx);
+            cir.setReturnValue(this.superchunk$readSection(data, x, y, z, idx));
+            return;
         }
-        IBlockState s = chunk.getBlockState(x, y, z);
+        IBlockState s = superchunk$directRead(data, x, y, z);
         memo[idx] = s;
         this.superchunk$epochs[idx] = this.superchunk$epoch;
-        return s;
+        cir.setReturnValue(s);
     }
 
-    // 1122-ADAPT: upstream redirected ChunkAccess.setBlockState(BlockPos, BlockState, boolean) returning the
-    // old state, routing through ProtoChunkWrites.set when heightmaps were bound. ChunkPrimer.setBlockState
-    // (x,y,z,state) is void with no heightmaps; the write-through memo update is unchanged.
-    @Redirect(
-            method = "setBlockState",
-            at = @At(
-                    value = "INVOKE",
-                    target = "Lnet/minecraft/world/chunk/ChunkPrimer;setBlockState(IIILnet/minecraft/block/state/IBlockState;)V"),
-            require = 0)
-    private void superchunk$memoSet(ChunkPrimer chunk, int x, int y, int z, IBlockState state) {
-        chunk.setBlockState(x, y, z, state);
-        if (SUPERCHUNK$ENABLED && this.superchunk$usable && chunk == this.superchunk$chunk
-                && x == this.superchunk$x && z == this.superchunk$z) {
+    @Inject(method = "setBlockState", at = @At("RETURN"), require = 0)
+    private void superchunk$memoSet(int x, int y, int z, IBlockState state, CallbackInfo ci) {
+        if (!SUPERCHUNK$ENABLED || !this.superchunk$usable) {
+            return;
+        }
+        ChunkPrimer self = (ChunkPrimer) (Object) this;
+        if (self != this.superchunk$chunk || !SurfaceMemoScope.activeFor(self)) {
+            return;
+        }
+        if (x == this.superchunk$x && z == this.superchunk$z) {
             int idx = y - this.superchunk$minBuild;
             if (idx >= 0 && idx < this.superchunk$memo.length) {
                 this.superchunk$memo[idx] = state;

@@ -21,7 +21,7 @@ import org.spongepowered.asm.mixin.Shadow;
  * {@code EntityPlayerMP} ({@code processPlayer(CPacketPlayer)} ->
  * {@code Entity.move(MoverType,float,float,float)} (MCP: {@code moveEntity}) ->
  * {@code ChunkProviderServer} has no player-move hook; PlayerChunkMap position updates run
- * from {@code updatePlayerPosition}). If this ordering is ever revived here it belongs on
+ * from {@code updateMovingPlayer}). If this ordering is ever revived here it belongs on
  * {@code NetHandlerPlayServer.processPlayer} INVOKE points, not on the transcribed 1.21
  * targets. Registered in mixins.superchunk.c2me.json; gated by {@code dist.playerMoveOrdering}
  * (and the master dist gate) in SuperChunkMixinPlugin.

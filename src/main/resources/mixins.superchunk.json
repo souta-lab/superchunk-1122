@@ -64,7 +64,6 @@
     "worldgen.ProbeBiomeLookupMixin",
     "lithium.hopper.AbstractContainerMenuMixin",
     "lithium.hopper.AbstractMinecartMixin",
-    "lithium.hopper.ClassInstanceMultiMapMixin",
     "lithium.hopper.CompoundContainerAccessor",
     "lithium.hopper.ContainerMixin",
     "lithium.hopper.HopperBlockEntityMixin",

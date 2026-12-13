@@ -2,18 +2,29 @@ package dev.superchunk.worldgen.details.flat;
 
 import dev.superchunk.worldgen.detailsimpl.flat.FlatFill;
 
-import dev.superchunk.worldgen.detailsimpl.flat.FlatClimateIndex;
-
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
+import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.ChunkGeneratorFlat;
 import net.minecraft.world.gen.FlatGeneratorInfo;
+import net.minecraft.world.gen.FlatLayerInfo;
+import net.minecraft.world.gen.MapGenBase;
+import net.minecraft.world.gen.structure.MapGenStructure;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * The superflat layer fill a layer at a time ({@link FlatFill}). Stands down to the game's loop when another mod
@@ -21,13 +32,24 @@ import org.spongepowered.asm.mixin.Unique;
  *
  * <p><b>1.12.2 transcription notes.</b> Upstream wraps {@code FlatLevelSource.fillFromNoise(...)} (1.21:
  * {@code CompletableFuture<ChunkAccess>}, layers from {@code settings().getLayers()}). The 1.12.2 flat
- * generator is {@code ChunkGeneratorFlat.generateChunk(int, int)} returning a {@link ChunkPrimer}, with the
+ * generator is {@code ChunkGeneratorFlat.generateChunk(int, int)} returning a {@link Chunk}, with the
  * layer list held by its {@link FlatGeneratorInfo}; there is no Blender/RandomState/StructureManager and
- * no heightmap updates inside the fill (1.12.2-ADAPT). The control flow is otherwise upstream's verbatim:
- * kill-switch check, foreign-hook stand-down, cached column, verify branch, fast fill, else original.
- * Registered as a mixin by q-0260 in {@code mixins.superchunk.worldgen-details.json}; the
- * 1.12.2 target class is {@code ChunkGeneratorFlat} (the batch's original
- * {@code ChunkProviderFlat} name does not exist in 1.12.2 MCP).
+ * no heightmap updates inside the fill (1.12.2-ADAPT). The control flow is otherwise upstream's:
+ * kill-switch check, foreign-hook stand-down, cached column, verify branch, fast fill, else vanilla.
+ *
+ * <p><b>Firing-audit conversion (2026-12-13).</b> The previous form used MixinExtras
+ * {@code @WrapMethod} returning {@code ChunkPrimer} — but 1.12.2 {@code generateChunk}
+ * returns {@code Chunk}, so the handler signature could never match, and wrap annotations
+ * receive no refmap entries in this build: the hook was silently inert (require = 0) and
+ * every flat chunk took the vanilla loop. Converted to a core {@code @Inject} at HEAD:
+ * the fast path fills a primer with {@link FlatFill} and then replicates vanilla's tail
+ * verbatim (structure generation over the primer, {@code Chunk} construction, biome
+ * array copy, {@code generateSkylightMap()}). The verify branch is observational: it
+ * rebuilds the vanilla primer by transcribing the {@code cachedBlockIDs} loop into a
+ * scratch primer and cross-checks it with {@link FlatFill#verify}, then lets the real
+ * vanilla method run. The layer list is read through the shadowed
+ * {@code flatWorldGenInfo} field (the earlier reflective candidate list did not contain
+ * the real field name and would have stood down even if the wrap had fired).
  */
 // 1122-ADAPT: upstream's foreign-hook scan is dev.superchunk.MixinTargetScan/ForeignHooks over
 // ProtoChunk#setBlockState, LevelChunkSection#setBlockState, PalettedContainer#getAndSet(...),
@@ -38,9 +60,31 @@ import org.spongepowered.asm.mixin.Unique;
 @Mixin(ChunkGeneratorFlat.class)
 public abstract class MixinFlatLevelSourceFill {
 
+    @Unique
+    private static final Logger SUPERCHUNK$LOGGER = LogManager.getLogger("SuperChunk-Worldgen");
+
+    @Unique
+    private static final AtomicBoolean SUPERCHUNK$LOGGED = new AtomicBoolean();
+
     /** The column of this generator's layers, for the world height it was last used at. */
     @Unique
     private FlatFill.Column superchunk$flatColumn;
+
+    @Shadow
+    @Final
+    private World world;
+
+    @Shadow
+    @Final
+    private IBlockState[] cachedBlockIDs;
+
+    @Shadow
+    @Final
+    private FlatGeneratorInfo flatWorldGenInfo;
+
+    @Shadow
+    @Final
+    private Map<String, MapGenStructure> structureGenerators;
 
     @Unique
     private static volatile byte superchunk$flatHooks;
@@ -52,10 +96,10 @@ public abstract class MixinFlatLevelSourceFill {
     // CLEAR (see class notes) until a 1.12.2 ForeignHooks port exists. The 1.12.2 sites a future
     // probe would name are "ChunkGeneratorFlat#generateChunk" and "ChunkPrimer#setBlockState".
 
-    @WrapMethod(method = "generateChunk", require = 0)
-    private ChunkPrimer superchunk$layerFill(int chunkX, int chunkZ, Operation<ChunkPrimer> original) {
+    @Inject(method = "generateChunk", at = @At("HEAD"), cancellable = true, require = 0)
+    private void superchunk$layerFill(int chunkX, int chunkZ, CallbackInfoReturnable<Chunk> cir) {
         if (!FlatFill.ENABLED) {
-            return original.call(chunkX, chunkZ);
+            return;
         }
         byte state = superchunk$flatHooks;
         if (state == 0) { // UNKNOWN: upstream probes ForeignHooks here; stubbed CLEAR (see above)
@@ -63,90 +107,80 @@ public abstract class MixinFlatLevelSourceFill {
             superchunk$flatHooks = state;
         }
         if (state != 1) { // != ForeignHooks.CLEAR
-            return original.call(chunkX, chunkZ);
+            return;
         }
-        // 1122-ADAPT: ((FlatLevelSource)(Object)this).settings().getLayers()
-        // -> the FlatGeneratorInfo of this ChunkGeneratorFlat, read reflectively because its MCP
-        // field name is not part of this batch's verified surface (tried in order below).
-        List<IBlockState> layers = superchunk$layersOf((ChunkGeneratorFlat) (Object) this);
+        List<IBlockState> layers = superchunk$layersOf();
         if (layers == null) {
-            return original.call(chunkX, chunkZ);
+            return;
         }
         FlatFill.Column column = FlatFill.column(this.superchunk$flatColumn, layers);
         if (column == null) {
-            return original.call(chunkX, chunkZ);
+            return;
         }
         this.superchunk$flatColumn = column;
         if (FlatFill.VERIFY) {
             String why = FlatFill.ineligible(new ChunkPrimer(), column);
             Object[] before = layers.toArray();
-            ChunkPrimer result = original.call(chunkX, chunkZ);
+            ChunkPrimer vanillaPrimer = superchunk$vanillaPrimer();
             if (why != null) {
                 FlatFill.fellBack(why);
             } else if (FlatFill.listHeldDuring(column, layers, before)) {
-                FlatFill.verify(result, column);
+                FlatFill.verify(vanillaPrimer, column);
             }
-            return result;
+            return; // observational only: the real vanilla method builds the chunk
         }
-        // 1122-ADAPT: upstream fills the ChunkAccess in place. 1.12.2 generateChunk creates the
-        // primer inside the original method, so the fast path must create a primer itself, fill it,
-        // and return it; when FlatFill.fill refuses, the original (game loop) primer is used and the
-        // half-filled one discarded (fill() writes nothing when it returns false).
         ChunkPrimer primer = new ChunkPrimer();
-        if (FlatFill.fill(primer, column)) {
-            return primer;
+        if (!FlatFill.fill(primer, column)) {
+            return; // fill refused without writing; vanilla loop handles it
         }
-        return original.call(chunkX, chunkZ);
+        if (SUPERCHUNK$LOGGED.compareAndSet(false, true)) {
+            SUPERCHUNK$LOGGER.info("[flatfill] layer-at-a-time flat fill active");
+        }
+        // Vanilla tail, verbatim (ChunkGeneratorFlat.generateChunk after the layer loop).
+        for (MapGenBase mapgenbase : this.structureGenerators.values()) {
+            mapgenbase.generate(this.world, chunkX, chunkZ, primer);
+        }
+        Chunk chunk = new Chunk(this.world, primer, chunkX, chunkZ);
+        Biome[] abiome = this.world.getBiomeProvider().getBiomes((Biome[]) null, chunkX * 16, chunkZ * 16, 16, 16);
+        byte[] abyte = chunk.getBiomeArray();
+        for (int l = 0; l < abyte.length; ++l) {
+            abyte[l] = (byte) Biome.getIdForBiome(abiome[l]);
+        }
+        chunk.generateSkylightMap();
+        cir.setReturnValue(chunk);
     }
 
-    // 1122-ADAPT: reflective FlatGeneratorInfo lookup (field name candidates; SRG name first is
-    // deliberately NOT assumed -- this batch did not verify the field's SRG name, hence the
-    // try-each-name approach and the null -> original-loop stand-down above).
+    /** The vanilla layer loop transcribed over a scratch primer (verify mode only). */
     @Unique
-    private static List<IBlockState> superchunk$layersOf(ChunkGeneratorFlat generator) {
-        String[] names = {"flatGeneratorSettings", "generatorSettings", "settings", "info", "field_185079_c"};
-        for (int i = 0; i < names.length; i++) {
-            try {
-                Field f = findField(ChunkGeneratorFlat.class, names[i]);
-                if (f == null) {
-                    continue;
-                }
-                Object info = f.get(generator);
-                if (info instanceof FlatGeneratorInfo) {
-                    // 1122-ADAPT (q-0260): 1.12.2 getFlatLayers() returns
-                    // List<FlatLayerInfo> (state + count), while FlatFill consumes the
-                    // per-Y List<IBlockState> shape upstream's getLayers() produced.
-                    // Expand each layer info into its per-Y states.
-                    java.util.List<net.minecraft.world.gen.FlatLayerInfo> infos =
-                            ((FlatGeneratorInfo) info).getFlatLayers();
-                    java.util.List<IBlockState> layers = new java.util.ArrayList<IBlockState>();
-                    for (net.minecraft.world.gen.FlatLayerInfo layerInfo : infos) {
-                        IBlockState state = layerInfo.getLayerMaterial();
-                        for (int y = 0; y < layerInfo.getLayerCount(); y++) {
-                            layers.add(state);
-                        }
+    private ChunkPrimer superchunk$vanillaPrimer() {
+        ChunkPrimer chunkprimer = new ChunkPrimer();
+        for (int i = 0; i < this.cachedBlockIDs.length; ++i) {
+            IBlockState iblockstate = this.cachedBlockIDs[i];
+            if (iblockstate != null) {
+                for (int j = 0; j < 16; ++j) {
+                    for (int k = 0; k < 16; ++k) {
+                        chunkprimer.setBlockState(j, i, k, iblockstate);
                     }
-                    return layers;
                 }
-            } catch (IllegalAccessException e) {
-                // fall through to the next candidate / stand-down
             }
         }
-        return null;
+        return chunkprimer;
     }
 
+    /** The per-Y layer list: each FlatLayerInfo expanded into its per-Y states. */
     @Unique
-    private static Field findField(Class<?> owner, String name) {
-        Class<?> c = owner;
-        while (c != null) {
-            try {
-                Field f = c.getDeclaredField(name);
-                f.setAccessible(true);
-                return f;
-            } catch (NoSuchFieldException e) {
-                c = c.getSuperclass();
+    private List<IBlockState> superchunk$layersOf() {
+        if (this.flatWorldGenInfo == null) {
+            return null;
+        }
+        List<FlatLayerInfo> infos = this.flatWorldGenInfo.getFlatLayers();
+        List<IBlockState> layers = new ArrayList<IBlockState>();
+        for (FlatLayerInfo layerInfo : infos) {
+            IBlockState state = layerInfo.getLayerMaterial();
+            for (int y = 0; y < layerInfo.getLayerCount(); y++) {
+                layers.add(state);
             }
         }
-        return null;
+        return layers;
     }
 }

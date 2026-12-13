@@ -4,13 +4,13 @@
   "mixins": [
     "carver.MixinCarverPlainRandom",
     "carver.MixinWorldCarverEllipsoidScratch",
-    "carver.MixinWorldCarverLavaState",
     "flat.MixinFlatLevelSourceFill",
     "heightmap.MixinChunkAccessInlineHeights",
     "heightmap.MixinHeightmapPrimeFast",
     "heightmap.MixinHeightmapTop",
     "surface.MixinSurfaceBuildTiming",
-    "surface.MixinSurfaceColumnMemo"
+    "surface.MixinSurfaceColumnMemo",
+    "surface.MixinSurfaceColumnMemoScope"
   ],
   "package": "dev.superchunk.worldgen.details",
   "plugin": "dev.superchunk.SuperChunkMixinPlugin",

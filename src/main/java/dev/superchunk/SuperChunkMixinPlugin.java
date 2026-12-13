@@ -104,6 +104,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         }
         if (this.hasExternalLightingMod) {
             LOGGER.info("Detected Alfheim/Phosphor/Pulsar/Hesperus; standing down SuperChunk ChunkFastBuilder mixin.");
+            LOGGER.info("Detected external lighting engine; standing down SuperChunk MixinHeightmapPrimeFast (Chunk#generateSkylightMap is the lighting engine's seat; firing audit 2026-12-13).");
         }
         // LoliASM marker verified against the co-load jar (loliasm-5.32,
         // 2026-12-13 census): zone.rong.loliasm.core.LoliMixinPlugin is the
@@ -263,6 +264,20 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         }
         if (this.hasExternalLightingMod
                 && mixinClassName.equals("dev.superchunk.mixin.worldgen.ChunkFastBuilderMixin")) {
+            return false;
+        }
+        // Firing audit (2026-12-13): MixinHeightmapPrimeFast hooks
+        // Chunk#generateSkylightMap, which the external lighting engines own.
+        // Pulsar's MixinChunkVanillaLighting does that method's whole job
+        // (its own heightmap descent included) in a HEAD cancellable inject
+        // and cancels; same-priority callbacks registered after it never run,
+        // so the fast descent could not fire in the production co-load at
+        // all — and out-prioritising Pulsar would break the lighting
+        // delegation (q-superchunk-port-0239). Same stand-down shape as
+        // ChunkFastBuilder above: the hook stays live only in lighting-
+        // engine-free configurations.
+        if (this.hasExternalLightingMod
+                && mixinClassName.equals("dev.superchunk.worldgen.details.heightmap.MixinHeightmapPrimeFast")) {
             return false;
         }
         // q-superchunk-port-0241: LoliASM's data-structure/bugfix surface is

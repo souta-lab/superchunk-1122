@@ -56,20 +56,44 @@ public final class SurfaceTiming {
 
     /** Runs one chunk's surface, timed, with the half's shortcuts turned off. */
     public static void time(int half, Runnable build) {
+        begin(half);
+        try {
+            build.run();
+        } finally {
+            end();
+        }
+    }
+
+    // Split form of time(int, Runnable) for callers that cannot wrap the call in a
+    // lambda (the 2026-12-13 firing audit converted MixinSurfaceBuildTiming from a
+    // silently-inert @WrapMethod to a HEAD/RETURN @Inject pair, which needs the
+    // begin/end halves separately). Single slot per thread: replaceBiomeBlocks does
+    // not nest on one thread in vanilla; a nested begin overwrites the outer slot,
+    // exactly the exposure the lambda form's locals would have had if misused.
+    private static final ThreadLocal<long[]> SLOT = new ThreadLocal<>();
+
+    /** Begin timing one chunk's surface pass; {@link #end()} completes it. */
+    public static void begin(int half) {
         int[] off = AB_MASK != 0 ? OFF.get() : null;
         int before = off != null ? off[0] : 0;
         if (off != null) {
             off[0] = half == 1 ? AB_MASK : 0;
         }
-        long start = THREADS.getCurrentThreadCpuTime();
-        try {
-            build.run();
-        } finally {
-            NS[half].add(THREADS.getCurrentThreadCpuTime() - start);
-            CHUNKS[half].increment();
-            if (off != null) {
-                off[0] = before;
-            }
+        SLOT.set(new long[]{THREADS.getCurrentThreadCpuTime(), before, half});
+    }
+
+    /** End the timing begun by {@link #begin(int)} and accumulate it. */
+    public static void end() {
+        long[] slot = SLOT.get();
+        SLOT.remove();
+        if (slot == null) {
+            return;
+        }
+        int half = (int) slot[2];
+        NS[half].add(THREADS.getCurrentThreadCpuTime() - slot[0]);
+        CHUNKS[half].increment();
+        if (AB_MASK != 0) {
+            OFF.get()[0] = (int) slot[1];
         }
     }
 

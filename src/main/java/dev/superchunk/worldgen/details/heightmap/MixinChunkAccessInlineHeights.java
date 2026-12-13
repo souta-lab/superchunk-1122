@@ -1,7 +1,5 @@
 package dev.superchunk.worldgen.details.heightmap;
 
-import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.chunk.Chunk;
 import org.spongepowered.asm.mixin.Mixin;
@@ -39,8 +37,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * arithmetic is transcribed over them verbatim. The methods below are NEW methods on
  * Chunk in 1.12.2 (there are no vanilla delegators to wrap and no interface to
  * implement), kept with upstream's names so a future registration can wire call sites
- * onto them; the two {@code @WrapMethod}s are kept require=0 so they degrade harmlessly
- * until such delegators exist.
+ * onto them; the two {@code @WrapMethod}s originally kept alongside were removed by
+ * the 2026-12-13 firing audit (their target methods do not exist in 1.12.2 — see the
+ * note at the capture site below).
  */
 // 1122-ADAPT: upstream shadowed the @Final LevelHeightAccessor levelHeightAccessor field and
 // captured height/bottomY/topYInclusive from it at <init> RETURN. Neither the field nor any
@@ -66,15 +65,15 @@ public abstract class MixinChunkAccessInlineHeights {
         this.superchunk$topYInclusive = this.superchunk$bottomY + this.superchunk$height - 1;
     }
 
-    @WrapMethod(method = "getMinBuildHeight()I", require = 0)
-    private int superchunk$getMinBuildHeight(Operation<Integer> original) {
-        return this.superchunk$bottomY;
-    }
-
-    @WrapMethod(method = "getHeight()I", require = 0)
-    private int superchunk$getHeight(Operation<Integer> original) {
-        return this.superchunk$height;
-    }
+    // FIRING-AUDIT (2026-12-13): the two @WrapMethod handlers that used to sit here
+    // (wrapping getMinBuildHeight()I / getHeight()I) were removed. Neither method
+    // exists on 1.12.2 Chunk, and MixinExtras wrap annotations receive no refmap
+    // entries in this build, so the wraps could never match under the SRG runtime:
+    // silently inert since transcription (audit probe: zero hits; the methods'
+    // absence is verifiable in the decompiled Chunk sources). The constructor
+    // capture above and the added accessor methods below are unaffected; they
+    // remain an unwired API surface (no in-tree consumer) and are reported as
+    // inert in audit §16.
 
     // 1122-ADAPT: @Override (LevelHeightAccessor) dropped — the interface does not exist in
     // 1.12.2; bodies below are upstream's verbatim arithmetic over the captured fields.

@@ -1,3 +1,11 @@
+// DETACHED (2026-12-13, firing audit): unregistered from mixins.superchunk.json.
+// The redirect targets method "find" on ClassInheritanceMultiMap; 1.12.2's
+// ClassInheritanceMultiMap has no find(Class) method at all (its lookup API is
+// getByClass(Class), served from a precomputed per-class map), so with
+// require = 0 / expect = 0 the redirect was silently inert from the day it was
+// transcribed. The upstream seat (Lithium's find loop over the full list) has
+// no 1.12.2 counterpart to re-target. Re-register only against a verified
+// 1.12.2 call site.
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
