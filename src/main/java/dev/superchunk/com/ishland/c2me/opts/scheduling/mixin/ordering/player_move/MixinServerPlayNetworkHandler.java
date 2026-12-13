@@ -23,7 +23,7 @@ import org.spongepowered.asm.mixin.Shadow;
  * {@code ChunkProviderServer} has no player-move hook; PlayerChunkMap position updates run
  * from {@code updatePlayerPosition}). If this ordering is ever revived here it belongs on
  * {@code NetHandlerPlayServer.processPlayer} INVOKE points, not on the transcribed 1.21
- * targets. Registered in mixins.superchunk.json; gated by {@code dist.playerMoveOrdering}
+ * targets. Registered in mixins.superchunk.dist.json; gated by {@code dist.playerMoveOrdering}
  * (and the master dist gate) in SuperChunkMixinPlugin.
  */
 //    @Inject(method = "handleMovePlayer", at = @At(value = "INVOKE", target = "Lnet/minecraft/server/level/ServerPlayer;move(Lnet/minecraft/world/entity/MoverType;Lnet/minecraft/world/phys/Vec3;)V", shift = At.Shift.BEFORE))
