@@ -62,3 +62,39 @@ run-opt-round.sh` が同期・保護チェック・ゲート・ベンチ・台�
 manifest の `kernel` 列が拡張点。v1 は `overworld` のみ実装済み。
 Nether/End は `OptCorpus.runCpu/runVk` に kernel 分岐を足し、ケースを
 manifest へ追加する形で第2弾として接続する (フォーマット変更は不要)。
+
+## CPU 側 (拡張、2026-12-13)
+
+VK 側と同じ凍結コーパス/ホールドアウトを使い、本線 CPU 地形生成経路を
+対象にする側を追加した。対象は `GpuTerrainBatcher.runOnCpu`、すなわち
+`Mc1122CpuReference` (`generateHeightmap` + `setBlocksInChunk`) の
+チャンクごとのループで、`OptCorpus.runCpu` がそれをそのまま再現する。
+VK 側で `Mc1122CpuReference` がオラクル (保護対象) なのに対し、CPU 側では
+本人が最適化対象そのものになる。出力の錨は変わらず凍結 manifest の
+ハッシュであり、候補が参照実装を書き換えても出力が bit-exact でなければ
+ゲートで落ちる。
+
+- `src/test/java/dev/superchunk/gpu/OptCpuGateTest.java` — CPU 側ゲート。
+  全ケースで CPU 経路の出力ハッシュが凍結ハッシュと一致することを要求。
+  Vulkan デバイス不要なので VM/CI でも走る。
+- `src/test/java/dev/superchunk/gpu/OptCpuBenchTest.java` — CPU 側スコア
+  計測。VK 側と同じ方式 (warmup 2 + 7 reps、中央値の per-chunk 時間、
+  host 側 nanoTime、テーブル/重み/バッチは事前構築、出力配列の確保は
+  計測区間内 = q-0237 の VkBatchSteadyBenchTest の CPU 腕と同じ規約)。
+  最終 rep の出力を凍結ハッシュと照合し、計測した計算がゲートの計算と
+  同一であることを保証する。`-Dsuperchunk.opt.benchCase` 指定時のみ実行。
+- 評価ドライバは `~/workspace/night-queue/superchunk-optloop-1213/
+  run-cpu-round.sh`。台帳は `trials-cpu.tsv` / `state-cpu.tsv`、判定条件の
+  事前登録は `opt-loop-config-cpu.md` が正本 (採用条件は VK 側と同規則)。
+- CPU 側の保護対象は config-cpu 側の一覧が正本。VK 側との差分は
+  `Mc1122CpuReference.java` が対象側に回る点だけで、入力生成
+  (`Mc1122NoiseParity`)・`OptCorpus`・CPU ゲート/ベンチ・凍結 manifest・
+  `build.gradle.kts` は引き続き保護対象。
+
+手で回す場合 (CPU 側はデバイス不要、計測の正は PC):
+
+```
+./gradlew cleanTest test --tests "dev.superchunk.gpu.OptCpuGateTest"
+./gradlew cleanTest test --tests "dev.superchunk.gpu.OptCpuBenchTest" \
+  -Dsuperchunk.opt.benchCase=C1
+```

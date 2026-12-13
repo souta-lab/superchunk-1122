@@ -17,8 +17,11 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   84 tests / 0 failures / 0 errors / 10 skipped / 22 suites
-# と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
+#   86 tests / 0 failures / 0 errors / 11 skipped / 24 suites
+# と一致しなければ exit 1 で落ちる。
+# (2026-12-13 superchunk-optloop-1213 CPU 拡張で OptCpuGateTest (実行) と
+# OptCpuBenchTest (benchCase 未指定で skip) の 2 suite を取り込んで再 pin。
+# 旧固定点は 84 tests / 10 skipped / 22 suites。)suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
 # skipped 総数だけでは suite 間の skipped 入れ替えを検出できないため、
@@ -91,8 +94,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 84, "failures": 0, "errors": 0, "skipped": 10}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 84 / skipped 10 / 22 suites)
+expected = {"tests": 86, "failures": 0, "errors": 0, "skipped": 11}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 86 / skipped 11 / 24 suites)
 expected_suites = {
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
@@ -106,6 +109,8 @@ expected_suites = {
     "dev.superchunk.gpu.VkBatchSteadyBenchTest": (1, 1),
     "dev.superchunk.gpu.OptGateTest": (1, 1),
     "dev.superchunk.gpu.OptBenchTest": (1, 1),
+    "dev.superchunk.gpu.OptCpuGateTest": (1, 0),
+    "dev.superchunk.gpu.OptCpuBenchTest": (1, 1),
     "dev.superchunk.gpu.NetherEndCpuReferenceTest": (3, 0),
     "dev.superchunk.gpu.NetherEndVkTerrainLiveTest": (2, 2),
     "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
@@ -120,7 +125,7 @@ expected_suites = {
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 84 件、skipped True は 10 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 86 件、skipped True は 11 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.SuperChunkDiagLeadTest": {
@@ -224,6 +229,12 @@ expected_cases = {
     "dev.superchunk.gpu.OptBenchTest": {
         ("benchPrimaryCase()", True),
     },
+    "dev.superchunk.gpu.OptCpuGateTest": {
+        ("cpuOutputsMatchFrozenHashes()", False),
+    },
+    "dev.superchunk.gpu.OptCpuBenchTest": {
+        ("benchPrimaryCaseCpu()", True),
+    },
     "dev.superchunk.worldgen.EndIslandCacheTest": {
         ("cacheIsBounded()", False),
         ("missReturnsNullAndPutRoundTrips()", False),
@@ -267,5 +278,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 84 tests / 0 failures / 0 errors / 10 skipped / 22 suites reproduced")
+print("[gate] PASS: 86 tests / 0 failures / 0 errors / 11 skipped / 24 suites reproduced")
 PYEOF
