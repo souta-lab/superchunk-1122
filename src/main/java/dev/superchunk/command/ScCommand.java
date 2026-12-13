@@ -46,7 +46,7 @@ public final class ScCommand extends CommandBase {
 
     /** Subcommand names, for usage text and tab completion. */
     private static final List<String> SUBCOMMANDS =
-            Collections.unmodifiableList(Arrays.asList("pregen", "diag", "chunksystem"));
+            Collections.unmodifiableList(Arrays.asList("pregen", "diag", "chunksystem", "gpu"));
 
     @Override
     public String getName() {
@@ -55,7 +55,7 @@ public final class ScCommand extends CommandBase {
 
     @Override
     public String getUsage(ICommandSender sender) {
-        return "/sc <pregen|diag|chunksystem>";
+        return "/sc <pregen|diag|chunksystem|gpu parity [chunks] [seed]>";
     }
 
     /** Upstream gated the whole tree behind permission level 2. */
@@ -68,7 +68,7 @@ public final class ScCommand extends CommandBase {
     public void execute(net.minecraft.server.MinecraftServer server, ICommandSender sender,
                         String[] args) throws CommandException {
         if (args.length == 0) {
-            send(sender, "Usage: /sc <pregen|diag|chunksystem>");
+            send(sender, "Usage: /sc <pregen|diag|chunksystem|gpu parity [chunks] [seed]>");
             return;
         }
         String sub = args[0].toLowerCase();
@@ -81,8 +81,53 @@ public final class ScCommand extends CommandBase {
                     + "(pools are per-provider, mixin-owned; no global registry).");
         } else if ("chunksystem".equals(sub)) {
             send(sender, describeChunkSystem());
+        } else if ("gpu".equals(sub)) {
+            runGpu(sender, server, args);
         } else {
-            send(sender, "Unknown subcommand '" + args[0] + "'. Usage: /sc <pregen|diag|chunksystem>");
+            send(sender, "Unknown subcommand '" + args[0]
+                    + "'. Usage: /sc <pregen|diag|chunksystem|gpu parity [chunks] [seed]>");
+        }
+    }
+
+    /**
+     * {@code /sc gpu parity [chunks] [seed]} — live-device parity check of
+     * the Vulkan terrain and MinableRuns kernels against their CPU
+     * references (the production caller for the two kernels that have no
+     * hot-path batch point). Chunk count is clamped to 1..32 so the
+     * diagnostic stays bounded on the server thread.
+     */
+    private static void runGpu(ICommandSender sender, net.minecraft.server.MinecraftServer server,
+                               String[] args) {
+        if (args.length < 2 || !"parity".equalsIgnoreCase(args[1])) {
+            send(sender, "Usage: /sc gpu parity [chunks] [seed]");
+            return;
+        }
+        int chunks = 4;
+        if (args.length >= 3) {
+            try {
+                chunks = Math.max(1, Math.min(32, Integer.parseInt(args[2])));
+            } catch (NumberFormatException e) {
+                send(sender, "chunks must be an integer in 1..32");
+                return;
+            }
+        }
+        long seed = 0L;
+        if (args.length >= 4) {
+            try {
+                seed = Long.parseLong(args[3]);
+            } catch (NumberFormatException e) {
+                send(sender, "seed must be a long");
+                return;
+            }
+        } else if (server != null && server.getWorld(0) != null) {
+            seed = server.getWorld(0).getWorldInfo().getSeed();
+        }
+        try {
+            for (String line : dev.superchunk.gpu.OverworldGpuTerrain.runParityDiagnostic(seed, chunks)) {
+                send(sender, line);
+            }
+        } catch (Throwable t) {
+            send(sender, "gpu parity failed: " + t);
         }
     }
 

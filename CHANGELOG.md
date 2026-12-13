@@ -23,17 +23,21 @@ the Vulkan compute path was confirmed live on real hardware.
   engine; SuperChunk's own lighting-adjacent optimisations now layer
   on top of it instead of replacing it. The plugin's ChunkFastBuilder
   stand-down detection was split out so it is decided independently.
-- Parallel populate (`worldgen.populateParallel`, opt-in, default
-  **off**): populate runs on a worker pool with per-provider pool
-  lifecycle management. Real-run gate (2026-12-13): FATAL 0, zero
-  populate failures across ~900k task executions per run, and world
-  output equivalent to the sequential path within the pre-existing
-  run-to-run nondeterminism floor of the prefetch pipeline (entity
-  spawn / decoration ordering; OFF-vs-OFF control runs diverge by the
-  same amount). The default stays off because the submission path
-  resubmits frontier chunks at a high rate (measured ~75M no-op
-  submissions over a 280 s session); the dedup fix is the remaining
-  blocker for default-on.
+- Parallel populate (`worldgen.populateParallel`): populate runs on a
+  worker pool with per-provider pool lifecycle management. Real-run
+  gate (2026-12-13): FATAL 0, zero populate failures across ~900k task
+  executions per run, and world output equivalent to the sequential
+  path within the pre-existing run-to-run nondeterminism floor of the
+  prefetch pipeline (entity spawn / decoration ordering; OFF-vs-OFF
+  control runs diverge by the same amount). It initially shipped
+  default-off because the submission path resubmitted frontier chunks
+  at a high rate (measured ~75M no-op submissions over a 280 s
+  session). The dedup fix has landed (sc-partial2-1213): submissions
+  are now held (`PopulatePool.submitHeld`) — a key stays tracked after
+  its task completes until the chunk reports populated or is replaced,
+  so neighbour re-scans no longer re-execute no-op populate runs — and
+  the default is now **on**. Set `worldgen.populateParallel=false` to
+  restore the sequential path.
 
 ### Fixed
 - pop254 §6 blockers for parallel populate (2026-12-13):

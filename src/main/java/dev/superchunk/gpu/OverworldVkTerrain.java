@@ -20,6 +20,15 @@ import java.nio.IntBuffer;
  * <p>Requires {@link VkComputeBackend#isAvailable()} and
  * {@link VkComputeBackend#isFp64()}; bit-exactness is claimed for the
  * fp64 path only (design q-0214 section 5).
+ *
+ * <p>Multi-slot pipeline (q-superchunk-port-0281): the batch-varying
+ * buffers exist once per pipeline slot (see
+ * {@link VkComputeProgram#setPipelineDepth}), {@link #submitBatch}
+ * uploads into a leased slot and submits without waiting, and
+ * {@link PendingBatch#awaitOutput()} performs the readback later.
+ * {@link #generateBatch} is the synchronous composition of the two.
+ * Results are bit-identical at any depth: same kernels, same inputs,
+ * only the host-side overlap changes.
  */
 public final class OverworldVkTerrain {
 
@@ -32,28 +41,103 @@ public final class OverworldVkTerrain {
     public record BatchOutput(double[] heightMaps, char[] primers, long elapsedNanos) {
     }
 
+    /**
+     * A batch submitted into one pipeline slot. {@link #awaitOutput()}
+     * waits for the dispatch and reads the results back; it is
+     * idempotent — the first call copies the results into heap arrays
+     * and later calls return the same {@link BatchOutput}. If the slot
+     * is needed for a new submission before the owner awaited, the
+     * submission path awaits internally first, so a held PendingBatch
+     * can never lose its results.
+     */
+    public static final class PendingBatch {
+        private final VkComputeProgram.Submission submission;
+        private final int slot;
+        private final int numChunks;
+        private final int seaLevel;
+        private final char stoneId;
+        private final char waterId;
+        private final long startNanos;
+        private BatchOutput output;
+
+        private PendingBatch(VkComputeProgram.Submission submission, int slot, int numChunks,
+                             int seaLevel, char stoneId, char waterId, long startNanos) {
+            this.submission = submission;
+            this.slot = slot;
+            this.numChunks = numChunks;
+            this.seaLevel = seaLevel;
+            this.stoneId = stoneId;
+            this.waterId = waterId;
+            this.startNanos = startNanos;
+        }
+
+        public int slot() {
+            return slot;
+        }
+
+        /** True once the GPU dispatch has finished (never blocks). */
+        public boolean isComplete() {
+            return output != null || submission.isComplete();
+        }
+
+        /** Waits for the dispatch, reads the results back and returns them. */
+        public synchronized BatchOutput awaitOutput() {
+            if (output != null) {
+                return output;
+            }
+            submission.awaitCompletion();
+
+            double[] heightMaps = new double[numChunks * Mc1122OverworldParams.HEIGHTMAP_SIZE];
+            sHeightMaps[slot].mappedByteBuffer(heightMaps.length * Double.BYTES)
+                    .asDoubleBuffer().get(heightMaps);
+
+            int packedWordsCount = numChunks * PACKED_PRIMER_WORDS_PER_CHUNK;
+            int[] scratch = sPackedScratch[slot];
+            sPackedPrimers[slot].mappedByteBuffer(packedWordsCount * Integer.BYTES)
+                    .asIntBuffer().get(scratch, 0, packedWordsCount);
+
+            char[] primers = new char[numChunks * Mc1122OverworldParams.PRIMER_SIZE];
+            unpackPrimers(scratch, numChunks, seaLevel, stoneId, waterId, primers);
+
+            output = new BatchOutput(heightMaps, primers, System.nanoTime() - startNanos);
+            if (slotPending[slot] == this) {
+                slotPending[slot] = null;
+            }
+            return output;
+        }
+    }
+
     // Compiled programs and pooled persistently-mapped buffers are cached per
     // VkDevice. Buffers grow on demand and are reused across batches with zero
-    // per-call vkCreateBuffer / vkAllocateMemory / vkUpdateDescriptorSets.
+    // per-call vkCreateBuffer / vkAllocateMemory. Batch-varying buffers are
+    // per pipeline slot; descriptor sets are (re)bound per slot only when the
+    // slot's buffer generation changes.
+    private static final Object RES_LOCK = new Object();
     private static VkComputeProgram heightmapProgram;
     private static VkComputeProgram blocksProgram;
     private static org.lwjgl.vulkan.VkDevice cachedDevice;
+    private static int slotCount = 1;
 
-    // Fixed-size buffers (allocated once per device)
+    // Shared fixed buffer (written once at creation; identical for every slot)
     private static VkComputeProgram.Buffer bWeights;
-    private static VkComputeProgram.Buffer bPerms;
-    private static VkComputeProgram.Buffer bOctCoords;
-    private static VkComputeProgram.Buffer bHmParams;
-    private static VkComputeProgram.Buffer bBlkParams;
 
-    // Chunk-sized pooled buffers (reallocated only when numChunks > cachedCapacityChunks)
+    // Per-slot buffers (index = pipeline slot)
+    private static VkComputeProgram.Buffer[] sPerms;
+    private static VkComputeProgram.Buffer[] sOctCoords;
+    private static VkComputeProgram.Buffer[] sHmParams;
+    private static VkComputeProgram.Buffer[] sBlkParams;
+    private static VkComputeProgram.Buffer[] sCoords;
+    private static VkComputeProgram.Buffer[] sBase;
+    private static VkComputeProgram.Buffer[] sVar;
+    private static VkComputeProgram.Buffer[] sHeightMaps;
+    private static VkComputeProgram.Buffer[] sPackedPrimers;
+    private static int[][] sPackedScratch;
+    /** Capacity (chunks) each slot's descriptor set is currently bound at; 0 = unbound. */
+    private static int[] slotBoundCapacity;
+    private static PendingBatch[] slotPending;
+
+    // Chunk-sized pooled capacity (per slot), grows on demand
     private static int cachedCapacityChunks;
-    private static VkComputeProgram.Buffer bCoords;
-    private static VkComputeProgram.Buffer bBase;
-    private static VkComputeProgram.Buffer bVar;
-    private static VkComputeProgram.Buffer bHeightMaps;
-    private static VkComputeProgram.Buffer bPackedPrimers;
-    private static int[] packedScratch;
 
     private OverworldVkTerrain() {
     }
@@ -66,54 +150,95 @@ public final class OverworldVkTerrain {
         }
     }
 
+    private static int configuredDepth() {
+        int depth = VkComputeBackend.config().batchPipelineDepth();
+        return Math.max(1, Math.min(8, depth));
+    }
+
     private static void ensureResources(int numChunks) {
-        ensureDevice();
-        boolean descriptorsDirty = false;
+        synchronized (RES_LOCK) {
+            ensureDevice();
+            int depth = configuredDepth();
+            if (heightmapProgram != null && slotCount != depth) {
+                // Pipeline depth is fixed at backend init; a mismatch can
+                // only come from a device change, which already closed
+                // the programs — rebuild defensively.
+                closePrograms();
+            }
 
-        if (heightmapProgram == null) {
-            heightmapProgram = VkComputeProgram.compile(VkKernelSource.loadHeightmapProgramSource(), 8);
-            bWeights = heightmapProgram.createBuffer(25L * Float.BYTES);
-            bWeights.mappedByteBuffer(25 * Float.BYTES).asFloatBuffer()
-                    .put(Mc1122OverworldParams.computeBiomeWeights());
-            bPerms = heightmapProgram.createBuffer(
-                    (long) Mc1122OverworldParams.TOTAL_OCTAVES * 256L * Integer.BYTES);
-            bOctCoords = heightmapProgram.createBuffer(
-                    (long) Mc1122OverworldParams.TOTAL_OCTAVES * 3L * Double.BYTES);
-            bHmParams = heightmapProgram.createBuffer(HM_PARAMS_BYTES);
-            descriptorsDirty = true;
-        }
-        if (blocksProgram == null) {
-            blocksProgram = VkComputeProgram.compile(VkKernelSource.loadBlocksProgramSource(), 3);
-            bBlkParams = blocksProgram.createBuffer(Integer.BYTES);
-            descriptorsDirty = true;
-        }
+            if (heightmapProgram == null) {
+                heightmapProgram = VkComputeProgram.compile(VkKernelSource.loadHeightmapProgramSource(), 8);
+                heightmapProgram.setPipelineDepth(depth);
+                bWeights = heightmapProgram.createBuffer(25L * Float.BYTES);
+                bWeights.mappedByteBuffer(25 * Float.BYTES).asFloatBuffer()
+                        .put(Mc1122OverworldParams.computeBiomeWeights());
+                sPerms = new VkComputeProgram.Buffer[depth];
+                sOctCoords = new VkComputeProgram.Buffer[depth];
+                sHmParams = new VkComputeProgram.Buffer[depth];
+                for (int s = 0; s < depth; s++) {
+                    sPerms[s] = heightmapProgram.createBuffer(
+                            (long) Mc1122OverworldParams.TOTAL_OCTAVES * 256L * Integer.BYTES);
+                    sOctCoords[s] = heightmapProgram.createBuffer(
+                            (long) Mc1122OverworldParams.TOTAL_OCTAVES * 3L * Double.BYTES);
+                    sHmParams[s] = heightmapProgram.createBuffer(HM_PARAMS_BYTES);
+                }
+            }
+            if (blocksProgram == null) {
+                blocksProgram = VkComputeProgram.compile(VkKernelSource.loadBlocksProgramSource(), 3);
+                blocksProgram.setPipelineDepth(depth);
+                sBlkParams = new VkComputeProgram.Buffer[depth];
+                for (int s = 0; s < depth; s++) {
+                    sBlkParams[s] = blocksProgram.createBuffer(Integer.BYTES);
+                }
+            }
+            if (slotCount != depth || sCoords == null) {
+                slotCount = depth;
+                sCoords = new VkComputeProgram.Buffer[depth];
+                sBase = new VkComputeProgram.Buffer[depth];
+                sVar = new VkComputeProgram.Buffer[depth];
+                sHeightMaps = new VkComputeProgram.Buffer[depth];
+                sPackedPrimers = new VkComputeProgram.Buffer[depth];
+                sPackedScratch = new int[depth][];
+                slotBoundCapacity = new int[depth];
+                slotPending = new PendingBatch[depth];
+                cachedCapacityChunks = 0;
+            }
 
-        if (numChunks > cachedCapacityChunks) {
-            destroyQuietly(heightmapProgram, bCoords);
-            destroyQuietly(heightmapProgram, bBase);
-            destroyQuietly(heightmapProgram, bVar);
-            destroyQuietly(heightmapProgram, bHeightMaps);
-            destroyQuietly(blocksProgram, bPackedPrimers);
+            if (numChunks > cachedCapacityChunks) {
+                // Growth destroys buffers, so every outstanding batch is
+                // completed first; PendingBatch keeps its results in heap
+                // arrays, so held handles stay valid.
+                for (PendingBatch p : slotPending) {
+                    if (p != null) {
+                        p.awaitOutput();
+                    }
+                }
+                heightmapProgram.awaitAllSlots();
+                blocksProgram.awaitAllSlots();
+                for (int s = 0; s < slotCount; s++) {
+                    destroyQuietly(heightmapProgram, sCoords[s]);
+                    destroyQuietly(heightmapProgram, sBase[s]);
+                    destroyQuietly(heightmapProgram, sVar[s]);
+                    destroyQuietly(heightmapProgram, sHeightMaps[s]);
+                    destroyQuietly(blocksProgram, sPackedPrimers[s]);
+                }
 
-            int newCap = Math.max(numChunks, cachedCapacityChunks * 2);
-            bCoords = heightmapProgram.createBuffer((long) newCap * 2L * Integer.BYTES);
-            bBase = heightmapProgram.createBuffer(
-                    (long) newCap * Mc1122OverworldParams.BIOME_GRID_SIZE * Float.BYTES);
-            bVar = heightmapProgram.createBuffer(
-                    (long) newCap * Mc1122OverworldParams.BIOME_GRID_SIZE * Float.BYTES);
-            bHeightMaps = heightmapProgram.createBuffer(
-                    (long) newCap * Mc1122OverworldParams.HEIGHTMAP_SIZE * Double.BYTES);
-            bPackedPrimers = blocksProgram.createBuffer(
-                    (long) newCap * PACKED_PRIMER_WORDS_PER_CHUNK * Integer.BYTES);
-            packedScratch = new int[newCap * PACKED_PRIMER_WORDS_PER_CHUNK];
-            cachedCapacityChunks = newCap;
-            descriptorsDirty = true;
-        }
-
-        if (descriptorsDirty) {
-            heightmapProgram.updateDescriptors(
-                    bCoords, bBase, bVar, bWeights, bPerms, bOctCoords, bHeightMaps, bHmParams);
-            blocksProgram.updateDescriptors(bHeightMaps, bPackedPrimers, bBlkParams);
+                int newCap = Math.max(numChunks, cachedCapacityChunks * 2);
+                for (int s = 0; s < slotCount; s++) {
+                    sCoords[s] = heightmapProgram.createBuffer((long) newCap * 2L * Integer.BYTES);
+                    sBase[s] = heightmapProgram.createBuffer(
+                            (long) newCap * Mc1122OverworldParams.BIOME_GRID_SIZE * Float.BYTES);
+                    sVar[s] = heightmapProgram.createBuffer(
+                            (long) newCap * Mc1122OverworldParams.BIOME_GRID_SIZE * Float.BYTES);
+                    sHeightMaps[s] = heightmapProgram.createBuffer(
+                            (long) newCap * Mc1122OverworldParams.HEIGHTMAP_SIZE * Double.BYTES);
+                    sPackedPrimers[s] = blocksProgram.createBuffer(
+                            (long) newCap * PACKED_PRIMER_WORDS_PER_CHUNK * Integer.BYTES);
+                    sPackedScratch[s] = new int[newCap * PACKED_PRIMER_WORDS_PER_CHUNK];
+                    slotBoundCapacity[s] = 0;
+                }
+                cachedCapacityChunks = newCap;
+            }
         }
     }
 
@@ -124,27 +249,43 @@ public final class OverworldVkTerrain {
     }
 
     private static void closePrograms() {
-        if (heightmapProgram != null) {
-            heightmapProgram.close();
-            heightmapProgram = null;
+        synchronized (RES_LOCK) {
+            if (slotPending != null) {
+                for (PendingBatch p : slotPending) {
+                    if (p != null) {
+                        try {
+                            p.awaitOutput();
+                        } catch (RuntimeException ignored) {
+                            // Device is going away; results are unrecoverable.
+                        }
+                    }
+                }
+            }
+            if (heightmapProgram != null) {
+                heightmapProgram.close();
+                heightmapProgram = null;
+            }
+            if (blocksProgram != null) {
+                blocksProgram.close();
+                blocksProgram = null;
+            }
+            bWeights = null;
+            sPerms = null;
+            sOctCoords = null;
+            sHmParams = null;
+            sBlkParams = null;
+            sCoords = null;
+            sBase = null;
+            sVar = null;
+            sHeightMaps = null;
+            sPackedPrimers = null;
+            sPackedScratch = null;
+            slotBoundCapacity = null;
+            slotPending = null;
+            slotCount = 1;
+            cachedCapacityChunks = 0;
+            cachedDevice = null;
         }
-        if (blocksProgram != null) {
-            blocksProgram.close();
-            blocksProgram = null;
-        }
-        bWeights = null;
-        bPerms = null;
-        bOctCoords = null;
-        bHmParams = null;
-        bBlkParams = null;
-        bCoords = null;
-        bBase = null;
-        bVar = null;
-        bHeightMaps = null;
-        bPackedPrimers = null;
-        packedScratch = null;
-        cachedCapacityChunks = 0;
-        cachedDevice = null;
     }
 
     private static double exactPow2Reciprocal(float v) {
@@ -154,7 +295,11 @@ public final class OverworldVkTerrain {
         return 0.0;
     }
 
-    public static synchronized BatchOutput generateBatch(
+    /**
+     * Uploads one batch into a leased pipeline slot and submits it
+     * without waiting. Complete it with {@link PendingBatch#awaitOutput()}.
+     */
+    public static PendingBatch submitBatch(
             OctaveTables tables, Settings settings,
             int[] chunkCoords, float[] biomeBaseHeights, float[] biomeHeightVars,
             char stoneId, char waterId) {
@@ -169,20 +314,31 @@ public final class OverworldVkTerrain {
 
         ensureResources(numChunks);
 
-        // Upload inputs directly into persistently-mapped host-cached buffers
-        bCoords.mappedByteBuffer(chunkCoords.length * Integer.BYTES).asIntBuffer().put(chunkCoords);
-        bBase.mappedByteBuffer(biomeBaseHeights.length * Float.BYTES).asFloatBuffer().put(biomeBaseHeights);
-        bVar.mappedByteBuffer(biomeHeightVars.length * Float.BYTES).asFloatBuffer().put(biomeHeightVars);
+        VkComputeProgram.SlotLease lease = heightmapProgram.leaseSlot();
+        int slot = lease.slot();
+        PendingBatch previous = slotPending[slot];
+        if (previous != null) {
+            // The lease already waited this slot's fence, so this copies
+            // the previous batch's results out before its buffers are
+            // overwritten; the previous owner still gets them from its
+            // (now heap-resident) PendingBatch.
+            previous.awaitOutput();
+        }
+
+        // Upload inputs directly into the slot's persistently-mapped buffers
+        sCoords[slot].mappedByteBuffer(chunkCoords.length * Integer.BYTES).asIntBuffer().put(chunkCoords);
+        sBase[slot].mappedByteBuffer(biomeBaseHeights.length * Float.BYTES).asFloatBuffer().put(biomeBaseHeights);
+        sVar[slot].mappedByteBuffer(biomeHeightVars.length * Float.BYTES).asFloatBuffer().put(biomeHeightVars);
 
         byte[] perms = tables.perms();
-        IntBuffer pi = bPerms.mappedByteBuffer(perms.length * Integer.BYTES).asIntBuffer();
+        IntBuffer pi = sPerms[slot].mappedByteBuffer(perms.length * Integer.BYTES).asIntBuffer();
         for (int i = 0; i < perms.length; i++) {
             pi.put(i, perms[i] & 0xFF);
         }
         double[] coords = tables.coords();
-        bOctCoords.mappedByteBuffer(coords.length * Double.BYTES).asDoubleBuffer().put(coords);
+        sOctCoords[slot].mappedByteBuffer(coords.length * Double.BYTES).asDoubleBuffer().put(coords);
 
-        ByteBuffer hmParams = bHmParams.mappedByteBuffer(HM_PARAMS_BYTES);
+        ByteBuffer hmParams = sHmParams[slot].mappedByteBuffer(HM_PARAMS_BYTES);
         DoubleBuffer dp = hmParams.asDoubleBuffer();
         IntBuffer ip = hmParams.asIntBuffer();
         FloatBuffer fp = hmParams.asFloatBuffer();
@@ -208,25 +364,36 @@ public final class OverworldVkTerrain {
         fp.put(26, settings.biomeScaleWeight());
         fp.put(27, settings.biomeScaleOffset());
 
-        bBlkParams.mappedByteBuffer(Integer.BYTES).asIntBuffer().put(0, numChunks);
+        sBlkParams[slot].mappedByteBuffer(Integer.BYTES).asIntBuffer().put(0, numChunks);
+
+        if (slotBoundCapacity[slot] != cachedCapacityChunks) {
+            heightmapProgram.updateDescriptors(slot,
+                    sCoords[slot], sBase[slot], sVar[slot], bWeights,
+                    sPerms[slot], sOctCoords[slot], sHeightMaps[slot], sHmParams[slot]);
+            blocksProgram.updateDescriptors(slot,
+                    sHeightMaps[slot], sPackedPrimers[slot], sBlkParams[slot]);
+            slotBoundCapacity[slot] = cachedCapacityChunks;
+        }
 
         // Single command buffer + single submit: heightmap -> barrier -> blocks
         int heightmapGroups = numChunks * 25;
         int blocksGroups = (numChunks * 512 + BLOCKS_WORKGROUP_SIZE - 1) / BLOCKS_WORKGROUP_SIZE;
-        heightmapProgram.dispatchChained(heightmapGroups, blocksProgram, blocksGroups);
+        VkComputeProgram.Submission submission =
+                lease.submitChained(heightmapGroups, blocksProgram, blocksGroups);
 
-        // Read back fp64 heightmaps + 1-bit packed primers directly from host-cached memory
-        double[] heightMaps = new double[numChunks * Mc1122OverworldParams.HEIGHTMAP_SIZE];
-        bHeightMaps.mappedByteBuffer(heightMaps.length * Double.BYTES).asDoubleBuffer().get(heightMaps);
+        PendingBatch pending = new PendingBatch(submission, slot, numChunks,
+                settings.seaLevel(), stoneId, waterId, start);
+        slotPending[slot] = pending;
+        return pending;
+    }
 
-        int packedWordsCount = numChunks * PACKED_PRIMER_WORDS_PER_CHUNK;
-        bPackedPrimers.mappedByteBuffer(packedWordsCount * Integer.BYTES)
-                .asIntBuffer().get(packedScratch, 0, packedWordsCount);
-
-        char[] primers = new char[numChunks * Mc1122OverworldParams.PRIMER_SIZE];
-        unpackPrimers(packedScratch, numChunks, settings.seaLevel(), stoneId, waterId, primers);
-
-        return new BatchOutput(heightMaps, primers, System.nanoTime() - start);
+    /** Synchronous batch: submit + readback (the pre-q-0281 shape). */
+    public static BatchOutput generateBatch(
+            OctaveTables tables, Settings settings,
+            int[] chunkCoords, float[] biomeBaseHeights, float[] biomeHeightVars,
+            char stoneId, char waterId) {
+        return submitBatch(tables, settings, chunkCoords, biomeBaseHeights, biomeHeightVars,
+                stoneId, waterId).awaitOutput();
     }
 
     private static void unpackPrimers(

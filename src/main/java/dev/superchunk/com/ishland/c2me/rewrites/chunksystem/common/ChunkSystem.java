@@ -1,5 +1,7 @@
 package dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common;
 
+import dev.superchunk.SuperChunkMod;
+import dev.superchunk.chunkio.AsyncAnvilIo;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemHolder;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemTicket;
 import dev.superchunk.com.ishland.flowsched.scheduler.StatusAbortException;
@@ -52,7 +54,11 @@ import java.util.concurrent.locks.ReentrantLock;
  *       shared state in {@code generateChunk}.</li>
  *   <li>Disk loads run on workers through
  *       {@code IChunkLoader.loadChunk} — the same call Forge's own
- *       {@code ChunkIOProvider} stage 1 performs off-thread.</li>
+ *       {@code ChunkIOProvider} stage 1 performs off-thread. With
+ *       {@code chunkio.async} on, the BASE stage's disk half moves to
+ *       the {@link AsyncAnvilIo} executor instead, and the stage future
+ *       completes only when the load (or the generation that follows
+ *       it) is done.</li>
  *   <li>Unload reconciliation is a tick sweep: a holder whose chunk
  *       left {@code loadedChunks} is downgraded to
  *       {@link ChunkStage#EMPTY}, mirroring {@code PlayerChunkMap}'s
@@ -319,49 +325,92 @@ public final class ChunkSystem {
                 holder.getItem().set(registered);
                 return CompletableFuture.completedFuture(null);
             }
-            if (this.chunkLoader.isChunkGeneratedAt(x, z)) {
-                Chunk chunk = null;
-                try {
-                    chunk = this.chunkLoader.loadChunk(this.world, x, z);
-                } catch (Exception e) {
-                    // Vanilla loadChunkFromFile logs and falls through to generation.
-                    LOGGER.error("Couldn't load chunk", e);
-                }
-                if (chunk != null) {
-                    holder.getItem().set(chunk);
-                    this.fromDisk.put(key, Boolean.TRUE);
-                    STAT_FROM_DISK.incrementAndGet();
-                    return CompletableFuture.completedFuture(null);
-                }
+            if (SuperChunkMod.config().asyncChunkIo()) {
+                // Async IO leg (q-superchunk-port-0249): the disk half runs
+                // on the AsyncAnvilIo executor and this stage's future only
+                // completes when the bytes have landed, so the scheduler
+                // worker that ran this stage is released for other chunks
+                // instead of blocking on the region read. The generation
+                // half then runs on the IO thread under the same genLock
+                // discipline the workers use. Off by default
+                // (chunkio.async): the synchronous shape below stays the
+                // measured default.
+                int threads = Math.max(1, SuperChunkMod.config().worldgenThreads());
+                return AsyncAnvilIo.get(threads)
+                        .submit(() -> loadFromDiskOrNull(x, z))
+                        .thenCompose(loaded -> finishMaterialize(holder, key, x, z, loaded))
+                        .exceptionally(err -> {
+                            Throwable cause = err;
+                            while (cause instanceof CompletionException && cause.getCause() != null) {
+                                cause = cause.getCause();
+                            }
+                            throw new CompletionException(cause);
+                        });
             }
-            this.genLock.lock();
-            try {
-                registered = this.registeredChunks.get(key);
-                if (registered != null) {
-                    holder.getItem().set(registered);
-                    return CompletableFuture.completedFuture(null);
-                }
-                Chunk chunk;
-                try {
-                    chunk = this.generator.generateChunk(x, z);
-                } catch (Throwable t) {
-                    // Mirrored from vanilla provideChunk; a demand waiter
-                    // rethrows this on the server thread, background ring
-                    // failures only fail their ticket.
-                    return CompletableFuture.failedFuture(generationCrash(t, x, z));
-                }
-                if (chunk == null) {
-                    return CompletableFuture.failedFuture(new IllegalStateException(
-                            "Chunk generator returned null for (" + x + ", " + z + ")"));
-                }
-                holder.getItem().set(chunk);
-                STAT_GENERATED.incrementAndGet();
-                return CompletableFuture.completedFuture(null);
-            } finally {
-                this.genLock.unlock();
-            }
+            return finishMaterialize(holder, key, x, z, loadFromDiskOrNull(x, z));
         } catch (Throwable t) {
             return CompletableFuture.failedFuture(t);
+        }
+    }
+
+    /**
+     * The disk half of BASE: the generated-at probe plus
+     * {@code IChunkLoader.loadChunk}, with load failures logged and
+     * folded to null exactly like vanilla {@code loadChunkFromFile}
+     * (a null result means "generate instead"). Safe to run off the
+     * scheduler workers: it is the same call Forge's own
+     * {@code ChunkIOProvider} stage 1 performs off-thread.
+     */
+    private Chunk loadFromDiskOrNull(int x, int z) {
+        if (!this.chunkLoader.isChunkGeneratedAt(x, z)) {
+            return null;
+        }
+        try {
+            return this.chunkLoader.loadChunk(this.world, x, z);
+        } catch (Exception e) {
+            // Vanilla loadChunkFromFile logs and falls through to generation.
+            LOGGER.error("Couldn't load chunk", e);
+            return null;
+        }
+    }
+
+    /**
+     * The second half of BASE: adopts a disk-loaded chunk, or generates
+     * under the per-generator lock when the disk half came back empty.
+     */
+    private CompletableFuture<Void> finishMaterialize(ItemHolder<Long, Chunk, ChunkSystem> holder,
+            long key, int x, int z, Chunk loaded) {
+        if (loaded != null) {
+            holder.getItem().set(loaded);
+            this.fromDisk.put(key, Boolean.TRUE);
+            STAT_FROM_DISK.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
+        }
+        this.genLock.lock();
+        try {
+            Chunk registered = this.registeredChunks.get(key);
+            if (registered != null) {
+                holder.getItem().set(registered);
+                return CompletableFuture.completedFuture(null);
+            }
+            Chunk chunk;
+            try {
+                chunk = this.generator.generateChunk(x, z);
+            } catch (Throwable t) {
+                // Mirrored from vanilla provideChunk; a demand waiter
+                // rethrows this on the server thread, background ring
+                // failures only fail their ticket.
+                return CompletableFuture.failedFuture(generationCrash(t, x, z));
+            }
+            if (chunk == null) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "Chunk generator returned null for (" + x + ", " + z + ")"));
+            }
+            holder.getItem().set(chunk);
+            STAT_GENERATED.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
+        } finally {
+            this.genLock.unlock();
         }
     }
 

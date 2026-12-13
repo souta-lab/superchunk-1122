@@ -43,6 +43,21 @@ import java.util.concurrent.atomic.AtomicLong;
  * side guard (the chunk's own populated flag, re-checked inside the task)
  * is what makes a re-run a no-op. See the mixin wiring.
  *
+ * <p><b>Held submissions</b> ({@link #submitHeld}). The plain form above
+ * churns on frontier chunks: a chunk whose populate ran but which still
+ * does not report itself populated (its light flag is set by a later
+ * stage) is re-submitted by every neighbour scan, and each re-submit is a
+ * full task execution (measured ~75M no-op executions over a 280 s
+ * session before this fix). A held entry therefore stays tracked after
+ * its task completes — across joins and later submits — until the
+ * caller-supplied release check says the key is settled (the chunk
+ * reports populated, or the tracked chunk object was replaced). Only
+ * then may a later submit schedule a fresh run. Held entries are dropped
+ * on {@link #forget}, on release, or when the pool closes; the caller's
+ * release check is consulted on submit/join only, so a key that is never
+ * touched again keeps one small entry until pool close (the registry
+ * closes pools on world unload).
+ *
  * <p><b>Join from a worker thread (work helping).</b> Populate of a chunk
  * internally provides its 3x3 neighbours, so a pool worker may join a
  * neighbour entry submitted by another (or the same) call. A plain
@@ -77,10 +92,22 @@ public final class PopulatePool implements AutoCloseable {
         final PopulateTask task;
         final CompletableFuture<Void> future = new CompletableFuture<>();
         final AtomicBoolean started = new AtomicBoolean();
+        /** Non-null for held entries: while this returns false the entry
+         *  stays tracked after completion (see class javadoc). */
+        final java.util.function.BooleanSupplier holdRelease;
 
         Entry(long key, PopulateTask task) {
+            this(key, task, null);
+        }
+
+        Entry(long key, PopulateTask task, java.util.function.BooleanSupplier holdRelease) {
             this.key = key;
             this.task = task;
+            this.holdRelease = holdRelease;
+        }
+
+        boolean holdActive() {
+            return holdRelease != null && !holdRelease.getAsBoolean();
         }
     }
 
@@ -131,7 +158,7 @@ public final class PopulatePool implements AutoCloseable {
             if (existing == null) {
                 break;
             }
-            if (!existing.future.isDone()) {
+            if (!existing.future.isDone() || existing.holdActive()) {
                 duplicates.incrementAndGet();
                 return existing.future;
             }
@@ -142,23 +169,64 @@ public final class PopulatePool implements AutoCloseable {
                 break;
             }
         }
-        final Entry toRun = entry;
+        schedule(entry);
+        return entry.future;
+    }
+
+    /**
+     * Like {@link #submit}, except the entry is <i>held</i>: after its task
+     * completes it stays tracked — joins and later submits keep returning
+     * the same future without scheduling a new run — until
+     * {@code holdRelease} reports the key settled. The release check is
+     * consulted on submit and on join; once it reports true, the next
+     * submit replaces the entry and schedules fresh (the caller's own
+     * guards decide whether that fresh run is still needed). This is the
+     * dedup form for callers that re-scan the same keys continuously
+     * (frontier chunks), where the plain form re-executes a no-op task on
+     * every scan.
+     */
+    public CompletableFuture<Void> submitHeld(long key, PopulateTask task,
+                                              java.util.function.BooleanSupplier holdRelease) {
+        for (;;) {
+            Entry existing = entries.get(key);
+            if (existing != null) {
+                if (!existing.future.isDone() || existing.holdActive()) {
+                    duplicates.incrementAndGet();
+                    return existing.future;
+                }
+                // Completed and (not held, or the hold has released):
+                // replace it and schedule fresh.
+                Entry entry = new Entry(key, task, holdRelease);
+                if (entries.replace(key, existing, entry)) {
+                    schedule(entry);
+                    return entry.future;
+                }
+                continue; // lost a race; re-read
+            }
+            Entry entry = new Entry(key, task, holdRelease);
+            if (entries.putIfAbsent(key, entry) == null) {
+                schedule(entry);
+                return entry.future;
+            }
+        }
+    }
+
+    private void schedule(Entry entry) {
         submitted.incrementAndGet();
         if (closed) {
-            entries.remove(key, entry);
+            entries.remove(entry.key, entry);
             entry.future.completeExceptionally(
                     new RejectedExecutionException("SuperChunk-Populate pool is closed"));
             failures.incrementAndGet();
-            return entry.future;
+            return;
         }
         try {
-            pool.execute(() -> runEntry(toRun));
+            pool.execute(() -> runEntry(entry));
         } catch (RuntimeException rejected) {
-            entries.remove(key, entry);
+            entries.remove(entry.key, entry);
             failures.incrementAndGet();
             entry.future.completeExceptionally(rejected);
         }
-        return entry.future;
     }
 
     /** Runs the entry's task exactly once; later calls (worker-helping joins) are no-ops. */
@@ -190,9 +258,10 @@ public final class PopulatePool implements AutoCloseable {
 
     /**
      * Waits for the entry tracked at {@code key} (no-op when none is tracked)
-     * and drops the entry afterwards. On a worker thread this helps run
-     * queued entries instead of blocking (see class javadoc). A failed task
-     * rethrows its cause here.
+     * and drops the entry afterwards — except a held entry whose hold is
+     * still active, which stays tracked (see {@link #submitHeld}). On a
+     * worker thread this helps run queued entries instead of blocking (see
+     * class javadoc). A failed task rethrows its cause here.
      */
     public void join(long key) {
         Entry entry = entries.get(key);
@@ -202,7 +271,9 @@ public final class PopulatePool implements AutoCloseable {
         try {
             await(entry);
         } finally {
-            entries.remove(key, entry);
+            if (!entry.holdActive()) {
+                entries.remove(key, entry);
+            }
         }
     }
 
