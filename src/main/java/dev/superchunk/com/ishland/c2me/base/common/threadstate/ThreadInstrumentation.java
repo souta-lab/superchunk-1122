@@ -17,6 +17,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 public class ThreadInstrumentation {
 
@@ -33,7 +34,7 @@ public class ThreadInstrumentation {
 
     private static final ConcurrentHashMap<Thread, ThreadState> threadStateMap = new ConcurrentHashMap<Thread, ThreadState>();
 
-    private static final ThreadLocal<ThreadState> threadStateThreadLocal = ThreadLocal.withInitial(new ThreadLocal.Supplier<ThreadState>() {
+    private static final ThreadLocal<ThreadState> threadStateThreadLocal = ThreadLocal.withInitial(new Supplier<ThreadState>() {
         @Override
         public ThreadState get() {
             return getOrCreate(Thread.currentThread());

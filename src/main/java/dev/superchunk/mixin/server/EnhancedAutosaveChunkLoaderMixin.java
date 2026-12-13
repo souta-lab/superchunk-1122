@@ -1,5 +1,6 @@
 package dev.superchunk.mixin.server;
 
+import dev.superchunk.SuperChunkMod;
 import dev.superchunk.scheduler.ChunkLoaderIdleAutosave;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.util.math.ChunkPos;
@@ -43,16 +44,23 @@ import java.util.Map;
  *       1.12.2; the server-side caller only reaches loaders of live worlds.</li>
  * </ul>
  *
- * <p>Conflict candidate (reported, not resolved here): the existing
- * {@code dev.superchunk.mixin.chunkio.AnvilChunkLoaderMixin} cancellable-injects
- * {@code writeNextIO} HEAD and drains the whole pending queue per call when
+ * <p>Conflict with the chunkio mixin, resolved in q-superchunk-port-0252:
+ * the existing {@code dev.superchunk.mixin.chunkio.AnvilChunkLoaderMixin}
+ * cancellable-injects {@code writeNextIO} HEAD and drains the whole pending
+ * queue per call (blocking until the drain is on disk) when
  * {@code chunkio.async} is on. Calling {@code writeNextIO()} from idle time
- * therefore drains everything (synchronously, via its await) instead of one
- * chunk while async chunk IO is enabled. Also note the plugin stand-down
- * asymmetry: this mixin sits in the {@code server.} package per the brief,
- * so the UniversalTweaks stand-down (which covers only {@code chunkio.})
- * does not cover it, while the CubicChunks stand-down (covers
- * {@code server.}) does.
+ * would therefore drain everything synchronously on the server thread
+ * instead of advancing one chunk. Resolution: while async chunk IO is
+ * enabled the async drain already empties the pending queue at every
+ * vanilla {@code writeNextIO()} call, so there is nothing left for idle
+ * spreading to spread; {@link #superchunk$runOneChunkAutoSave()} stands
+ * down (returns {@code false}) in that configuration. With async chunk IO
+ * off, vanilla {@code writeNextIO()} keeps its one-chunk-per-call
+ * semantics and the idle step behaves as intended. Also note the plugin
+ * stand-down asymmetry: this mixin sits in the {@code server.} package per
+ * the brief, so the UniversalTweaks stand-down (which covers only
+ * {@code chunkio.}) does not cover it, while the CubicChunks stand-down
+ * (covers {@code server.}) does.
  */
 @Mixin(AnvilChunkLoader.class)
 public abstract class EnhancedAutosaveChunkLoaderMixin implements ChunkLoaderIdleAutosave {
@@ -74,6 +82,13 @@ public abstract class EnhancedAutosaveChunkLoaderMixin implements ChunkLoaderIdl
     @Unique
     @Override
     public boolean superchunk$runOneChunkAutoSave() {
+        // writeNextIO conflict gate (q-superchunk-port-0252): with async
+        // chunk IO on, the chunkio mixin turns every writeNextIO() call
+        // into a full blocking drain, and the pending queue never lingers
+        // anyway. Stand down; the one-step path below is vanilla-only.
+        if (SuperChunkMod.config().asyncChunkIo()) {
+            return false;
+        }
         if (this.chunksToSave == null || this.chunksToSave.isEmpty()) {
             return false;
         }
