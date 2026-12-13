@@ -16,7 +16,8 @@
     "worldgen.NoiseGeneratorOctavesMixin",
     "chunkio.RegionFileMixin",
     "lithium.WalkNodeProcessorMixin",
-    "lithium.BlockCollisionShapeMixin"
+    "lithium.BlockCollisionShapeMixin",
+    "dev.superchunk.com.ishland.vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage"
   ],
   "client": [],
   "server": []
