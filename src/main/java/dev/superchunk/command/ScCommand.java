@@ -46,7 +46,7 @@ public final class ScCommand extends CommandBase {
 
     /** Subcommand names, for usage text and tab completion. */
     private static final List<String> SUBCOMMANDS =
-            Collections.unmodifiableList(Arrays.asList("pregen", "diag"));
+            Collections.unmodifiableList(Arrays.asList("pregen", "diag", "chunksystem"));
 
     @Override
     public String getName() {
@@ -55,7 +55,7 @@ public final class ScCommand extends CommandBase {
 
     @Override
     public String getUsage(ICommandSender sender) {
-        return "/sc <pregen|diag>";
+        return "/sc <pregen|diag|chunksystem>";
     }
 
     /** Upstream gated the whole tree behind permission level 2. */
@@ -68,7 +68,7 @@ public final class ScCommand extends CommandBase {
     public void execute(net.minecraft.server.MinecraftServer server, ICommandSender sender,
                         String[] args) throws CommandException {
         if (args.length == 0) {
-            send(sender, "Usage: /sc <pregen|diag>");
+            send(sender, "Usage: /sc <pregen|diag|chunksystem>");
             return;
         }
         String sub = args[0].toLowerCase();
@@ -79,9 +79,35 @@ public final class ScCommand extends CommandBase {
             send(sender, describeConfig());
             send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
                     + "(pools are per-provider, mixin-owned; no global registry).");
+        } else if ("chunksystem".equals(sub)) {
+            send(sender, describeChunkSystem());
         } else {
-            send(sender, "Unknown subcommand '" + args[0] + "'. Usage: /sc <pregen|diag>");
+            send(sender, "Unknown subcommand '" + args[0] + "'. Usage: /sc <pregen|diag|chunksystem>");
         }
+    }
+
+    /** C2ME chunk system state: pending demand and lifetime stage counters. */
+    private static String describeChunkSystem() {
+        java.util.List<dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem> systems =
+                dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystems.all();
+        if (systems.isEmpty()) {
+            return "chunksystem active=false pending=0 holders=0";
+        }
+        int pending = 0;
+        int holders = 0;
+        for (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem system : systems) {
+            pending += system.pendingCount();
+            holders += system.holderCount();
+        }
+        return "chunksystem active=true pending=" + pending
+                + " holders=" + holders
+                + " demanded=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEMANDED.get()
+                + " disk=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_FROM_DISK.get()
+                + " generated=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_GENERATED.get()
+                + " registered=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_REGISTERED.get()
+                + " populated=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_RUNS.get()
+                + " fallbacks=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_FALLBACKS.get()
+                + " aborts=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_ABORTS.get();
     }
 
     @Override

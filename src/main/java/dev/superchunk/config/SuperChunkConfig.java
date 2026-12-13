@@ -61,7 +61,10 @@ public record SuperChunkConfig(
         // q-superchunk-port-0243: parallel populate toggles (appended at the
         // end for the integrate/full-port-1213 union merge).
         boolean populateParallel,
-        int populateThreads
+        int populateThreads,
+        // C2ME chunk system (2026-12-13): status-scheduled chunk pipeline
+        // (worldgen.chunkSystem). Appended at the end like the bundles above.
+        boolean chunkSystemEnabled
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -109,7 +112,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount());
+                false, defaultWorkerCount(), true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -277,7 +280,10 @@ public record SuperChunkConfig(
                 defaultClientMaxRenderDistance(),
                 // q-superchunk-port-0243: populate defaults (off, dynamic count).
                 false,
-                defaultWorkerCount()
+                defaultWorkerCount(),
+                // C2ME chunk system default: on (eligible providers only;
+                // worldgen.chunkSystem=false is the kill switch).
+                true
         );
     }
 
@@ -646,6 +652,7 @@ public record SuperChunkConfig(
         boolean lithiumShapes = parseBool(props, "lithium.shapes", def.lithiumShapes());
         boolean populateParallel = parseBool(props, "worldgen.populateParallel", def.populateParallel());
         int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
+        boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -702,7 +709,7 @@ public record SuperChunkConfig(
                 distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
-                clientMaxRenderDistance, populateParallel, populateThreads);
+                clientMaxRenderDistance, populateParallel, populateThreads, chunkSystemEnabled);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -763,6 +770,13 @@ public record SuperChunkConfig(
                 # number pins it (clamped to 1-64).
                 worldgen.populateParallel=%s
                 worldgen.populateThreads=%s
+                # C2ME chunk system (2026-12-13, default on): provideChunk is
+                # served by the status-scheduled chunk pipeline (disk load /
+                # generation ahead on workers, registration on the server
+                # thread, decoration on workers once the 3x3 neighbourhood
+                # is loaded) for the exact vanilla generators. Set to false
+                # to fall back to the prefetch/populate wiring above.
+                worldgen.chunkSystem=%s
 
                 # Lighting: SuperChunk ships no lighting engine of its own
                 # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
@@ -871,6 +885,7 @@ public record SuperChunkConfig(
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),
                 populateThreadsToken,
+                cfg.chunkSystemEnabled(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),

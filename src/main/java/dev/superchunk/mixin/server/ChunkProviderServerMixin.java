@@ -2,6 +2,7 @@ package dev.superchunk.mixin.server;
 
 import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
+import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.scheduler.PopulatePool;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
@@ -90,6 +91,12 @@ public abstract class ChunkProviderServerMixin {
     // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
     private static final Map<ChunkProviderServer, PopulatePool> SUPERCHUNK_POPULATE_POOLS =
             Collections.synchronizedMap(new WeakHashMap<>());
+    // C2ME chunk system (2026-12-13): one ChunkSystem per provider, created
+    // lazily on the first eligible provideChunk. When worldgen.chunkSystem
+    // is on, the chunk system serves provideChunk outright and the
+    // prefetch/populate wiring below stays dormant for that provider.
+    private static final Map<ChunkProviderServer, ChunkSystem> SUPERCHUNK_CHUNK_SYSTEMS =
+            Collections.synchronizedMap(new WeakHashMap<>());
     // provideChunk genLock wait/hold stamps (q-0073 diag), HEAD -> RETURN.
     private static final ThreadLocal<long[]> SUPERCHUNK_PROVIDE_STAMPS = new ThreadLocal<>();
 
@@ -114,6 +121,18 @@ public abstract class ChunkProviderServerMixin {
 
     @Inject(method = "provideChunk", at = @At("HEAD"), cancellable = true)
     private void superchunk$provideChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        if (superchunk$chunkSystemActive()) {
+            ChunkSystem system = superchunk$chunkSystem();
+            if (system != null) {
+                // The chunk system runs the whole provideChunk contract
+                // (demand + helping) and returns the registered chunk.
+                // setReturnValue cancels the vanilla body; as with the
+                // prefetch consumption path below, the RETURN inject does
+                // not fire for a HEAD-cancelled call.
+                cir.setReturnValue(system.provideChunk(x, z));
+                return;
+            }
+        }
         if (!superchunk$prefetchActive()) {
             return;
         }
@@ -279,6 +298,56 @@ public abstract class ChunkProviderServerMixin {
                 throw (Error) populateFailure;
             }
             throw new java.util.concurrent.CompletionException(populateFailure);
+        }
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void superchunk$chunkSystemTickHead(CallbackInfoReturnable<Boolean> cir) {
+        ChunkSystem system = superchunk$chunkSystemIfPresent();
+        if (system != null) {
+            system.onTickStart();
+        }
+    }
+
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void superchunk$chunkSystemTickReturn(CallbackInfoReturnable<Boolean> cir) {
+        ChunkSystem system = superchunk$chunkSystemIfPresent();
+        if (system != null) {
+            system.onTickEnd();
+        }
+    }
+
+    private boolean superchunk$chunkSystemActive() {
+        if (!SuperChunkMod.config().chunkSystemEnabled()) {
+            return false;
+        }
+        Class<?> genClass = this.chunkGenerator.getClass();
+        return genClass == ChunkGeneratorOverworld.class
+                || genClass == ChunkGeneratorHell.class
+                || genClass == ChunkGeneratorEnd.class;
+    }
+
+    private ChunkSystem superchunk$chunkSystem() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_CHUNK_SYSTEMS) {
+            ChunkSystem system = SUPERCHUNK_CHUNK_SYSTEMS.get(self);
+            if (system == null) {
+                system = new ChunkSystem(self, this.world, this.chunkGenerator, this.chunkLoader,
+                        this.loadedChunks, superchunk$genLock(),
+                        SuperChunkMod.config().worldgenThreads(),
+                        SuperChunkMod.config().prefetchRadius());
+                SUPERCHUNK_CHUNK_SYSTEMS.put(self, system);
+                dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystems.register(system);
+            }
+            return system;
+        }
+    }
+
+    /** Existing chunk system or null — the tick path must not create one for providers that never use it. */
+    private ChunkSystem superchunk$chunkSystemIfPresent() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_CHUNK_SYSTEMS) {
+            return SUPERCHUNK_CHUNK_SYSTEMS.get(self);
         }
     }
 

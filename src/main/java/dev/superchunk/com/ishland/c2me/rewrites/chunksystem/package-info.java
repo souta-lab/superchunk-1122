@@ -1,43 +1,50 @@
 /**
  * C2ME chunk system rewrite (upstream
- * {@code com.ishland.c2me.rewrites.chunksystem}) — closure record.
+ * {@code com.ishland.c2me.rewrites.chunksystem}) — 1.12.2 port record.
  *
- * <p><b>Deliberately not ported</b> (schedcore closure, 2026-12-13; port
- * audit §11 addendum in {@code superchunk-integrate-1213/AUDIT-2026-12-13.md}):
- * {@code TheChunkSystem}, the {@code statuses/*} set and
- * {@code async_chunkio/*}. This package-info is the whole content of the
- * package in this tree. Grounds, verified against the code on both sides:
+ * <p><b>Ported (2026-12-13, c2me-port lane; supersedes the schedcore
+ * closure recorded here earlier the same day):</b>
+ * {@code common/ChunkSystem} and {@code common/ChunkStage} in this
+ * package. The owner's ruling was that the absence of the literal 1.21
+ * types is not a ground for non-porting: what is ported is the
+ * <em>meaning</em> — status-progressed, dependency-ordered, parallel
+ * chunk generation/loading — re-expressed on the lifecycle 1.12.2
+ * actually has ({@code ChunkProviderServer.provideChunk} /
+ * {@code loadChunk}, {@code PlayerChunkMap}).
  *
+ * <p>The translation, concretely:
  * <ul>
- *   <li>Upstream, {@code TheChunkSystem extends
- *   StatusAdvancingScheduler<ChunkPos, ChunkState, ChunkLoadingContext,
- *   NewChunkHolderVanillaInterface>}: it advances chunks through
- *   {@code NewChunkStatus} (a wrapper of
- *   {@code net.minecraft.world.level.chunk.status.ChunkStatus}) and drives
- *   {@code net.minecraft.server.level.ChunkHolder} / {@code ChunkMap} /
- *   {@code ThreadedAnvilChunkStorage}. None of those types exist in
- *   1.12.2 — the patched Minecraft sources contain no {@code ChunkStatus}
- *   at all (grep: zero hits) and no chunk holder class; the lifecycle is
- *   {@code ChunkProviderServer.provideChunk(int, int)} /
- *   {@code loadChunk(int, int)}, synchronous methods that must return the
- *   chunk, plus {@code PlayerChunkMap} for sending.</li>
- *   <li>The sibling units that presuppose the same concept — status
- *   separation (§2-6 of the port audit) and ensure-status-before-callback
- *   (§2-16) — are already classified N/A for this exact root cause. This
- *   unit differs only in size, not in kind.</li>
- *   <li>A wholesale replacement would have to take over
- *   {@code ChunkProviderServer} / {@code PlayerChunkMap} semantics, which
- *   is the surface VintageFix swaps (chunk-map swap, per
- *   {@code SuperChunkMixinPlugin}'s audit notes) and that Forge's
- *   {@code ChunkIOExecutor} / dormant-chunk machinery hooks. The port's
- *   absolute compatibility rule forbids that.</li>
- *   <li>The one stage with a 1.12.2-shaped equivalent, async disk read
- *   ({@code statuses/ReadFromDiskAsync}), is already provided by the
- *   platform: Forge's {@code ChunkIOExecutor} / {@code ChunkIOProvider}
- *   run {@code AnvilChunkLoader.loadChunk__Async} on an IO pool and
- *   {@code loadEntities} on the server thread. See the closure paragraph
- *   in {@code dev.superchunk.chunkio.AsyncAnvilIo}'s class documentation
- *   (q-superchunk-port-0249).</li>
+ *   <li>Upstream {@code ChunkStatus} ladder &rarr; {@link
+ *       dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStage}
+ *       (EMPTY &rarr; BASE &rarr; ACCESSIBLE &rarr; POPULATED). BASE is
+ *       materialisation (disk load or {@code generateChunk}) on scheduler
+ *       workers; ACCESSIBLE is registration in {@code loadedChunks} plus
+ *       {@code onLoad} on the server thread — exactly the point vanilla
+ *       {@code provideChunk} returns at; POPULATED is the vanilla
+ *       {@code Chunk.populate} cascade, gated on the 3&times;3
+ *       neighbourhood being ACCESSIBLE and run on workers under the
+ *       per-generator lock.</li>
+ *   <li>Upstream {@code TheChunkSystem} (a
+ *       {@code StatusAdvancingScheduler} subclass) &rarr; {@code ChunkSystem}
+ *       driving the FlowSched scheduler core ported under
+ *       {@code dev.superchunk.com.ishland.flowsched.scheduler}.</li>
+ *   <li>Co-load safety: {@code loadedChunks} is only mutated on the
+ *       server thread, generation serialises on the prefetch wiring's
+ *       per-generator lock, and unload remains {@code PlayerChunkMap}'s
+ *       decision (reconciled by a tick sweep). Nothing here swaps the
+ *       chunk map or touches Forge's {@code ChunkIOExecutor} paths, so
+ *       the VintageFix / Forge surfaces the old closure worried about
+ *       are not engaged. Eligibility is the prefetch wiring's discipline:
+ *       the three exact vanilla generator classes only, gated by
+ *       {@code worldgen.chunkSystem} (default on, kill switch off).</li>
  * </ul>
+ *
+ * <p><b>Still not ported, unchanged from the closure:</b> status
+ * separation (§2-6) and ensure-status (§2-16) presuppose a ticking /
+ * lighting status split that 1.12.2 does not have; {@code async_chunkio}
+ * as a standalone unit stays as-is — its one 1.12.2-shaped stage (async
+ * disk read) is realised inside the chunk system instead: BASE performs
+ * {@code IChunkLoader.loadChunk} on scheduler workers, the same call
+ * Forge's {@code ChunkIOProvider} stage 1 performs off-thread.
  */
 package dev.superchunk.com.ishland.c2me.rewrites.chunksystem;
