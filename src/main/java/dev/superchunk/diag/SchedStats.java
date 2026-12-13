@@ -7,13 +7,16 @@ import java.util.concurrent.atomic.LongAdder;
 
 /**
  * Transcribed from upstream SuperChunk src/main/java/dev/superchunk/diag/SchedStats.java
- * (q-superchunk-port-0248, 2026-12-13). Unverified transcription: not compile-checked or
- * runtime-tested yet.
+ * (q-superchunk-port-0248, 2026-12-13). Call sites wired into the ported
+ * FlowSched {@code StatusAdvancingScheduler} in q-superchunk-port-0279
+ * (2026-12-13); the counter-to-event mapping is documented on that class.
+ * The scheduler's only production consumer is the C2ME chunk system, so
+ * the counts describe chunk-system scheduling volume.
  *
  * <p>Test tool: counts what the chunk scheduler does ({@code -Dsuperchunk.debug.schedStats=true}),
  * to see where its task volume comes from. One line every 10 seconds with the counts since the
- * last line; divide by the chunks generated in that time. Off: every call site is a constant
- * {@code if (false)}.
+ * last line; divide by the chunks generated in that time. Off: every call site is guarded by
+ * {@code if (SchedStats.ENABLED)}.
  */
 public final class SchedStats {
 
