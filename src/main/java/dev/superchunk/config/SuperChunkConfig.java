@@ -29,8 +29,65 @@ public record SuperChunkConfig(
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
         boolean lithiumAiPathing,
-        GpuConfig gpuConfig
+        GpuConfig gpuConfig,
+        // q-superchunk-port-0247: No-Tick View Distance transcription toggles
+        // (upstream notickvd Config keys, unified into superchunk.properties).
+        boolean noTickVdEnabled,
+        int noTickVdMaxConcurrentChunkLoads,
+        boolean noTickVdCompatibilityMode,
+        boolean noTickVdEnableExtRenderDistanceProtocol,
+        boolean noTickVdEnsureChunkCorrectness,
+        int clientMaxRenderDistance
 ) {
+    /**
+     * Backwards-compatible constructor for callers predating the
+     * q-superchunk-port-0247 notickvd fields: fills them with defaults.
+     */
+    public SuperChunkConfig(
+            boolean loggingVerbose,
+            int worldgenThreads,
+            boolean fastChunkBuilder,
+            boolean fastNoise,
+            boolean threadLocalIntCache,
+            boolean asyncChunkIo,
+            boolean prefetchEnabled,
+            int prefetchRadius,
+            boolean lithiumBlockStateFlags,
+            boolean lithiumAiPathing,
+            GpuConfig gpuConfig
+    ) {
+        this(loggingVerbose, worldgenThreads, fastChunkBuilder, fastNoise,
+                threadLocalIntCache, asyncChunkIo, prefetchEnabled, prefetchRadius,
+                lithiumBlockStateFlags, lithiumAiPathing, gpuConfig,
+                defaultNoTickVdEnabled(), defaultNoTickVdMaxConcurrentChunkLoads(),
+                defaultNoTickVdCompatibilityMode(), defaultNoTickVdEnableExtRenderDistanceProtocol(),
+                defaultNoTickVdEnsureChunkCorrectness(), defaultClientMaxRenderDistance());
+    }
+
+    public static boolean defaultNoTickVdEnabled() {
+        return true;
+    }
+
+    public static int defaultNoTickVdMaxConcurrentChunkLoads() {
+        return defaultWorkerCount() + 1;
+    }
+
+    public static boolean defaultNoTickVdCompatibilityMode() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnableExtRenderDistanceProtocol() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnsureChunkCorrectness() {
+        return false;
+    }
+
+    public static int defaultClientMaxRenderDistance() {
+        return 32;
+    }
+
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
     /**
@@ -177,7 +234,14 @@ public record SuperChunkConfig(
                 // q-superchunk-port-0218: Lithium-original feature toggles.
                 true,
                 true,
-                GpuConfig.defaults()
+                GpuConfig.defaults(),
+                // q-superchunk-port-0247: No-Tick VD defaults (upstream values).
+                defaultNoTickVdEnabled(),
+                defaultNoTickVdMaxConcurrentChunkLoads(),
+                defaultNoTickVdCompatibilityMode(),
+                defaultNoTickVdEnableExtRenderDistanceProtocol(),
+                defaultNoTickVdEnsureChunkCorrectness(),
+                defaultClientMaxRenderDistance()
         );
     }
 
@@ -491,9 +555,24 @@ public record SuperChunkConfig(
 
         GpuConfig gpu = new GpuConfig(gpuEnabled, desiredFp, deviceFilter, batchLimit, batchWindowMicros,
                 coalesceThreshold, coalesceDwellMs, coalesceCap);
+
+        boolean noTickVdEnabled = parseBool(props, "notickvd.enabled", def.noTickVdEnabled());
+        int noTickVdMaxConcurrentChunkLoads = parseInt(props, "notickvd.maxConcurrentChunkLoads",
+                def.noTickVdMaxConcurrentChunkLoads(), 1, 1024);
+        boolean noTickVdCompatibilityMode = parseBool(props, "notickvd.compatibilityMode",
+                def.noTickVdCompatibilityMode());
+        boolean noTickVdEnableExtRenderDistanceProtocol = parseBool(props,
+                "notickvd.enableExtRenderDistanceProtocol", def.noTickVdEnableExtRenderDistanceProtocol());
+        boolean noTickVdEnsureChunkCorrectness = parseBool(props, "notickvd.ensureChunkCorrectness",
+                def.noTickVdEnsureChunkCorrectness());
+        int clientMaxRenderDistance = parseInt(props, "client.maxRenderDistance",
+                def.clientMaxRenderDistance(), 32, 512);
         return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
                 prefetchEnabled, prefetchRadius,
-                lithiumBlockStateFlags, lithiumAiPathing, gpu);
+                lithiumBlockStateFlags, lithiumAiPathing, gpu,
+                noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
+                noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
+                clientMaxRenderDistance);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -564,6 +643,25 @@ public record SuperChunkConfig(
                 # once stamped, an explicit 250 is kept.
                 gpu.coalesceDwellMs=%d
                 gpu.coalesceCap=%d
+
+                # No-Tick View Distance (q-superchunk-port-0247 transcription of
+                # upstream C2ME notickvd; unified into superchunk.properties).
+                # Loads/sends the view ring beyond simulation distance without
+                # ticking those chunks. notickvd.enabled gates every notickvd
+                # mixin at plugin time.
+                notickvd.enabled=%s
+                # Max concurrent no-tick chunk loads per world (1-1024).
+                notickvd.maxConcurrentChunkLoads=%d
+                # Compatibility chunk-sending mode (upstream semantics; see
+                # notickvd MixinThreadedAnvilChunkStorage TODO(1122)).
+                notickvd.compatibilityMode=%s
+                # Extended render distance protocol (client.maxRenderDistance > 32).
+                notickvd.enableExtRenderDistanceProtocol=%s
+                # Send chunks twice (once no-tick, once vanilla) for correctness;
+                # increases network load.
+                notickvd.ensureChunkCorrectness=%s
+                # Client-side slider cap for extended render distance (32-512).
+                client.maxRenderDistance=%d
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
@@ -583,7 +681,13 @@ public record SuperChunkConfig(
                 cfg.gpuConfig().batchWindowMicros(),
                 cfg.gpuConfig().coalesceThreshold(),
                 cfg.gpuConfig().coalesceDwellMs(),
-                cfg.gpuConfig().coalesceCap()
+                cfg.gpuConfig().coalesceCap(),
+                cfg.noTickVdEnabled(),
+                cfg.noTickVdMaxConcurrentChunkLoads(),
+                cfg.noTickVdCompatibilityMode(),
+                cfg.noTickVdEnableExtRenderDistanceProtocol(),
+                cfg.noTickVdEnsureChunkCorrectness(),
+                cfg.clientMaxRenderDistance()
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);
