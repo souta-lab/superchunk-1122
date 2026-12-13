@@ -1,6 +1,8 @@
 package dev.superchunk.com.ishland.flowsched.scheduler;
 
+import dev.superchunk.com.ishland.flowsched.executor.ExecutorManager;
 import dev.superchunk.com.ishland.flowsched.structs.DynamicPriorityQueue;
+import dev.superchunk.com.ishland.flowsched.structs.SimpleObjectPool;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -66,7 +68,17 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     /** Holders waiting for a dependency key that has no holder yet: dep key -> waiters. */
     private final Map<K, Set<ItemHolder<K, V, Ctx>>> waitingOnAbsent = new HashMap<>();
     private final AtomicLong ticketIds = new AtomicLong();
-    private final List<Thread> workers = new ArrayList<>();
+    /** Owns the worker threads; null when {@code workerCount == 0}. */
+    private final ExecutorManager executorManager;
+    /**
+     * Pool for the per-call completion lists (the FlowSched
+     * {@link SimpleObjectPool} struct's production consumer): every
+     * public entry point checks one out, fills it under the lock, runs
+     * it unlocked and returns it cleared. Lists never escape their
+     * call, so pooling is exact.
+     */
+    private final SimpleObjectPool<ArrayList<Runnable>> completionLists =
+            new SimpleObjectPool<>(pool -> new ArrayList<>(), list -> { }, ArrayList::clear, 16);
     private volatile boolean shutdown;
 
     /**
@@ -82,12 +94,30 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         }
         this.statuses = statuses;
         this.context = context;
-        for (int i = 0; i < workerCount; i++) {
-            Thread worker = new Thread(this::workerLoop, threadNamePrefix + "-" + i);
-            worker.setDaemon(true);
-            this.workers.add(worker);
-            worker.start();
+        if (workerCount > 0) {
+            // Worker capacity is owned by the FlowSched ExecutorManager
+            // (upstream shape); the loops occupy their workers for the
+            // scheduler's lifetime at top priority.
+            this.executorManager = new ExecutorManager(workerCount, threadNamePrefix);
+            for (int i = 0; i < workerCount; i++) {
+                this.executorManager.execute(this::workerLoop, Integer.MAX_VALUE);
+            }
+        } else {
+            this.executorManager = null;
         }
+    }
+
+    /** The manager owning this scheduler's worker threads, or null when the pool is disabled. */
+    public ExecutorManager executorManager() {
+        return this.executorManager;
+    }
+
+    private ArrayList<Runnable> allocCompletions() {
+        return this.completionLists.alloc();
+    }
+
+    private void releaseCompletions(ArrayList<Runnable> completions) {
+        this.completionLists.release(completions);
     }
 
     // ------------------------------------------------------------------
@@ -101,7 +131,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * the holder is cleared, i.e. a new ticket is also the retry signal.
      */
     public ItemTicket<K, V, Ctx> addTicket(K key, ItemStatus<K, V, Ctx> target, int priority) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         ItemTicket<K, V, Ctx> ticket;
         this.lock.lock();
         try {
@@ -116,12 +146,13 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
         return ticket;
     }
 
     /** Releases a ticket early; the holder stops advancing once its remaining demand is met. */
     public void releaseTicket(ItemTicket<K, V, Ctx> ticket) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         this.lock.lock();
         try {
             ItemHolder<K, V, Ctx> holder = ticket.holder();
@@ -134,6 +165,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
     }
 
     // ------------------------------------------------------------------
@@ -155,7 +187,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * directly). Existing higher state is never lowered by adoption.
      */
     public ItemHolder<K, V, Ctx> adopt(K key, ItemStatus<K, V, Ctx> status, V item) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         ItemHolder<K, V, Ctx> holder;
         this.lock.lock();
         try {
@@ -172,6 +204,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
         return holder;
     }
 
@@ -183,15 +216,17 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * dropped from the scheduler entirely.
      */
     public void downgradeToInitial(K key) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         this.lock.lock();
         try {
             ItemHolder<K, V, Ctx> holder = this.holders.get(key);
             if (holder == null) {
+                releaseCompletions(completions); // still empty at this point
                 return;
             }
             if (holder.advancing) {
                 holder.downgradePending = true;
+                releaseCompletions(completions); // still empty at this point
                 return;
             }
             downgradeLocked(holder, new StatusAbortException("holder downgraded by owner"), completions);
@@ -200,6 +235,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
     }
 
     // ------------------------------------------------------------------
@@ -279,7 +315,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * materialised-but-unregistered items. Returns how many were evicted.
      */
     public int evictSettled(int keep, java.util.function.Predicate<ItemHolder<K, V, Ctx>> filter) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         int evicted = 0;
         this.lock.lock();
         try {
@@ -303,6 +339,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
         return evicted;
     }
 
@@ -314,8 +351,8 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         } finally {
             this.lock.unlock();
         }
-        for (Thread worker : this.workers) {
-            worker.interrupt();
+        if (this.executorManager != null) {
+            this.executorManager.shutdown();
         }
     }
 
@@ -364,7 +401,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     }
 
     private void onUpgradeComplete(ItemHolder<K, V, Ctx> holder, ItemStatus<K, V, Ctx> toStatus, Throwable error) {
-        List<Runnable> completions = new ArrayList<>();
+        ArrayList<Runnable> completions = allocCompletions();
         this.lock.lock();
         try {
             holder.advancing = false;
@@ -389,6 +426,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             this.lock.unlock();
         }
         runCompletions(completions);
+        releaseCompletions(completions);
     }
 
     /** Status reached (by upgrade or adoption): satisfy tickets, wake dependents. Lock held. */

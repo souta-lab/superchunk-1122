@@ -7,11 +7,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+
+import dev.superchunk.com.ishland.c2me.base.common.GlobalExecutors;
 
 /**
  * Async Anvil Chunk IO executor (Phase 1B).
@@ -86,23 +85,22 @@ public final class AsyncAnvilIo {
     private volatile boolean shutdown;
 
     private AsyncAnvilIo(int threads) {
-        int n = Math.max(1, threads);
-        ThreadFactory factory = new ThreadFactory() {
-            private final AtomicInteger seq = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "SuperChunk-AsyncIO-" + seq.incrementAndGet());
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            }
-        };
-        this.pool = Executors.newFixedThreadPool(n, factory);
-        LOGGER.info("AsyncAnvilIo started with {} worker threads", n);
+        // Created through the GlobalExecutors authority, sized by its
+        // parallelism formula (the one resolution of worldgen.threads);
+        // the {@code threads} argument is retained for call-site
+        // compatibility. This class is a JVM singleton, so the pool is
+        // effectively global; its lifecycle is the server-stop
+        // backstop plus shutdownShared().
+        this.pool = GlobalExecutors.createPool(GlobalExecutors.parallelism(), "SuperChunk-AsyncIO-");
+        LOGGER.info("AsyncAnvilIo started with {} worker threads", GlobalExecutors.parallelism());
     }
 
     /** Returns the shared instance, creating it with the given worker count on first use. */
+    /** The shared instance; pool sizing is owned by GlobalExecutors. */
+    public static AsyncAnvilIo get() {
+        return get(0);
+    }
+
     public static AsyncAnvilIo get(int threads) {
         AsyncAnvilIo local = instance;
         if (local == null) {

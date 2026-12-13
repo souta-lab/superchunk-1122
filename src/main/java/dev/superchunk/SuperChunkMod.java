@@ -66,6 +66,9 @@ public final class SuperChunkMod {
     public void onPreInit(FMLPreInitializationEvent event) {
         Path configPath = event.getModConfigurationDirectory().toPath().resolve("superchunk.properties");
         config = SuperChunkConfig.loadOrCreate(configPath);
+        // The shared executor substrate takes the loaded config as its
+        // sizing authority before any subsystem asks for a pool.
+        dev.superchunk.com.ishland.c2me.base.common.GlobalExecutors.init(config);
 
         // Distribution cluster (dist.*): the Forge 1.12.2 SimpleNetworkWrapper holder for
         // the ClientLink hello/grant messages (upstream: RegisterPayloadHandlersEvent
@@ -170,5 +173,6 @@ public final class SuperChunkMod {
         OverworldGpuTerrain.shutdown();
         NetherEndGpuTerrain.shutdown();
         VkComputeBackend.shutdown();
+        dev.superchunk.com.ishland.c2me.base.common.GlobalExecutors.shutdownAll();
     }
 }

@@ -1,4 +1,13 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
+// DISPOSITION (partial-prod lane, 2026-12-13): stays unregistered on purpose.
+// The interface default of lithium$handleShapeUpdate is a no-op; its only
+// meaningful override consumer is BlockHopper, and HopperBlockMixin already
+// drives that handler from BlockHopper.neighborChanged. Registering this
+// forwarder would additionally drive the hopper path from onNeighborChange
+// with approximated arguments (no incoming newState exists on the 1.12.2
+// hook) and attach a no-op interface to every Block. The upstream semantics
+// (hopper cache invalidation on neighbour/shape updates) are wired through
+// HopperBlockMixin; this file is the non-portable general form.
 package dev.superchunk.mixin.lithium.hopper;
 
 import dev.superchunk.lithium.upstream.common.block.entity.ShapeUpdateHandlingBlockBehaviour;

@@ -11,14 +11,13 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+
+import dev.superchunk.com.ishland.c2me.base.common.GlobalExecutors;
 
 /**
  * Populate (decoration) pool — Phase 1 transcription of the upstream
@@ -101,18 +100,10 @@ public final class PopulatePool implements AutoCloseable {
         if (threads < 1) {
             throw new IllegalArgumentException("threads must be >= 1");
         }
-        ThreadFactory factory = new ThreadFactory() {
-            private final AtomicInteger seq = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "SuperChunk-Populate-" + seq.incrementAndGet());
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            }
-        };
-        this.pool = Executors.newFixedThreadPool(threads, factory);
+        // Created through the GlobalExecutors authority (sized by
+        // worldgen.populateThreads at the registry call site); this
+        // per-provider pool keeps its own close() semantics.
+        this.pool = GlobalExecutors.createPool(threads, "SuperChunk-Populate-");
     }
 
     /**

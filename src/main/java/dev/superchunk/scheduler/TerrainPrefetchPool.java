@@ -1,6 +1,7 @@
 package dev.superchunk.scheduler;
 
 import dev.superchunk.SuperChunkDiag;
+import dev.superchunk.com.ishland.c2me.base.common.GlobalExecutors;
 import dev.superchunk.pregen.PregenMemoryGate;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -232,18 +233,11 @@ public final class TerrainPrefetchPool<T> implements AutoCloseable {
         this.ringScanMinIntervalNanos = Math.max(0L,
                 Long.getLong("superchunk.prefetch.ringScanMinIntervalMs", 100L)) * 1_000_000L;
         this.coalesceBatchLimit = Math.max(1, coalesceBatchLimit);
-        ThreadFactory factory = new ThreadFactory() {
-            private final AtomicInteger seq = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "SuperChunk-Prefetch-" + seq.incrementAndGet());
-                t.setDaemon(true);
-                t.setPriority(Thread.NORM_PRIORITY - 1);
-                return t;
-            }
-        };
-        this.pool = Executors.newFixedThreadPool(threads, factory);
+        // Created through the GlobalExecutors authority (one sizing
+        // formula, one thread factory, registered for the server-stop
+        // backstop). The pool stays per-provider: its size is part of
+        // this pool's contract (serial mode) and close() stops it.
+        this.pool = GlobalExecutors.createPool(threads, "SuperChunk-Prefetch-");
         this.cache = new LinkedHashMap<>(16, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<Long, T> eldest) {

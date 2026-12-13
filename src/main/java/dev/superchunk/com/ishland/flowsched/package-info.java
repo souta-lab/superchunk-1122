@@ -32,9 +32,13 @@
  *       dependency holder (upstream propagates demand through them):
  *       in 1.12.2 an external actor unloads chunks on its own schedule,
  *       and demand propagation could resurrect a just-unloaded chunk.</li>
- *   <li>{@code executor/ExecutorManager} stays unported ("partial"): the
- *       scheduler runs its own fixed worker pool plus an owner-drained
- *       main-thread queue, which covers the role for the one consumer.</li>
+ *   <li>{@code executor/ExecutorManager} is ported (partial-prod lane,
+ *       2026-12-13): the scheduler's worker loops run through a
+ *       dedicated priority-aware manager instance instead of raw
+ *       threads, and {@code structs/SimpleObjectPool} gained its
+ *       production consumer — the scheduler pools its per-call
+ *       completion lists through it. The owner-drained main-thread
+ *       queue is unchanged.</li>
  * </ul>
  */
 package dev.superchunk.com.ishland.flowsched;

@@ -25,6 +25,31 @@ public final class FastRandom extends Random {
         setSeed(seed);
     }
 
+    /**
+     * Unseeded, mirroring {@link Random#Random()}: the initial state is
+     * uniquified per instance (the JDK's own uniquifier scheme), so the
+     * series is nondeterministic exactly like a vanilla unseeded
+     * Random. Used for {@code MapGenBase.rand}, whose vanilla initial
+     * state is likewise nondeterministic.
+     */
+    public FastRandom() {
+        super(0L);
+        setSeed(seedUniquifier() ^ System.nanoTime());
+    }
+
+    private static final java.util.concurrent.atomic.AtomicLong SEED_UNIQUIFIER =
+            new java.util.concurrent.atomic.AtomicLong(8682522807148012L);
+
+    private static long seedUniquifier() {
+        for (;;) {
+            long current = SEED_UNIQUIFIER.get();
+            long next = current * 1181783497276652981L;
+            if (SEED_UNIQUIFIER.compareAndSet(current, next)) {
+                return next;
+            }
+        }
+    }
+
     @Override
     public void setSeed(long seed) {
         this.seed = (seed ^ MULTIPLIER) & MASK;

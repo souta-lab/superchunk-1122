@@ -67,7 +67,10 @@ public record SuperChunkConfig(
         boolean lithiumFluidFlow,
         // C2ME chunk system (2026-12-13): status-scheduled chunk pipeline
         // (worldgen.chunkSystem). Appended at the end like the bundles above.
-        boolean chunkSystemEnabled
+        boolean chunkSystemEnabled,
+        // §2-26 (partial-prod lane, 2026-12-13): generator randoms are
+        // FastRandom (bit-identical 48-bit LCG). Appended at the end.
+        boolean fastRandom
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -115,7 +118,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true);
+                false, defaultWorkerCount(), true, true, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -288,6 +291,8 @@ public record SuperChunkConfig(
                 true,
                 // C2ME chunk system default: on (eligible providers only;
                 // worldgen.chunkSystem=false is the kill switch).
+                true,
+                // worldgen.fastRandom default: on (bit-identical series).
                 true
         );
     }
@@ -659,6 +664,7 @@ public record SuperChunkConfig(
         int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
         boolean lithiumFluidFlow = parseBool(props, "lithium.fluidFlow", def.lithiumFluidFlow());
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
+        boolean fastRandom = parseBool(props, "worldgen.fastRandom", def.fastRandom());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -715,7 +721,7 @@ public record SuperChunkConfig(
                 distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
-                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled);
+                clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled, fastRandom);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -783,6 +789,11 @@ public record SuperChunkConfig(
                 # is loaded) for the exact vanilla generators. Set to false
                 # to fall back to the prefetch/populate wiring above.
                 worldgen.chunkSystem=%s
+                # Generator random simplification (default on): the world
+                # generators' seeded Random is a bit-identical FastRandom
+                # (same 48-bit LCG, allocation-light). World output is
+                # unchanged; set to false for the vanilla Random class.
+                worldgen.fastRandom=%s
 
                 # Lighting: Pulsar is the base lighting engine and a
                 # required dependency: SuperChunk does not load without
@@ -900,6 +911,7 @@ public record SuperChunkConfig(
                 cfg.populateParallel(),
                 populateThreadsToken,
                 cfg.chunkSystemEnabled(),
+                cfg.fastRandom(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),
