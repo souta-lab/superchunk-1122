@@ -2,7 +2,6 @@
 // NO 1.12.2 EQUIVALENT: net.minecraft.server.commands.data.EntityDataAccessor does not exist in 1.12.2.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.hopper.EntityAccessor;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityItem;
 import net.minecraft.nbt.NBTTagCompound;
@@ -38,11 +37,10 @@ public abstract class EntityDataAccessorMixin {
     private void superchunk$updateEntityTrackerEngine(NBTTagCompound nbt, CallbackInfo ci) {
         Entity entity = (Entity) (Object) this;
         if (entity instanceof EntityItem) {
-            Object changeListener = ((EntityAccessor) entity).getChangeListener();
-            if (changeListener instanceof dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker) { dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker tracker = (dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker) changeListener;
-                tracker.lithium$onMove();
-            }
-            // TODO(verify): upstream called changeListener.onMove() via EntityInLevelCallback.
+            // 1.12.2 has no EntityInLevelCallback / movement listener, so the
+            // upstream tracker notification has no target here; the
+            // ((EntityAccessor) entity) cast crashed with ClassCastException
+            // in the stage-3 soak run (2026-12-13) and is removed.
         }
     }
 }

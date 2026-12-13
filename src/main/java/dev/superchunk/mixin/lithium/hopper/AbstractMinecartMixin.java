@@ -1,8 +1,6 @@
 // q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
-import dev.superchunk.lithium.hopper.EntityAccessor;
-import dev.superchunk.lithium.upstream.common.tracking.entity.ToggleableMovementTracker;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.item.EntityMinecart;
@@ -41,24 +39,21 @@ public abstract class AbstractMinecartMixin extends Entity {
     private void superchunk$avoidNotifyingMovementListeners(BlockPos pos, IBlockState state, CallbackInfo ci) {
         if (this instanceof IInventory) {
             this.beforeMoveOnRailPos = this.getPositionVector();
-            Object changeListener = ((EntityAccessor) this).getChangeListener();
-            if (changeListener instanceof ToggleableMovementTracker) { ToggleableMovementTracker toggleableMovementTracker = (ToggleableMovementTracker) changeListener;
-                this.beforeMoveOnRailNotificationMask = toggleableMovementTracker.lithium$setNotificationMask(0);
-            }
+            // 1.12.2 has no EntityInLevelCallback / movement listener at all,
+            // so there is never a ToggleableMovementTracker to mask. The
+            // upstream ((EntityAccessor) this).getChangeListener() cast is
+            // unimplementable here (nothing can implement the interface) and
+            // crashed with ClassCastException in the stage-3 soak run
+            // (2026-12-13); the branch is therefore inert by construction.
         }
     }
 
     @Inject(method = "moveAlongTrack", at = @At("RETURN"), require = 0)
     private void superchunk$notifyMovementListeners(BlockPos pos, IBlockState state, CallbackInfo ci) {
         if (this instanceof IInventory) {
-            Object changeListener = ((EntityAccessor) this).getChangeListener();
-            if (changeListener instanceof ToggleableMovementTracker) { ToggleableMovementTracker toggleableMovementTracker = (ToggleableMovementTracker) changeListener;
-                this.beforeMoveOnRailNotificationMask = toggleableMovementTracker.lithium$setNotificationMask(this.beforeMoveOnRailNotificationMask);
-
-                if (this.beforeMoveOnRailPos != null && !this.beforeMoveOnRailPos.equals(this.getPositionVector())) {
-                    toggleableMovementTracker.lithium$onMove();
-                }
-            }
+            // See the HEAD handler: no movement listener exists in 1.12.2, so
+            // there is nothing to unmask or notify; only the position scratch
+            // is cleared.
             this.beforeMoveOnRailPos = null;
         }
     }
