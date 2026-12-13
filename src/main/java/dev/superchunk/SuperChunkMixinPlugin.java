@@ -113,7 +113,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // down on this signal today.
         this.hasLoliASM = isClassPresent("zone.rong.loliasm.core.LoliMixinPlugin");
         if (this.hasLoliASM) {
-            LOGGER.info("Detected LoliASM; no SuperChunk feature overlaps it (q-superchunk-port-0218 census), nothing stands down.");
+            LOGGER.info("Detected LoliASM; standing down SuperChunk lithium shapes mixin (q-superchunk-port-0241) and the lithium tick bundle (q-superchunk-port-0245).");
         }
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
@@ -208,10 +208,24 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        // q-superchunk-port-0247: No-Tick VD gate (upstream notickvd
+        // MixinPlugin): module enable + ext-render-distance protocol flags,
+        // read from superchunk.properties before preInit loads SuperChunkConfig.
+        // CubicChunks replaces chunk storage entirely, so notickvd stands
+        // down with the other chunk-storage mixins there too.
+        if (mixinClassName.contains(".notickvd.")) {
+            if (this.hasCubicChunks) {
+                return false;
+            }
+            return dev.superchunk.notickvd.MixinPlugin.shouldApplyNoTickVd(mixinClassName);
+        }
+
         if (this.hasCubicChunks && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".mixin.chunkio.")
                 || mixinClassName.contains(".mixin.server.")
-                || mixinClassName.contains(".mixin.dist."))) {
+                || mixinClassName.contains(".mixin.dist.")
+                || mixinClassName.contains(".mixin.threading.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         // dist.* (predictive generation + player-move ordering): config gate above.
@@ -262,10 +276,43 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                 && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
             return false;
         }
-        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.chunkio.")) {
+        // q-superchunk-port-0245: the Lithium tick bundle (hopper,
+        // block-entity ticking, tick scheduler, entity collisions) is the
+        // densest LoliASM-overlap group in the port (q-superchunk-port-0238
+        // classification: LoliASM itself ships Lithium-derived optimizations
+        // in these domains). The bundle was transcribed on 2026-12-13 as
+        // UNVERIFIED transcriptions; until the per-file overlap map and the
+        // standalone measurements land, the whole group stands down when
+        // LoliASM is present rather than risking double application.
+        if (this.hasLoliASM
+                && (mixinClassName.contains(".mixin.lithium.hopper.")
+                        || mixinClassName.contains(".mixin.lithium.blockentityticking.")
+                        || mixinClassName.contains(".mixin.lithium.tickscheduler.")
+                        || mixinClassName.contains(".mixin.lithium.collisions."))) {
             return false;
         }
-        if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
+        // q-superchunk-port-0260: the q-0246 upstream Lithium bundle
+        // (dev.superchunk.lithium.upstream.mixin.*, registered by
+        // mixins.superchunk.lithium-upstream.json) is the same
+        // Lithium-derived surface as the q-0245 tick bundle above, only
+        // broader (alloc / collections / entity / world categories). It was
+        // transcribed as UNVERIFIED transcriptions; under the
+        // absolute-compat rule the whole bundle stands down when LoliASM is
+        // present, until the per-file overlap map (q-0263 follow-up) lands.
+        if (this.hasLoliASM
+                && mixinClassName.startsWith("dev.superchunk.lithium.upstream.mixin.")) {
+            return false;
+        }
+        if (this.hasUniversalTweaks && (mixinClassName.contains(".mixin.chunkio.")
+                || mixinClassName.contains(".mixin.threading."))) {
+            // pop254 §6 #3: the AsyncCatcher mixins live in .mixin.threading.
+            // (incl. AnvilChunkLoaderAsyncCatcherMixin, same target class as
+            // the chunkio stand-down) and previously matched no stand-down
+            // condition at all. Compat wins: stand down.
+            return false;
+        }
+        if (this.hasOpenTerrainGenerator && (mixinClassName.contains(".mixin.worldgen.")
+                || mixinClassName.contains(".worldgen.details."))) {
             return false;
         }
         // q-superchunk-port-0242: the VMP player index hooks PlayerChunkMap,
@@ -291,6 +338,10 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     @Override
     public void preApply(String targetClassName, ClassNode targetClass, String mixinClassName, IMixinInfo mixinInfo) {
+        // q-0257: wire the Phase0 volatile transformer. It only touches fields
+        // carrying @MakeVolatile (merged in from the threading mixins), so it
+        // is a no-op for every other target.
+        dev.superchunk.worldgen.threading.asm.ASMTransformerMakeVolatile.transform(targetClass);
     }
 
     @Override

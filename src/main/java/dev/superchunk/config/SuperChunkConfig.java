@@ -25,6 +25,8 @@ public record SuperChunkConfig(
         boolean fastNoise,
         boolean threadLocalIntCache,
         boolean asyncChunkIo,
+        boolean existingRegionLookup,
+        boolean directChunkEncode,
         boolean prefetchEnabled,
         int prefetchRadius,
         boolean lithiumBlockStateFlags,
@@ -46,7 +48,20 @@ public record SuperChunkConfig(
         int distClientLinkMaxInFlightChunks,
         int distClientLinkMaxInFlightMillis,
         boolean distClientLinkCameraOrder,
-        double distClientLinkTickBudgetMillis
+        double distClientLinkTickBudgetMillis,
+        // q-superchunk-port-0247: No-Tick View Distance transcription toggles
+        // (upstream notickvd Config keys, unified into superchunk.properties).
+        // Appended at the end for the integrate/full-port-1213 union merge.
+        boolean noTickVdEnabled,
+        int noTickVdMaxConcurrentChunkLoads,
+        boolean noTickVdCompatibilityMode,
+        boolean noTickVdEnableExtRenderDistanceProtocol,
+        boolean noTickVdEnsureChunkCorrectness,
+        int clientMaxRenderDistance,
+        // q-superchunk-port-0243: parallel populate toggles (appended at the
+        // end for the integrate/full-port-1213 union merge).
+        boolean populateParallel,
+        int populateThreads
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -71,6 +86,30 @@ public record SuperChunkConfig(
         public static DistConfig defaults() {
             return new DistConfig(true, 4.0, 64, 8.0, 8, 5, 10, 10.0, false, true, true);
         }
+    }
+
+    // q-0243: pre-q-0243 positional signature kept as a delegating constructor
+    // (populate off, dynamic default thread count; every later bundle at its
+    // default) so existing callers/tests that build a config positionally keep
+    // compiling unchanged.
+    public SuperChunkConfig(boolean loggingVerbose, int worldgenThreads, boolean fastChunkBuilder,
+                            boolean fastNoise, boolean threadLocalIntCache, boolean asyncChunkIo,
+                            boolean prefetchEnabled, int prefetchRadius,
+                            boolean lithiumBlockStateFlags, boolean lithiumAiPathing,
+                            GpuConfig gpuConfig) {
+        this(loggingVerbose, worldgenThreads, fastChunkBuilder, fastNoise, threadLocalIntCache,
+                asyncChunkIo, true, true, prefetchEnabled, prefetchRadius, lithiumBlockStateFlags,
+                lithiumAiPathing, true, gpuConfig, DistConfig.defaults(),
+                false, 64, 10,
+                false,
+                true, 256, 1024, 250, true, 8.0,
+                defaultNoTickVdEnabled(),
+                defaultNoTickVdMaxConcurrentChunkLoads(),
+                defaultNoTickVdCompatibilityMode(),
+                defaultNoTickVdEnableExtRenderDistanceProtocol(),
+                defaultNoTickVdEnsureChunkCorrectness(),
+                defaultClientMaxRenderDistance(),
+                false, defaultWorkerCount());
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -210,6 +249,8 @@ public record SuperChunkConfig(
                 true,
                 true,
                 true,
+                true, // chunkio.existingRegionLookup (q-superchunk-port-0240)
+                true, // chunkio.directEncode (q-superchunk-port-0250)
                 true,
                 // q-superchunk-port-0104: radius 1 -> 2 flip. q-0102 pair (ring-scan
                 // memo in): urgent+undiscovered 35 -> 21, GEN unchanged, ring total
@@ -226,8 +267,42 @@ public record SuperChunkConfig(
                 // ClientLinkConfig).
                 false, 64, 10,
                 false,
-                true, 256, 1024, 250, true, 8.0
+                true, 256, 1024, 250, true, 8.0,
+                // q-superchunk-port-0247: No-Tick VD defaults (upstream values).
+                defaultNoTickVdEnabled(),
+                defaultNoTickVdMaxConcurrentChunkLoads(),
+                defaultNoTickVdCompatibilityMode(),
+                defaultNoTickVdEnableExtRenderDistanceProtocol(),
+                defaultNoTickVdEnsureChunkCorrectness(),
+                defaultClientMaxRenderDistance(),
+                // q-superchunk-port-0243: populate defaults (off, dynamic count).
+                false,
+                defaultWorkerCount()
         );
+    }
+
+    public static boolean defaultNoTickVdEnabled() {
+        return true;
+    }
+
+    public static int defaultNoTickVdMaxConcurrentChunkLoads() {
+        return defaultWorkerCount() + 1;
+    }
+
+    public static boolean defaultNoTickVdCompatibilityMode() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnableExtRenderDistanceProtocol() {
+        return true;
+    }
+
+    public static boolean defaultNoTickVdEnsureChunkCorrectness() {
+        return false;
+    }
+
+    public static int defaultClientMaxRenderDistance() {
+        return 32;
     }
 
     public static int defaultWorkerCount() {
@@ -562,11 +637,15 @@ public record SuperChunkConfig(
         boolean fastNoise = parseBool(props, "worldgen.fastNoise", def.fastNoise());
         boolean tlIntCache = parseBool(props, "worldgen.threadLocalIntCache", def.threadLocalIntCache());
         boolean asyncChunkIo = parseBool(props, "chunkio.async", def.asyncChunkIo());
+        boolean existingRegionLookup = parseBool(props, "chunkio.existingRegionLookup", def.existingRegionLookup());
+        boolean directChunkEncode = parseBool(props, "chunkio.directEncode", def.directChunkEncode());
         boolean prefetchEnabled = parseBool(props, "worldgen.prefetch", def.prefetchEnabled());
         int prefetchRadius = parseInt(props, "worldgen.prefetchRadius", def.prefetchRadius(), 0, 3);
         boolean lithiumBlockStateFlags = parseBool(props, "lithium.blockStateFlags", def.lithiumBlockStateFlags());
         boolean lithiumAiPathing = parseBool(props, "lithium.aiPathing", def.lithiumAiPathing());
         boolean lithiumShapes = parseBool(props, "lithium.shapes", def.lithiumShapes());
+        boolean populateParallel = parseBool(props, "worldgen.populateParallel", def.populateParallel());
+        int populateThreads = parseAutoInt(props, "worldgen.populateThreads", def.populateThreads(), 1, 64);
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -605,19 +684,41 @@ public record SuperChunkConfig(
         int distClInFlightMs = parseInt(props, "dist.clientLink.maxInFlightMillis", def.distClientLinkMaxInFlightMillis(), 50, 30000);
         boolean distClCamera = parseBool(props, "dist.clientLink.cameraOrder", def.distClientLinkCameraOrder());
         double distClBudget = parseDouble(props, "dist.clientLink.tickBudgetMillis", def.distClientLinkTickBudgetMillis(), 0.0, 40.0);
-        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo,
+        boolean noTickVdEnabled = parseBool(props, "notickvd.enabled", def.noTickVdEnabled());
+        int noTickVdMaxConcurrentChunkLoads = parseInt(props, "notickvd.maxConcurrentChunkLoads",
+                def.noTickVdMaxConcurrentChunkLoads(), 1, 1024);
+        boolean noTickVdCompatibilityMode = parseBool(props, "notickvd.compatibilityMode",
+                def.noTickVdCompatibilityMode());
+        boolean noTickVdEnableExtRenderDistanceProtocol = parseBool(props,
+                "notickvd.enableExtRenderDistanceProtocol", def.noTickVdEnableExtRenderDistanceProtocol());
+        boolean noTickVdEnsureChunkCorrectness = parseBool(props, "notickvd.ensureChunkCorrectness",
+                def.noTickVdEnsureChunkCorrectness());
+        int clientMaxRenderDistance = parseInt(props, "client.maxRenderDistance",
+                def.clientMaxRenderDistance(), 32, 512);
+        return new SuperChunkConfig(verbose, threads, fastChunkBuilder, fastNoise, tlIntCache, asyncChunkIo, existingRegionLookup, directChunkEncode,
                 prefetchEnabled, prefetchRadius,
                 lithiumBlockStateFlags, lithiumAiPathing, lithiumShapes, gpu, dist,
                 distFullSpeed, distFullSpeedChunks, distFullSpeedUnacked, distLatency,
-                distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget);
+                distClientLink, distClPerTick, distClInFlight, distClInFlightMs, distClCamera, distClBudget,
+                noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
+                noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
+                clientMaxRenderDistance, populateParallel, populateThreads);
     }
 
     private static int parseThreads(Properties props, int def) {
-        String raw = props.getProperty("worldgen.threads");
+        return parseAutoInt(props, "worldgen.threads", def, 1, 64);
+    }
+
+    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+    // "auto" resolves to the supplied dynamic default on every load (same
+    // contract as worldgen.threads, q-superchunk-port-0108); a plain number
+    // is an explicit pin clamped to [min, max].
+    private static int parseAutoInt(Properties props, String key, int def, int min, int max) {
+        String raw = props.getProperty(key);
         if (raw != null && raw.trim().equalsIgnoreCase("auto")) {
             return def;
         }
-        return parseInt(props, "worldgen.threads", def, 1, 64);
+        return parseInt(props, key, def, min, max);
     }
 
     public static void writeDefaultFile(Path path, SuperChunkConfig cfg) throws IOException {
@@ -626,6 +727,9 @@ public record SuperChunkConfig(
         // freezing; a non-default cfg keeps its explicit pin.
         String threadsToken = cfg.worldgenThreads() == defaultWorkerCount()
                 ? "auto" : Integer.toString(cfg.worldgenThreads());
+        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
+        String populateThreadsToken = cfg.populateThreads() == defaultWorkerCount()
+                ? "auto" : Integer.toString(cfg.populateThreads());
         String content = """
                 # SuperChunk 1.12.2 (Cleanroom) configuration
                 # Delete this file to regenerate defaults.
@@ -644,11 +748,21 @@ public record SuperChunkConfig(
                 worldgen.fastNoise=%s
                 worldgen.threadLocalIntCache=%s
                 chunkio.async=%s
+                chunkio.existingRegionLookup=%s
+                chunkio.directEncode=%s
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
                 # (q-superchunk-port-0106); once stamped, an explicit 1 is kept.
                 worldgen.prefetchRadius=%d
+                # Parallel populate (q-0243, opt-in, default off): run chunk
+                # decoration (populate) on a worker pool instead of the server
+                # thread, joined in provideChunk when the chunk is used.
+                # Only affects the prefetch consumption path. Thread count:
+                # "auto" = same dynamic default as worldgen.threads; a plain
+                # number pins it (clamped to 1-64).
+                worldgen.populateParallel=%s
+                worldgen.populateThreads=%s
 
                 # Lighting: SuperChunk ships no lighting engine of its own
                 # (q-superchunk-port-0239, decided 2026-12-13). Lighting is
@@ -724,6 +838,25 @@ public record SuperChunkConfig(
                 dist.clientLink.maxInFlightMillis=%d
                 dist.clientLink.cameraOrder=%s
                 dist.clientLink.tickBudgetMillis=%s
+
+                # No-Tick View Distance (q-superchunk-port-0247 transcription of
+                # upstream C2ME notickvd; unified into superchunk.properties).
+                # Loads/sends the view ring beyond simulation distance without
+                # ticking those chunks. notickvd.enabled gates every notickvd
+                # mixin at plugin time.
+                notickvd.enabled=%s
+                # Max concurrent no-tick chunk loads per world (1-1024).
+                notickvd.maxConcurrentChunkLoads=%d
+                # Compatibility chunk-sending mode (upstream semantics; see
+                # notickvd MixinThreadedAnvilChunkStorage TODO(1122)).
+                notickvd.compatibilityMode=%s
+                # Extended render distance protocol (client.maxRenderDistance > 32).
+                notickvd.enableExtRenderDistanceProtocol=%s
+                # Send chunks twice (once no-tick, once vanilla) for correctness;
+                # increases network load.
+                notickvd.ensureChunkCorrectness=%s
+                # Client-side slider cap for extended render distance (32-512).
+                client.maxRenderDistance=%d
                 """.formatted(
                 CURRENT_CONFIG_VERSION,
                 cfg.loggingVerbose(),
@@ -732,8 +865,12 @@ public record SuperChunkConfig(
                 cfg.fastNoise(),
                 cfg.threadLocalIntCache(),
                 cfg.asyncChunkIo(),
+                cfg.existingRegionLookup(),
+                cfg.directChunkEncode(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
+                cfg.populateParallel(),
+                populateThreadsToken,
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),
@@ -765,7 +902,13 @@ public record SuperChunkConfig(
                 cfg.distClientLinkMaxInFlightChunks(),
                 cfg.distClientLinkMaxInFlightMillis(),
                 cfg.distClientLinkCameraOrder(),
-                Double.toString(cfg.distClientLinkTickBudgetMillis())
+                Double.toString(cfg.distClientLinkTickBudgetMillis()),
+                cfg.noTickVdEnabled(),
+                cfg.noTickVdMaxConcurrentChunkLoads(),
+                cfg.noTickVdCompatibilityMode(),
+                cfg.noTickVdEnableExtRenderDistanceProtocol(),
+                cfg.noTickVdEnsureChunkCorrectness(),
+                cfg.clientMaxRenderDistance()
         );
         try (Writer out = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
             out.write(content);

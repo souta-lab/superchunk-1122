@@ -17,7 +17,9 @@ import org.lwjgl.vulkan.VkDescriptorSetAllocateInfo;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutBinding;
 import org.lwjgl.vulkan.VkDescriptorSetLayoutCreateInfo;
 import org.lwjgl.vulkan.VkDevice;
+import org.lwjgl.vulkan.VkFenceCreateInfo;
 import org.lwjgl.vulkan.VkMemoryAllocateInfo;
+import org.lwjgl.vulkan.VkMemoryBarrier;
 import org.lwjgl.vulkan.VkMemoryRequirements;
 import org.lwjgl.vulkan.VkPipelineLayoutCreateInfo;
 import org.lwjgl.vulkan.VkPipelineShaderStageCreateInfo;
@@ -26,6 +28,7 @@ import org.lwjgl.vulkan.VkSubmitInfo;
 import org.lwjgl.vulkan.VkWriteDescriptorSet;
 
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.LongBuffer;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,25 +62,39 @@ public final class VkComputeProgram implements AutoCloseable {
             return;
         }
         if (buffers.remove(b)) {
+            if (b.mappedAddress != NULL) {
+                vkUnmapMemory(device, b.memory);
+            }
             vkDestroyBuffer(device, b.buffer, null);
             vkFreeMemory(device, b.memory, null);
         }
     }
 
-    /** A host-visible storage buffer owned by a program. */
+    /** A host-visible persistently-mapped storage buffer owned by a program. */
     public static final class Buffer {
         private final long buffer;
         private final long memory;
         private final long size;
+        private final long mappedAddress;
 
-        private Buffer(long buffer, long memory, long size) {
+        private Buffer(long buffer, long memory, long size, long mappedAddress) {
             this.buffer = buffer;
             this.memory = memory;
             this.size = size;
+            this.mappedAddress = mappedAddress;
         }
 
         public long size() {
             return size;
+        }
+
+        public long mappedAddress() {
+            return mappedAddress;
+        }
+
+        /** Returns a fresh native-order ByteBuffer view over the mapped range [0, bytes). */
+        public ByteBuffer mappedByteBuffer(int bytes) {
+            return MemoryUtil.memByteBuffer(mappedAddress, bytes).order(ByteOrder.nativeOrder());
         }
     }
 
@@ -89,12 +106,15 @@ public final class VkComputeProgram implements AutoCloseable {
     private final long descriptorPool;
     private final long descriptorSet;
     private final long commandPool;
+    private final VkCommandBuffer reusableCmd;
+    private final long reusableFence;
     private final List<Buffer> buffers = new ArrayList<>();
     private boolean closed;
 
     private VkComputeProgram(VkDevice device, long shaderModule, long descriptorSetLayout,
                              long pipelineLayout, long pipeline, long descriptorPool,
-                             long descriptorSet, long commandPool) {
+                             long descriptorSet, long commandPool,
+                             VkCommandBuffer reusableCmd, long reusableFence) {
         this.device = device;
         this.shaderModule = shaderModule;
         this.descriptorSetLayout = descriptorSetLayout;
@@ -103,6 +123,8 @@ public final class VkComputeProgram implements AutoCloseable {
         this.descriptorPool = descriptorPool;
         this.descriptorSet = descriptorSet;
         this.commandPool = commandPool;
+        this.reusableCmd = reusableCmd;
+        this.reusableFence = reusableFence;
     }
 
     /** Compiles GLSL compute source (entry point "main") into a pipeline. */
@@ -188,8 +210,22 @@ public final class VkComputeProgram implements AutoCloseable {
             checkVk(vkCreateCommandPool(device, cmdPoolInfo, null, pCmdPool), "vkCreateCommandPool");
             long cmdPool = pCmdPool.get(0);
 
+            VkCommandBufferAllocateInfo cmdAlloc = VkCommandBufferAllocateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO)
+                    .commandPool(cmdPool)
+                    .level(VK_COMMAND_BUFFER_LEVEL_PRIMARY)
+                    .commandBufferCount(1);
+            PointerBuffer pCmd = stack.mallocPointer(1);
+            checkVk(vkAllocateCommandBuffers(device, cmdAlloc, pCmd), "vkAllocateCommandBuffers");
+            VkCommandBuffer reusableCmd = new VkCommandBuffer(pCmd.get(0), device);
+
+            LongBuffer pFence = stack.mallocLong(1);
+            checkVk(vkCreateFence(device, VkFenceCreateInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_FENCE_CREATE_INFO), null, pFence), "vkCreateFence");
+            long reusableFence = pFence.get(0);
+
             return new VkComputeProgram(device, module, setLayout, pipelineLayout, pipeline,
-                    pool, set, cmdPool);
+                    pool, set, cmdPool, reusableCmd, reusableFence);
         } finally {
             MemoryUtil.memFree(spirv);
         }
@@ -246,7 +282,13 @@ public final class VkComputeProgram implements AutoCloseable {
             VkMemoryRequirements memReq = VkMemoryRequirements.calloc(stack);
             vkGetBufferMemoryRequirements(device, buffer, memReq);
             int type = VkComputeBackend.findMemoryType(memReq.memoryTypeBits(),
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
+                            | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
+                            | VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+            if (type < 0) {
+                type = VkComputeBackend.findMemoryType(memReq.memoryTypeBits(),
+                        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            }
             if (type < 0) {
                 vkDestroyBuffer(device, buffer, null);
                 throw new IllegalStateException("no host-visible coherent memory type");
@@ -259,29 +301,97 @@ public final class VkComputeProgram implements AutoCloseable {
             checkVk(vkAllocateMemory(device, allocInfo, null, pMemory), "vkAllocateMemory");
             long memory = pMemory.get(0);
             checkVk(vkBindBufferMemory(device, buffer, memory, 0), "vkBindBufferMemory");
-            Buffer b = new Buffer(buffer, memory, bytes);
+            PointerBuffer ppData = stack.mallocPointer(1);
+            checkVk(vkMapMemory(device, memory, 0, bytes, 0, ppData), "vkMapMemory");
+            Buffer b = new Buffer(buffer, memory, bytes, ppData.get(0));
             buffers.add(b);
             return b;
         }
     }
 
-    /** Copies host data into a buffer (buffer memory is host-visible). */
+    /** Copies host data into a buffer (buffer memory is persistently mapped). */
     public void write(Buffer target, ByteBuffer src) {
-        try (MemoryStack stack = stackPush()) {
-            PointerBuffer ppData = stack.mallocPointer(1);
-            checkVk(vkMapMemory(device, target.memory, 0, target.size, 0, ppData), "vkMapMemory");
-            MemoryUtil.memCopy(MemoryUtil.memAddress(src), ppData.get(0), src.remaining());
-            vkUnmapMemory(device, target.memory);
-        }
+        MemoryUtil.memCopy(MemoryUtil.memAddress(src), target.mappedAddress, src.remaining());
     }
 
     /** Copies a buffer's contents back to host memory. */
     public void read(Buffer source, ByteBuffer dst) {
+        MemoryUtil.memCopy(source.mappedAddress, MemoryUtil.memAddress(dst), dst.remaining());
+    }
+
+    /** Updates this program's descriptor set bindings explicitly (supports shared buffers). */
+    public void updateDescriptors(Buffer... bindings) {
+        if (closed) {
+            throw new IllegalStateException("program is closed");
+        }
         try (MemoryStack stack = stackPush()) {
-            PointerBuffer ppData = stack.mallocPointer(1);
-            checkVk(vkMapMemory(device, source.memory, 0, source.size, 0, ppData), "vkMapMemory");
-            MemoryUtil.memCopy(ppData.get(0), MemoryUtil.memAddress(dst), dst.remaining());
-            vkUnmapMemory(device, source.memory);
+            VkWriteDescriptorSet.Buffer writes = VkWriteDescriptorSet.calloc(bindings.length, stack);
+            for (int i = 0; i < bindings.length; i++) {
+                Buffer b = bindings[i];
+                VkDescriptorBufferInfo.Buffer info = VkDescriptorBufferInfo.calloc(1, stack);
+                info.get(0)
+                        .buffer(b.buffer)
+                        .offset(0)
+                        .range(b.size);
+                writes.get(i)
+                        .sType(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET)
+                        .dstSet(descriptorSet)
+                        .dstBinding(i)
+                        .descriptorCount(1)
+                        .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)
+                        .pBufferInfo(info);
+            }
+            vkUpdateDescriptorSets(device, writes, null);
+        }
+    }
+
+    /**
+     * Dispatches {@code this} followed by a compute shader memory barrier and
+     * {@code second} in a single command buffer and queue submission. Both
+     * programs must have their descriptor sets already updated via
+     * {@link #updateDescriptors}.
+     */
+    public void dispatchChained(int firstGroupsX, VkComputeProgram second, int secondGroupsX) {
+        if (closed || second.closed) {
+            throw new IllegalStateException("program is closed");
+        }
+        try (MemoryStack stack = stackPush()) {
+            checkVk(vkResetCommandBuffer(reusableCmd, 0), "vkResetCommandBuffer");
+            VkCommandBufferBeginInfo beginInfo = VkCommandBufferBeginInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO)
+                    .flags(VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+            checkVk(vkBeginCommandBuffer(reusableCmd, beginInfo), "vkBeginCommandBuffer");
+
+            vkCmdBindPipeline(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+            vkCmdBindDescriptorSets(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout,
+                    0, stack.longs(descriptorSet), null);
+            vkCmdDispatch(reusableCmd, firstGroupsX, 1, 1);
+
+            VkMemoryBarrier.Buffer barrier = VkMemoryBarrier.calloc(1, stack);
+            barrier.get(0)
+                    .sType(VK_STRUCTURE_TYPE_MEMORY_BARRIER)
+                    .srcAccessMask(VK_ACCESS_SHADER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_SHADER_READ_BIT);
+            vkCmdPipelineBarrier(reusableCmd,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                    0,
+                    barrier, null, null);
+
+            vkCmdBindPipeline(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipeline);
+            vkCmdBindDescriptorSets(reusableCmd, VK_PIPELINE_BIND_POINT_COMPUTE, second.pipelineLayout,
+                    0, stack.longs(second.descriptorSet), null);
+            vkCmdDispatch(reusableCmd, secondGroupsX, 1, 1);
+
+            checkVk(vkEndCommandBuffer(reusableCmd), "vkEndCommandBuffer");
+
+            LongBuffer pFence = stack.longs(reusableFence);
+            checkVk(vkResetFences(device, pFence), "vkResetFences");
+            VkSubmitInfo submit = VkSubmitInfo.calloc(stack)
+                    .sType(VK_STRUCTURE_TYPE_SUBMIT_INFO)
+                    .pCommandBuffers(stack.pointers(reusableCmd));
+            checkVk(vkQueueSubmit(VkComputeBackend.getQueue(), submit, reusableFence), "vkQueueSubmit");
+            checkVk(vkWaitForFences(device, pFence, true, Long.MAX_VALUE), "vkWaitForFences");
         }
     }
 
@@ -358,10 +468,14 @@ public final class VkComputeProgram implements AutoCloseable {
         closed = true;
         vkDeviceWaitIdle(device);
         for (Buffer b : buffers) {
+            if (b.mappedAddress != NULL) {
+                vkUnmapMemory(device, b.memory);
+            }
             vkDestroyBuffer(device, b.buffer, null);
             vkFreeMemory(device, b.memory, null);
         }
         buffers.clear();
+        vkDestroyFence(device, reusableFence, null);
         vkDestroyCommandPool(device, commandPool, null);
         vkDestroyDescriptorPool(device, descriptorPool, null);
         vkDestroyPipeline(device, pipeline, null);

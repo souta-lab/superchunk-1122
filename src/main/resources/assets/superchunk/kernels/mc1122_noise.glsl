@@ -82,10 +82,11 @@ int mc_floor_i(double v) {
 }
 
 // (v - floor(v)) + double(((long)floor(v)) % 16777216L), computed exactly.
+// 16777216.0 = 2^24, so multiplying by 2^-24 is bit-exact to dividing by 2^24.
 double mc_wrap_frac(double v) {
     precise double f = floor(v);
     precise double frac = v - f;
-    precise double q = trunc(f / 16777216.0);
+    precise double q = trunc(f * 5.9604644775390625e-8);
     precise double w = f - q * 16777216.0;
     return frac + w;
 }
@@ -154,9 +155,13 @@ precise double mc_clamped_lerp(double lowerBnd, double upperBnd, double slide) {
 }
 
 // Vanilla NoiseGeneratorImproved.grad(int, double, double, double)
+// Equivalent to MC1122_GRAD_X[i]*x + MC1122_GRAD_Y[i]*y + MC1122_GRAD_Z[i]*z
+// without constant-table lookups or fp64 multiplications.
 precise double mc_grad(int hash, double x, double y, double z) {
     int i = hash & 15;
-    return MC1122_GRAD_X[i] * x + MC1122_GRAD_Y[i] * y + MC1122_GRAD_Z[i] * z;
+    double u = (i < 8) ? x : y;
+    double v = (i < 4) ? y : ((i == 12 || i == 14) ? x : z);
+    return (((i & 1) == 0) ? u : -u) + (((i & 2) == 0) ? v : -v);
 }
 
 // Vanilla NoiseGeneratorImproved.grad2(int, double, double)
@@ -177,6 +182,7 @@ precise double mc1122_octaves_2d_sample(
         double zScale) {
     precise double sum = 0.0;
     precise double d3 = 1.0;
+    precise double d16 = 1.0;
 
     for (int j = 0; j < octaves; j++) {
         int octIdx = octaveOffset + j;
@@ -191,7 +197,6 @@ precise double mc1122_octaves_2d_sample(
 
         double xScaleOct = xScale * d3;
         double zScaleOct = zScale * d3;
-        double d16 = mc_div(1.0, d3);
 
         precise double d17 = d0 + double(gx) * xScaleOct + xo;
         int i6 = mc_floor_i(d17);
@@ -221,7 +226,8 @@ precise double mc1122_octaves_2d_sample(
         precise double d21 = mc_lerp(d20, d14, d15);
 
         sum += d21 * d16;
-        d3 /= 2.0;
+        d3 *= 0.5;
+        d16 *= 2.0;
     }
 
     return sum;
@@ -247,6 +253,7 @@ void mc1122_octaves_3d_column(
     }
 
     precise double d3 = 1.0;
+    precise double invScale = 1.0;
     for (int oct = 0; oct < octaves; oct++) {
         int octIdx = octaveOffset + oct;
         int pb = octIdx << 8;
@@ -263,7 +270,6 @@ void mc1122_octaves_3d_column(
         double xScaleOct = xScale * d3;
         double yScaleOct = yScale * d3;
         double zScaleOct = zScale * d3;
-        double invScale = mc_div(1.0, d3);
 
         precise double d5 = d0 + double(gx) * xScaleOct + xo;
         int i3 = mc_floor_i(d5);
@@ -319,6 +325,7 @@ void mc1122_octaves_3d_column(
             outCol[j4] += d13 * invScale;
         }
 
-        d3 /= 2.0;
+        d3 *= 0.5;
+        invScale *= 2.0;
     }
 }
