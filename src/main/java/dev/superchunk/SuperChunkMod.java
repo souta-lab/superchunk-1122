@@ -1,5 +1,6 @@
 package dev.superchunk;
 
+import dev.superchunk.clientlink.ClientLinkNetwork;
 import dev.superchunk.config.SuperChunkConfig;
 import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
@@ -49,6 +50,12 @@ public final class SuperChunkMod {
     public void onPreInit(FMLPreInitializationEvent event) {
         Path configPath = event.getModConfigurationDirectory().toPath().resolve("superchunk.properties");
         config = SuperChunkConfig.loadOrCreate(configPath);
+
+        // Distribution cluster (dist.*): the Forge 1.12.2 SimpleNetworkWrapper holder for
+        // the ClientLink hello/grant messages (upstream: RegisterPayloadHandlersEvent
+        // listener in SuperChunk). Optional on both ends — a client without the SuperChunk
+        // Client mod never sends hello and is sent to exactly as before.
+        ClientLinkNetwork.register();
 
         // Pulsar is a hard dependency (required-after:pulsar), so it is
         // guaranteed to be loaded by the time preInit runs.

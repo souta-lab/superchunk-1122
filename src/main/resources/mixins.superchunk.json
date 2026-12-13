@@ -18,7 +18,13 @@
     "lithium.WalkNodeProcessorMixin",
     "lithium.BlockCollisionShapeMixin",
     "dist.MixinPlayerChunkMapPredictiveGen",
-    "dev.superchunk.com.ishland.c2me.opts.scheduling.mixin.ordering.player_move.MixinServerPlayNetworkHandler"
+    "dev.superchunk.com.ishland.c2me.opts.scheduling.mixin.ordering.player_move.MixinServerPlayNetworkHandler",
+    "dist.MixinPlayerChunkMapFullSpeed",
+    "dist.MixinPlayerChunkMapLatencyMetrics",
+    "dist.MixinPlayerChunkMapEntryLatencyMetrics",
+    "dist.clientlink.MixinEntityPlayerMPClientLink",
+    "dist.clientlink.MixinPlayerChunkMapEntryClientLink",
+    "dist.clientlink.MixinPlayerChunkMapClientLink"
   ],
   "client": [],
   "server": []
