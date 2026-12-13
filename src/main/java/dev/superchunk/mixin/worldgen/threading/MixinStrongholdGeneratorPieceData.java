@@ -11,6 +11,7 @@ import org.spongepowered.asm.mixin.Dynamic;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 // 1.21 mojmap PieceWeight.placeCount -> 1.12.2 PieceWeight.instancesSpawned.
@@ -25,14 +26,14 @@ public class MixinStrongholdGeneratorPieceData implements XPieceDataExtension {
 
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.GETFIELD), require = 0)
-    private int superchunk$redirectGetGeneratedCount(Object pieceWeight) {
+    private int superchunk$redirectGetGeneratedCount(@Coerce Object pieceWeight) {
         return this.superchunk$generatedCountThreadLocal.get();
     }
 
     @SuppressWarnings("MixinAnnotationTarget")
     @Dynamic
     @Redirect(method = "*", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.PUTFIELD), require = 0, expect = 0)
-    private void superchunk$redirectSetGeneratedCount(Object pieceWeight, int value) {
+    private void superchunk$redirectSetGeneratedCount(@Coerce Object pieceWeight, int value) {
         if (value == 0) {
             superchunk$generatedCountThreadLocal.remove();
         } else {

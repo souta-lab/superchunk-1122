@@ -12,6 +12,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
@@ -26,14 +27,20 @@ import java.util.List;
 @Mixin(StructureNetherBridgePieces.Start.class)
 public class MixinNetherFortressGeneratorStart {
 
+    // Generic element type is StructureNetherBridgePieces.PieceWeight, which is
+    // package-private in 1.12.2 and cannot be named from this package; the erased
+    // descriptor (Ljava/util/List;) matches vanilla exactly (census 2026-12-13).
     @Shadow public List primaryWeights;
     @Shadow public List secondaryWeights;
 
+    // Vanilla type is StructureNetherBridgePieces.PieceWeight (package-private,
+    // cannot be named from this package). Object erasure is a known residual:
+    // the descriptor does not match vanilla; see census RESULT (pop243sign).
     @MakeVolatile
     @Shadow public Object lastPlaced;
 
     @Redirect(method = "<init>(Ljava/util/Random;II)V", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD), require = 0)
-    private void superchunk$redirectSetPieceDataGeneratedCount(Object pieceData, int value) {
+    private void superchunk$redirectSetPieceDataGeneratedCount(@Coerce Object pieceData, int value) {
         if (value == 0) {
             ((XPieceDataExtension) pieceData).superchunk$getGeneratedCountThreadLocal().remove();
         } else {

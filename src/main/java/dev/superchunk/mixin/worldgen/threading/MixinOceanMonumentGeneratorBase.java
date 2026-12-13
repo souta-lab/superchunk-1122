@@ -12,6 +12,10 @@ import org.spongepowered.asm.mixin.Shadow;
 @Mixin(StructureOceanMonumentPieces.MonumentBuilding.class)
 public class MixinOceanMonumentGeneratorBase {
 
+    // Vanilla type is StructureOceanMonumentPieces.RoomDefinition, which is
+    // package-private in 1.12.2 and cannot be named from this package. Object
+    // erasure is a known residual: the descriptor does not match vanilla; see
+    // census RESULT (pop243sign).
     @MakeVolatile
     @Shadow private Object sourceRoom;
 

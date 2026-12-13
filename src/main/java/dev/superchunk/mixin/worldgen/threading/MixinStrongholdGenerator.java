@@ -11,6 +11,7 @@ import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Coerce;
 import org.spongepowered.asm.mixin.injection.Redirect;
 
 import java.util.ArrayList;
@@ -50,12 +51,12 @@ public class MixinStrongholdGenerator implements IStrongholdGenerator {
     }
 
     @Redirect(method = {"generatePieceFromSmallDoor"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.GETFIELD), require = 0)
-    private static int superchunk$redirectGetPlaceCount(Object instance) {
+    private static int superchunk$redirectGetPlaceCount(@Coerce Object instance) {
         return ((XPieceDataExtension) instance).superchunk$getGeneratedCountThreadLocal().get();
     }
 
     @Redirect(method = {"generatePieceFromSmallDoor"}, at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureStrongholdPieces$PieceWeight;instancesSpawned:I", opcode = Opcodes.PUTFIELD), require = 0)
-    private static void superchunk$redirectSetPlaceCount(Object pieceWeight, int value) {
+    private static void superchunk$redirectSetPlaceCount(@Coerce Object pieceWeight, int value) {
         if (value == 0) {
             ((XPieceDataExtension) pieceWeight).superchunk$getGeneratedCountThreadLocal().remove();
         } else {

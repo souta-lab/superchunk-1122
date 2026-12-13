@@ -4,6 +4,7 @@
  */
 package dev.superchunk.mixin.worldgen.threading;
 
+import net.minecraft.world.gen.structure.StructureBoundingBox;
 import net.minecraft.world.gen.structure.StructureMineshaftPieces;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,12 +17,13 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.Collections;
 import java.util.List;
 
-// 1.21 childEntranceBoxes (List<BoundingBox>) -> 1.12.2 Room.connectedRooms (List<Room>).
+// 1.21 childEntranceBoxes (List<BoundingBox>) -> 1.12.2 Room.connectedRooms
+// (List<StructureBoundingBox>; previously mis-declared as List<Room>, census 2026-12-13).
 @Mixin(StructureMineshaftPieces.Room.class)
 public class MixinMineshaftGeneratorMineshaftRoom {
 
     @Mutable
-    @Shadow @Final private List<StructureMineshaftPieces.Room> connectedRooms;
+    @Shadow @Final private List<StructureBoundingBox> connectedRooms;
 
     @Inject(method = "<init>*", at = @At("RETURN"))
     private void superchunk$onInit(CallbackInfo info) {

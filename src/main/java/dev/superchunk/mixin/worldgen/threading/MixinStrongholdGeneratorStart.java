@@ -7,7 +7,6 @@ package dev.superchunk.mixin.worldgen.threading;
 import dev.superchunk.worldgen.threading.asm.MakeVolatile;
 import net.minecraft.world.gen.structure.StructureComponent;
 import net.minecraft.world.gen.structure.StructureStrongholdPieces;
-import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
@@ -27,11 +26,18 @@ import java.util.List;
 @Mixin(StructureStrongholdPieces.Stairs2.class)
 public class MixinStrongholdGeneratorStart {
 
+    // Vanilla Stairs2.pendingChildren is NOT final, so no @Final here (census
+    // 2026-12-13); @Mutable is kept for the synchronizedList re-assignment.
     @Mutable
-    @Shadow @Final public List<StructureComponent> pendingChildren;
+    @Shadow public List<StructureComponent> pendingChildren;
 
+    // Vanilla type is StructureStrongholdPieces.PieceWeight (package-private in
+    // 1.12.2, cannot be named from this package). It was previously declared as
+    // StructureStrongholdPieces.Stronghold, which is simply the wrong type.
+    // Object erasure is a known residual: the descriptor does not match vanilla;
+    // see census RESULT (pop243sign).
     @MakeVolatile
-    @Shadow public StructureStrongholdPieces.Stronghold lastPlaced;
+    @Shadow public Object lastPlaced;
 
     @MakeVolatile
     @Shadow public StructureStrongholdPieces.PortalRoom strongholdPortalRoom;
