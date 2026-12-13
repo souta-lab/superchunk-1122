@@ -83,6 +83,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
     private boolean hasLoliASM;
     private boolean distEnabled = true;
     private boolean distPlayerMoveEnabled = true;
+    private boolean distPlayerIndexEnabled = true;
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -161,6 +162,14 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             PlayerLatency.logBootLine();
         } catch (Throwable ignored) {
             // Boot lines must never break mixin application.
+        }
+        // The VMP player index (dist.playerIndex), q-superchunk-port-0242: same
+        // early-properties gate as above; the system property
+        // superchunk.dist.playerIndex overrides the file. Default ON.
+        this.distPlayerIndexEnabled = parseDistFlag(distProps, "dist.playerIndex",
+                "superchunk.dist.playerIndex", true);
+        if (!this.distPlayerIndexEnabled) {
+            LOGGER.info("dist.playerIndex disabled in superchunk.properties/system property; standing down the VMP player index mixin.");
         }
     }
 
@@ -257,6 +266,15 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
             return false;
         }
         if (this.hasOpenTerrainGenerator && mixinClassName.contains(".mixin.worldgen.")) {
+            return false;
+        }
+        // q-superchunk-port-0242: the VMP player index hooks PlayerChunkMap,
+        // whose semantics CubicChunks replaces wholesale; it also stands
+        // down on its own dist.playerIndex toggle. Upstream kept this
+        // mixin behind OverwriteStandDown for the same reason: nothing else
+        // reads the index, so leaving it out is always safe.
+        if (mixinClassName.equals("dev.superchunk.com.ishland.vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage")
+                && (this.hasCubicChunks || !this.distPlayerIndexEnabled)) {
             return false;
         }
         return true;

@@ -24,7 +24,8 @@
     "dist.MixinPlayerChunkMapEntryLatencyMetrics",
     "dist.clientlink.MixinEntityPlayerMPClientLink",
     "dist.clientlink.MixinPlayerChunkMapEntryClientLink",
-    "dist.clientlink.MixinPlayerChunkMapClientLink"
+    "dist.clientlink.MixinPlayerChunkMapClientLink",
+    "dev.superchunk.com.ishland.vmp.mixins.playerwatching.MixinThreadedAnvilChunkStorage"
   ],
   "client": [],
   "server": []
