@@ -5,7 +5,7 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectFunction;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.longs.LongComparators;
+import it.unimi.dsi.fastutil.longs.LongComparator;
 import it.unimi.dsi.fastutil.longs.LongIterator;
 import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Reference2LongOpenHashMap;
@@ -38,7 +38,6 @@ public class AreaMap<T> {
                     },
                     8192
             );
-    private final Long2ObjectFunction<RawObjectLinkedOpenIdentityHashSet<T>> allocHashSet = unused -> pooledHashSets.alloc();
     private final Long2ObjectOpenHashMap<RawObjectLinkedOpenIdentityHashSet<T>> map = new Long2ObjectOpenHashMap<>();
     private final Reference2IntOpenHashMap<T> viewDistances = new Reference2IntOpenHashMap<>();
     private final Reference2LongOpenHashMap<T> lastCenters = new Reference2LongOpenHashMap<>();
@@ -203,7 +202,14 @@ public class AreaMap<T> {
     }
 
     private void add0(int xx, int zz, T object, boolean notifyListeners) {
-        final RawObjectLinkedOpenIdentityHashSet<T> set = map.computeIfAbsent(ChunkPos.asLong(xx, zz), allocHashSet);
+        // PORT-NOTE: fastutil 7.1 Long2ObjectFunction is not a functional interface and
+        // Long2ObjectOpenHashMap#computeIfAbsent has no function overload; manual get/alloc/put.
+        final long addKey = ChunkPos.asLong(xx, zz);
+        RawObjectLinkedOpenIdentityHashSet<T> set = map.get(addKey);
+        if (set == null) {
+            set = pooledHashSets.alloc();
+            map.put(addKey, set);
+        }
         set.add(object);
         if (notifyListeners && this.addListener != null) this.addListener.accept(object, xx, zz);
     }
@@ -223,7 +229,15 @@ public class AreaMap<T> {
     }
 
     private void notifyListenersSorted(T object, int x, int z, Listener<T> addListener, LongArrayList set) {
-        set.sort(LongComparators.asLongComparator(Comparator.comparingLong(l -> chebyshevDistance(x, z, getCoordinateX(l), getCoordinateZ(l)))));
+        // PORT-NOTE: fastutil 7.1 has no LongComparators.asLongComparator; sort with an
+        // explicit LongComparator (chebyshev distance from the listener origin, ascending).
+        set.sort(new LongComparator() {
+            @Override public int compare(long a, long b) {
+                return Integer.compare(chebyshevDistance(x, z, getCoordinateX(a), getCoordinateZ(a)),
+                        chebyshevDistance(x, z, getCoordinateX(b), getCoordinateZ(b)));
+            }
+            @Override public int compare(Long a, Long b) { return compare(a.longValue(), b.longValue()); }
+        });
         final LongIterator iterator = set.iterator();
         while (iterator.hasNext()) {
             final long pos = iterator.nextLong();

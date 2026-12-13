@@ -56,12 +56,12 @@ public final class PredictiveGenTracker {
         final boolean publish = this.tickCounter % PredictiveGen.RECOMPUTE_INTERVAL_TICKS == 0;
 
         for (EntityPlayerMP player : worldPlayers) {
-            PlayerMotion motion = this.players.get(player.getUUID());
+            PlayerMotion motion = this.players.get(player.getUniqueID());
             if (motion == null) {
                 motion = new PlayerMotion();
                 motion.lastX = player.posX;
                 motion.lastZ = player.posZ;
-                this.players.put(player.getUUID(), motion);
+                this.players.put(player.getUniqueID(), motion);
                 motion.seenTick = this.tickCounter;
                 continue;
             }
@@ -89,7 +89,7 @@ public final class PredictiveGenTracker {
                 if (motion.stillTicks < STOP_CONFIRM_TICKS && ++motion.stillTicks == STOP_CONFIRM_TICKS) {
                     motion.emaVx = 0.0;
                     motion.emaVz = 0.0;
-                    this.retireCorridor(player.getUUID(), motion);
+                    this.retireCorridor(player.getUniqueID(), motion);
                 }
             } else {
                 motion.stillTicks = 0;
@@ -108,7 +108,7 @@ public final class PredictiveGenTracker {
 
     private void publish(EntityPlayerMP player, PlayerMotion motion) {
         final double speedBps = Math.sqrt(motion.emaVx * motion.emaVx + motion.emaVz * motion.emaVz) * 20.0;
-        final UUID playerId = player.getUUID();
+        final UUID playerId = player.getUniqueID();
         if (speedBps >= PredictiveGen.MIN_SPEED_BPS) {
             motion.corridorActive = true;
             motion.hitFeedTicksRemaining = (int) Math.ceil(PredictiveGen.HIT_WINDOW_SECONDS * 20.0)

@@ -88,7 +88,12 @@ public abstract class MixinPlayerChunkMapPredictiveGen {
      */
     @Unique
     private static List<EntityPlayerMP> superchunk$chunkLoadingPlayers(WorldServer world) {
-        List<EntityPlayerMP> players = world.playerEntities;
+        // PORT-NOTE: 1.12.2 World#playerEntities is List<EntityPlayer>; a WorldServer only
+        // ever holds EntityPlayerMP instances, so the narrowing cast below is safe.
+        List<EntityPlayerMP> players = new ArrayList<>(world.playerEntities.size());
+        for (net.minecraft.entity.player.EntityPlayer entityPlayer : world.playerEntities) {
+            players.add((EntityPlayerMP) entityPlayer);
+        }
         if (world.getGameRules().getBoolean("spectatorsGenerateChunks")) {
             return players;
         }

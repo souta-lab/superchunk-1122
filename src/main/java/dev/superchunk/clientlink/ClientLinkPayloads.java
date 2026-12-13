@@ -1,5 +1,6 @@
 package dev.superchunk.clientlink;
 
+import io.netty.buffer.ByteBuf;
 import net.minecraft.network.PacketBuffer;
 import net.minecraftforge.fml.common.network.simpleimpl.IMessage;
 
@@ -42,14 +43,16 @@ public final class ClientLinkPayloads {
         public int flags() { return this.flags; }
 
         @Override
-        public void fromBytes(PacketBuffer buf) {
+        public void fromBytes(ByteBuf rawBuf) {
+            PacketBuffer buf = new PacketBuffer(rawBuf);
             this.protocol = buf.readVarInt();
             this.maxChunksPerTick = buf.readVarInt();
             this.flags = buf.readVarInt();
         }
 
         @Override
-        public void toBytes(PacketBuffer buf) {
+        public void toBytes(ByteBuf rawBuf) {
+            PacketBuffer buf = new PacketBuffer(rawBuf);
             buf.writeVarInt(this.protocol);
             buf.writeVarInt(this.maxChunksPerTick);
             buf.writeVarInt(this.flags);
@@ -79,7 +82,8 @@ public final class ClientLinkPayloads {
         public int flags() { return this.flags; }
 
         @Override
-        public void fromBytes(PacketBuffer buf) {
+        public void fromBytes(ByteBuf rawBuf) {
+            PacketBuffer buf = new PacketBuffer(rawBuf);
             this.protocol = buf.readVarInt();
             this.chunksPerTick = buf.readVarInt();
             this.maxInFlightChunks = buf.readVarInt();
@@ -87,7 +91,8 @@ public final class ClientLinkPayloads {
         }
 
         @Override
-        public void toBytes(PacketBuffer buf) {
+        public void toBytes(ByteBuf rawBuf) {
+            PacketBuffer buf = new PacketBuffer(rawBuf);
             buf.writeVarInt(this.protocol);
             buf.writeVarInt(this.chunksPerTick);
             buf.writeVarInt(this.maxInFlightChunks);

@@ -50,7 +50,8 @@ public abstract class MixinPlayerChunkMapClientLink {
         ClientLink.sawCollect = true;
         EntityPlayerMP linkedPlayer = null;
         ClientLinkSender linkedSender = null;
-        for (EntityPlayerMP player : this.world.playerEntities) {
+        for (net.minecraft.entity.player.EntityPlayer entityPlayer : this.world.playerEntities) {
+            EntityPlayerMP player = (EntityPlayerMP) entityPlayer;
             if (player instanceof ClientLinkSender sender) {
                 sender.superchunk$activatePendingLink();
                 if (linkedPlayer == null && sender.superchunk$linked()) {

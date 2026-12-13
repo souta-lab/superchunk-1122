@@ -8,7 +8,7 @@ import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2ReferenceMap;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
-import it.unimi.dsi.fastutil.objects.ObjectBidirectionalIterator;
+import it.unimi.dsi.fastutil.objects.ObjectIterator;
 import it.unimi.dsi.fastutil.objects.ReferenceArrayList;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.util.math.MathHelper;
@@ -183,7 +183,7 @@ public class PredictiveChunkLoader {
 
     /** Issues at most ONE new predicted load, round-robin across players (upstream pattern). */
     private boolean addOneTicket() {
-        final ObjectBidirectionalIterator<Object2ReferenceMap.Entry<UUID, PlayerCorridor>> iterator =
+        final ObjectIterator<Object2ReferenceMap.Entry<UUID, PlayerCorridor>> iterator =
                 this.corridors.object2ReferenceEntrySet().fastIterator();
         while (iterator.hasNext()) {
             final Object2ReferenceMap.Entry<UUID, PlayerCorridor> entry = iterator.next();
@@ -193,8 +193,8 @@ public class PredictiveChunkLoader {
                 if (!corridor.ticketed.add(pos)) continue;
                 final int previousRefs = this.ticketRefCounts.addTo(pos, 1);
                 if (previousRefs == 0) {
-                    final int x = ChunkPos.getX(pos);
-                    final int z = ChunkPos.getZ(pos);
+                    final int x = (int) pos;
+                    final int z = (int) (pos >> 32);
                     this.chunkLoadFutures.add(this.loadChunk(x, z));
                     this.recordHitSample(entry.getKey(), pos);
                     PredictiveGenMetrics.TICKETS_ISSUED.incrementAndGet();
@@ -211,7 +211,7 @@ public class PredictiveChunkLoader {
         final int previousRefs = this.ticketRefCounts.addTo(pos, -1);
         if (previousRefs <= 1) {
             this.ticketRefCounts.remove(pos);
-            this.removeTicket0(ChunkPos.getX(pos), ChunkPos.getZ(pos));
+            this.removeTicket0((int) pos, (int) (pos >> 32));
             PredictiveGenMetrics.TICKETS_RETRACTED.incrementAndGet();
         }
     }
@@ -259,7 +259,7 @@ public class PredictiveChunkLoader {
         final LongIterator iterator = this.ticketRefCounts.keySet().iterator();
         while (iterator.hasNext()) {
             final long pos = iterator.nextLong();
-            this.removeTicket0(ChunkPos.getX(pos), ChunkPos.getZ(pos));
+            this.removeTicket0((int) pos, (int) (pos >> 32));
             iterator.remove();
         }
         this.corridors.clear();
@@ -284,8 +284,8 @@ public class PredictiveChunkLoader {
             final PendingHit sample = this.pendingHits.get(i);
             if (!sample.playerId.equals(playerId)) continue;
             final int chebyshev = Math.max(
-                    Math.abs(ChunkPos.getX(sample.chunkPos) - playerChunkX),
-                    Math.abs(ChunkPos.getZ(sample.chunkPos) - playerChunkZ));
+                    Math.abs((int) sample.chunkPos - playerChunkX),
+                    Math.abs((int) (sample.chunkPos >> 32) - playerChunkZ));
             if (chebyshev <= radius) {
                 this.pendingHits.remove(i);
                 PredictiveGenMetrics.HITS.incrementAndGet();

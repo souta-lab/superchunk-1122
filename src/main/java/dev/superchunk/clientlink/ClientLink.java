@@ -88,7 +88,7 @@ public final class ClientLink {
      * without a log line.
      */
     public static void grant(EntityPlayerMP player, int perTick, int maxInFlight, int flags, boolean first) {
-        ClientLinkNetwork.CHANNEL.sendToPlayer(
+        ClientLinkNetwork.CHANNEL.sendTo(
                 new ClientLinkPayloads.Grant(PROTOCOL, perTick, maxInFlight, flags), player);
         if (!first) {
             return;
