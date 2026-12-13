@@ -49,7 +49,7 @@ public final class SuperChunkMod {
 
     public static final String MOD_ID = "superchunk";
     public static final String MOD_NAME = "SuperChunk 1.12.2";
-    public static final String VERSION = "0.1.0-alpha.1";
+    public static final String VERSION = "0.1.0-alpha.2";
 
     public static final Logger LOGGER = LogManager.getLogger("SuperChunk");
 
