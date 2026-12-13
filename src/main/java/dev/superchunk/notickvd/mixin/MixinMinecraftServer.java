@@ -9,8 +9,6 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.util.List;
-
 /**
  * 1.12.2 transcription of upstream {@code notickvd.mixin.MixinMinecraftServer}:
  * close every world's no-tick system when the server stops. Upstream hooked
@@ -21,7 +19,7 @@ import java.util.List;
 public abstract class MixinMinecraftServer {
 
     @Shadow
-    public List<WorldServer> worlds;
+    public WorldServer[] worlds;
 
     @Inject(method = "stopServer", at = @At("HEAD"))
     private void superchunk$stopNoTickVD(CallbackInfo ci) {
