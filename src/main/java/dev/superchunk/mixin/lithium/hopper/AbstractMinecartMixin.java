@@ -28,8 +28,10 @@ public abstract class AbstractMinecartMixin extends Entity {
         super(world);
     }
 
-    @Shadow
-    public abstract Vec3d getPositionVector();
+    // getPositionVector() is inherited from Entity (this mixin extends
+    // Entity): the @Shadow declaration that stood here produced no refmap
+    // entry and failed attach at runtime (integration stage-3 run B,
+    // 2026-12-13), so the inherited method is called directly.
 
     private Vec3d beforeMoveOnRailPos;
     private int beforeMoveOnRailNotificationMask;
