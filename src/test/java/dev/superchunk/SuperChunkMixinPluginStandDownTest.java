@@ -39,6 +39,11 @@ class SuperChunkMixinPluginStandDownTest {
                 "dev.superchunk.mixin.threading.AnvilChunkLoaderAsyncCatcherMixin"));
         assertFalse(plugin.shouldApplyMixin("net.minecraft.server.management.PlayerChunkMap",
                 "dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed"));
+        // Overlapping with UTSeaLevelBiomeMixin (Biome.generateBiomeTerrain) & UTFlatBedrockMixin (ChunkPrimer.setBlockState):
+        assertFalse(plugin.shouldApplyMixin("net.minecraft.world.biome.Biome",
+                "dev.superchunk.mixin.worldgen.MixinSurfaceGradientRandom"));
+        assertFalse(plugin.shouldApplyMixin("net.minecraft.world.gen.ChunkGeneratorOverworld",
+                "dev.superchunk.mixin.worldgen.MixinSurfaceSystemFast"));
 
         // Non-overlapping chunkio / threading / dist mixins MUST stay enabled:
         assertTrue(plugin.shouldApplyMixin("net.minecraft.world.chunk.storage.RegionFile",
@@ -75,6 +80,10 @@ class SuperChunkMixinPluginStandDownTest {
                 "dev.superchunk.mixin.lithium.collisions.intersection.LevelMixin"));
         assertTrue(plugin.shouldApplyMixin("net.minecraft.item.ItemStack",
                 "dev.superchunk.lithium.mixin.util.item_component_and_count_tracking.ItemStackMixin"));
+        assertTrue(plugin.shouldApplyMixin("net.minecraft.world.biome.Biome",
+                "dev.superchunk.mixin.worldgen.MixinSurfaceGradientRandom"));
+        assertTrue(plugin.shouldApplyMixin("net.minecraft.world.gen.ChunkGeneratorOverworld",
+                "dev.superchunk.mixin.worldgen.MixinSurfaceSystemFast"));
     }
 
     @Test

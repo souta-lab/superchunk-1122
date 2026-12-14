@@ -19,6 +19,7 @@ public final class SurfaceMemoScope {
 
     private static final ThreadLocal<ChunkPrimer> ACTIVE = new ThreadLocal<>();
     private static final ThreadLocal<int[]> DEPTH = ThreadLocal.withInitial(() -> new int[1]);
+    private static final ThreadLocal<int[]> DIRECT_WRITE_GEN = ThreadLocal.withInitial(() -> new int[1]);
 
     private SurfaceMemoScope() {
     }
@@ -43,5 +44,18 @@ public final class SurfaceMemoScope {
 
     public static boolean activeFor(ChunkPrimer primer) {
         return primer != null && ACTIVE.get() == primer;
+    }
+
+    /**
+     * Signals that a direct-primer fast path (such as {@code SurfaceGradientFast}) wrote
+     * directly to {@code ChunkPrimer.data} on the current thread, invalidating any cached
+     * column entries held by {@code MixinSurfaceColumnMemo}.
+     */
+    public static void notifyDirectWrite() {
+        DIRECT_WRITE_GEN.get()[0]++;
+    }
+
+    public static int directWriteGen() {
+        return DIRECT_WRITE_GEN.get()[0];
     }
 }

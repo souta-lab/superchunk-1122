@@ -71,6 +71,8 @@
     "worldgen.ChunkGeneratorOverworldDecorationBiomesMixin",
     "worldgen.BiomeDecoratorDecorationStepCacheMixin",
     "worldgen.ProbeBiomeLookupMixin",
+    "worldgen.MixinSurfaceGradientRandom",
+    "worldgen.MixinSurfaceSystemFast",
     "lithium.hopper.AbstractContainerMenuMixin",
     "lithium.hopper.AbstractMinecartMixin",
     "lithium.hopper.CompoundContainerAccessor",

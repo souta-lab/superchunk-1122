@@ -18,7 +18,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   142 tests / 0 failures / 0 errors / 9 skipped / 36 suites
+#   152 tests / 0 failures / 0 errors / 9 skipped / 39 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -92,8 +92,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 142, "failures": 0, "errors": 0, "skipped": 9}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 142 / skipped 9 / 36 suites)
+expected = {"tests": 152, "failures": 0, "errors": 0, "skipped": 9}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 152 / skipped 9 / 39 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -118,10 +118,12 @@ expected_suites = {
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
     "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
     "dev.superchunk.gpu.VkOverworldParityTest": (2, 2),
+    "dev.superchunk.lithium.BlockPatternMatchingWiringTest": (2, 0),
     "dev.superchunk.lithium.FluidFlowSearchTest": (7, 0),
     "dev.superchunk.lithium.LowRiskBundleTest": (4, 0),
     "dev.superchunk.lithium.PathNodeTypeCacheTest": (3, 0),
     "dev.superchunk.lithium.StateFlagCacheTest": (3, 0),
+    "dev.superchunk.lithium.hopper.LithiumStackListMinecartCrashTest": (4, 0),
     "dev.superchunk.scheduler.PopulatePoolTest": (5, 0),
     "dev.superchunk.scheduler.TerrainPrefetchPoolTest": (18, 0),
     "dev.superchunk.worldgen.DecorationBiomesFrameTest": (4, 0),
@@ -130,9 +132,10 @@ expected_suites = {
     "dev.superchunk.worldgen.FastNoiseOctavesTest": (4, 0),
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
     "dev.superchunk.worldgen.MinableRunsTest": (4, 0),
+    "dev.superchunk.worldgen.SurfaceFastParityTest": (4, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 139 件、skipped True は 9 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 152 件、skipped True は 9 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.PopulateGateContractTest": {
@@ -262,6 +265,10 @@ expected_cases = {
         ("vkOverworldParityAmplified64Chunks()", True),
         ("vkOverworldParityDefault256Chunks()", True),
     },
+    "dev.superchunk.lithium.BlockPatternMatchingWiringTest": {
+        ("blockPatternMixinRegisteredAndStandsDownWithLoliASM()", False),
+        ("blockSearchCountsAndShortCircuitsAtFindMax()", False),
+    },
     "dev.superchunk.lithium.FluidFlowSearchTest": {
         ("adjacentHoleWinsAlone()", False),
         ("corridorLayoutsMatchVanilla()", False),
@@ -286,6 +293,12 @@ expected_cases = {
         ("cachedValuesMatchStateValues()", False),
         ("overridingBlockIsExcludedAndServedByHook()", False),
         ("vanillaBlocksAreCacheable()", False),
+    },
+    "dev.superchunk.lithium.hopper.LithiumStackListMinecartCrashTest": {
+        ("chestMinecartNonEmptyUpgradeDoesNotThrowClassCastException()", False),
+        ("inPlaceCountMutationReflectsInSignalStrengthWithoutChangePublisher()", False),
+        ("itemStackMixinRegisteredAndStandsDownWithLoliASM()", False),
+        ("listMutationsSetChangedALotAndClearDoNotThrow()", False),
     },
     "dev.superchunk.scheduler.PopulatePoolTest": {
         ("heldEntryReschedulesAfterRelease()", False),
@@ -343,6 +356,12 @@ expected_cases = {
         ("matchesVanillaWithCustomPredicate()", False),
         ("runMatchesBruteForceSphereTest()", False),
     },
+    "dev.superchunk.worldgen.SurfaceFastParityTest": {
+        ("fastRandomNextInt5AndSkipMatchJavaRandomBitExactly()", False),
+        ("surfaceGradientDirectMatchesVanillaBiomeGenerateBiomeTerrainBitExactly()", False),
+        ("surfaceMixinsRegisteredWithDualSrgSpellingsAndNoWrapMethod()", False),
+        ("surfaceSystemFastMatchesVanillaReplaceBiomeBlocksBitExactly()", False),
+    },
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": {
         ("cacheSizesReportVanillaFormat()", False),
         ("largeArraysGrowToRequestedSize()", False),
@@ -363,5 +382,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 142 tests / 0 failures / 0 errors / 9 skipped / 36 suites reproduced")
+print("[gate] PASS: 152 tests / 0 failures / 0 errors / 9 skipped / 39 suites reproduced")
 PYEOF

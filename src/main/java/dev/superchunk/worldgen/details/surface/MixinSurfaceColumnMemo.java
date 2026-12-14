@@ -108,6 +108,8 @@ public abstract class MixinSurfaceColumnMemo {
     @Unique
     private int superchunk$z = Integer.MIN_VALUE;
     @Unique
+    private int superchunk$directWriteGen;
+    @Unique
     private boolean superchunk$usable;
     /** Misses read the column's whole section ({@link #superchunk$readSection}). */
     @Unique
@@ -199,9 +201,11 @@ public abstract class MixinSurfaceColumnMemo {
             SUPERCHUNK$LOGGER.info("[surfacememo] write-through column memo active (verify={})",
                     SUPERCHUNK$VERIFY);
         }
-        if (x != this.superchunk$x || z != this.superchunk$z) {
+        int writeGen = SurfaceMemoScope.directWriteGen();
+        if (x != this.superchunk$x || z != this.superchunk$z || writeGen != this.superchunk$directWriteGen) {
             this.superchunk$x = x;
             this.superchunk$z = z;
+            this.superchunk$directWriteGen = writeGen;
             this.superchunk$epoch++;
         }
         int idx = y - this.superchunk$minBuild;

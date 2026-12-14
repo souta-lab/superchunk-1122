@@ -104,6 +104,9 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
      *   BlockStateContainer, ExtendedBlockStorage, or other threading mixins).
      * - UTChunkGenLimitMixin modifies PlayerChunkMap.tick budget constant, overlapping only
      *   MixinPlayerChunkMapFullSpeed (NOT predictiveGen, latency metrics, or clientlink).
+     * - UTSeaLevelBiomeMixin hooks Biome.generateBiomeTerrain (func_180628_b) and
+     *   UTFlatBedrockMixin hooks ChunkPrimer.setBlockState (func_177855_a), overlapping
+     *   MixinSurfaceGradientRandom and MixinSurfaceSystemFast (q-superchunk-port-0297).
      */
     private static final Set<String> UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS = Collections.unmodifiableSet(
             new HashSet<>(Arrays.asList(
@@ -111,7 +114,9 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
                     "dev.superchunk.mixin.chunkio.AnvilChunkLoaderReadMixin",
                     "dev.superchunk.mixin.chunkio.AnvilChunkLoaderWriteMixin",
                     "dev.superchunk.mixin.threading.AnvilChunkLoaderAsyncCatcherMixin",
-                    "dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed"
+                    "dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed",
+                    "dev.superchunk.mixin.worldgen.MixinSurfaceGradientRandom",
+                    "dev.superchunk.mixin.worldgen.MixinSurfaceSystemFast"
             ))
     );
 
@@ -179,7 +184,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         }
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
-            LOGGER.info("Detected UniversalTweaks; standing down only overlapping AnvilChunkLoader and PlayerChunkMapFullSpeed mixins ({} total).", UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS.size());
+            LOGGER.info("Detected UniversalTweaks; standing down only overlapping AnvilChunkLoader, PlayerChunkMapFullSpeed, and surface fast-path mixins ({} total).", UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS.size());
         }
         // OpenTerrainGenerator (modid "openterraingenerator", PG85/Team OTG and
         // its 1.12.2 forks, which keep the com.pg85.otg package). Probe several
@@ -354,6 +359,17 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         if (this.hasLoliASM && LOLIASM_OVERLAPPING_MIXINS.contains(mixinClassName)) {
             return false;
         }
+        if (shouldStandDownSurfaceFast(this.hasUniversalTweaks, this.hasCubicChunks, this.hasOpenTerrainGenerator)
+                && (mixinClassName.equals("dev.superchunk.mixin.worldgen.MixinSurfaceGradientRandom")
+                || mixinClassName.equals("dev.superchunk.mixin.worldgen.MixinSurfaceSystemFast"))) {
+            // q-superchunk-port-0297: UniversalTweaks-1.12.2-1.21.0 ships
+            // UTSeaLevelBiomeMixin (Biome.generateBiomeTerrain / func_180628_b)
+            // and UTFlatBedrockMixin (ChunkPrimer.setBlockState / func_177855_a),
+            // and CubicChunks / OpenTerrainGenerator replace the worldgen surface pass.
+            // Both surface fast paths replace generateBiomeTerrain and write
+            // ChunkPrimer.data directly, so compat first: stand down.
+            return false;
+        }
         if (this.hasOpenTerrainGenerator && (mixinClassName.contains(".mixin.worldgen.")
                 || mixinClassName.contains(".worldgen.details."))) {
             return false;
@@ -405,6 +421,21 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
      */
     static boolean shouldStandDownChunkFastBuilder(boolean hasPulsar, boolean hasRivalLightingEngine) {
         return hasRivalLightingEngine;
+    }
+
+    /**
+     * Surface fast-path stand-down contract (q-superchunk-port-0297):
+     * {@code MixinSurfaceGradientRandom} and {@code MixinSurfaceSystemFast}
+     * stand down when UniversalTweaks ({@code UTSeaLevelBiomeMixin} on
+     * {@code Biome.generateBiomeTerrain} / {@code UTFlatBedrockMixin} on
+     * {@code ChunkPrimer.setBlockState}), CubicChunks, or OpenTerrainGenerator
+     * is present. VintageFix, LoliASM, StellarCore, Pulsar, and Alfheim have
+     * no surface-pass target overlap (verified against co-load jars).
+     */
+    public static boolean shouldStandDownSurfaceFast(boolean hasUniversalTweaks,
+                                                     boolean hasCubicChunks,
+                                                     boolean hasOpenTerrainGenerator) {
+        return hasUniversalTweaks || hasCubicChunks || hasOpenTerrainGenerator;
     }
 
     /** dist.* config gate read: any trouble applying the mixin is worse than a no-op hook. */
