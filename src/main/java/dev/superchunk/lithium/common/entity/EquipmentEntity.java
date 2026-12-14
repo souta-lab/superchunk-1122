@@ -4,7 +4,7 @@ import dev.superchunk.lithium.common.util.change_tracking.ChangeSubscriber;
 import net.minecraft.item.ItemStack;
 
 public interface EquipmentEntity {
-    void lithium$onEquipmentReplaced(ItemStack oldStack, ItemStack newStack);
+    default void lithium$onEquipmentReplaced(ItemStack oldStack, ItemStack newStack) {}
 
     interface EquipmentTrackingEntity {
         void lithium$onEquipmentChanged();

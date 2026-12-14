@@ -29,7 +29,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
+import net.minecraft.util.math.ChunkPos;
+import org.spongepowered.asm.mixin.Unique;
+
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -140,16 +144,83 @@ public abstract class ChunkProviderServerMixin {
      * field access — gets per-call atomicity. When the flag is off the map
      * stays the exact vanilla instance and behaviour is unchanged.
      */
+    @Unique
+    private final long[] superchunk$chunkCacheKeys = new long[] {
+            Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE, Long.MIN_VALUE
+    };
+
+    @Unique
+    private final Chunk[] superchunk$chunkCacheVals = new Chunk[4];
+
+    @Unique
+    private Thread superchunk$serverThread;
+
+    @Unique
+    private void superchunk$invalidateChunkCache() {
+        Arrays.fill(this.superchunk$chunkCacheKeys, Long.MIN_VALUE);
+        Arrays.fill(this.superchunk$chunkCacheVals, null);
+    }
+
     @Inject(method = "<init>", at = @At("RETURN"))
     private void superchunk$synchronizeLoadedChunks(WorldServer worldIn, IChunkLoader chunkLoaderIn,
                                                      IChunkGenerator chunkGeneratorIn, CallbackInfo ci) {
+        this.superchunk$serverThread = Thread.currentThread();
         if (SuperChunkMod.config().populateParallel()) {
             this.loadedChunks = Long2ObjectMaps.synchronize(new Long2ObjectOpenHashMap<Chunk>(this.loadedChunks));
         }
     }
 
+    @Inject(method = "getLoadedChunk", at = @At("HEAD"), cancellable = true)
+    private void superchunk$getLoadedChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        if (Thread.currentThread() == this.superchunk$serverThread) {
+            long key = ChunkPos.asLong(x, z);
+            int slot = ((int) (key ^ (key >>> 32))) & 3;
+            if (this.superchunk$chunkCacheKeys[slot] == key) {
+                Chunk cached = this.superchunk$chunkCacheVals[slot];
+                if (cached != null && cached.isLoaded()) {
+                    cir.setReturnValue(cached);
+                }
+            }
+        }
+    }
+
+    @Inject(method = "getLoadedChunk", at = @At("RETURN"))
+    private void superchunk$getLoadedChunkReturn(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        Chunk result = cir.getReturnValue();
+        if (result != null && Thread.currentThread() == this.superchunk$serverThread) {
+            long key = ChunkPos.asLong(x, z);
+            int slot = ((int) (key ^ (key >>> 32))) & 3;
+            this.superchunk$chunkCacheKeys[slot] = key;
+            this.superchunk$chunkCacheVals[slot] = result;
+        }
+    }
+
+    @Inject(method = "chunkExists", at = @At("HEAD"), cancellable = true)
+    private void superchunk$chunkExistsHead(int x, int z, CallbackInfoReturnable<Boolean> cir) {
+        if (Thread.currentThread() == this.superchunk$serverThread) {
+            long key = ChunkPos.asLong(x, z);
+            int slot = ((int) (key ^ (key >>> 32))) & 3;
+            if (this.superchunk$chunkCacheKeys[slot] == key) {
+                Chunk cached = this.superchunk$chunkCacheVals[slot];
+                if (cached != null && cached.isLoaded()) {
+                    cir.setReturnValue(Boolean.TRUE);
+                }
+            }
+        }
+    }
+
+    @Inject(method = "queueUnloadAll", at = @At("HEAD"))
+    private void superchunk$queueUnloadAllHead(CallbackInfo ci) {
+        this.superchunk$invalidateChunkCache();
+    }
+
     @Inject(method = "provideChunk", at = @At("HEAD"), cancellable = true)
     private void superchunk$provideChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
+        Chunk loaded = this.getLoadedChunk(x, z);
+        if (loaded != null) {
+            cir.setReturnValue(loaded);
+            return;
+        }
         if (superchunk$chunkSystemActive()) {
             ChunkSystem system = superchunk$chunkSystem();
             if (system != null) {
@@ -363,6 +434,7 @@ public abstract class ChunkProviderServerMixin {
 
     @Inject(method = "tick", at = @At("HEAD"))
     private void superchunk$chunkSystemTickHead(CallbackInfoReturnable<Boolean> cir) {
+        this.superchunk$invalidateChunkCache();
         ChunkSystem system = superchunk$chunkSystemIfPresent();
         if (system != null) {
             system.onTickStart();
@@ -371,6 +443,7 @@ public abstract class ChunkProviderServerMixin {
 
     @Inject(method = "tick", at = @At("RETURN"))
     private void superchunk$chunkSystemTickReturn(CallbackInfoReturnable<Boolean> cir) {
+        this.superchunk$invalidateChunkCache();
         ChunkSystem system = superchunk$chunkSystemIfPresent();
         if (system != null) {
             system.onTickEnd();

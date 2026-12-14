@@ -1,5 +1,6 @@
 package dev.superchunk.lithium;
 
+import dev.superchunk.lithium.common.block.BlockStateFastCache;
 import net.minecraft.block.Block;
 import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.math.AxisAlignedBB;
@@ -8,28 +9,6 @@ import net.minecraft.world.World;
 
 import java.util.concurrent.ConcurrentHashMap;
 
-/**
- * Lithium {@code shapes} family, re-implemented for 1.12.2
- * (q-superchunk-port-0241). 1.12.2 has no VoxelShape; the equivalent hot
- * surface is {@code Block#addCollisionBoxToList}, which entity movement
- * calls for every block in the swept volume, and whose vanilla body is:
- * take {@code getCollisionBoundingBox(state, world, pos)} (by default the
- * state's bounding box offset by {@code pos}) and add it when it
- * intersects the query box.
- *
- * <p>For blocks that do not override either position-aware entry point
- * ({@code addCollisionBoxToList} or {@code getCollisionBoundingBox} —
- * checked reflectively, the same eligibility discipline as
- * {@link StateFlagCache}), the collision box is a pure function of the
- * block state plus {@code pos}, so the un-offset ("local") box is cached
- * per state id and the per-call work becomes one array read, one offset
- * and one intersection test. Blocks that override either entry point are
- * never cached and always take the vanilla path, so position- or
- * world-dependent collision semantics are never frozen — the
- * feature-level stand-down: whoever owns the semantics keeps them.
- *
- * <p>Original implementation written for this port.
- */
 public final class CollisionShapeCache {
 
     private CollisionShapeCache() {
@@ -41,16 +20,11 @@ public final class CollisionShapeCache {
     private static volatile double[] BOXES = new double[4096 * 6];
     private static final ConcurrentHashMap<Class<?>, Boolean> ELIGIBILITY = new ConcurrentHashMap<>();
 
-    /**
-     * Serves the collision-box addition from the cache.
-     *
-     * @return true when the call was fully served (hit, including the
-     * no-box case) and vanilla must not run; false on a miss, in which
-     * case the caller lets vanilla run — the mixin stores the result
-     * afterwards via {@link #store}.
-     */
     public static boolean serve(IBlockState state, BlockPos pos, AxisAlignedBB entityBox,
                                 java.util.List<AxisAlignedBB> collidingBoxes) {
+        if (state instanceof BlockStateFastCache) {
+            return ((BlockStateFastCache) state).superchunk$serveCollision(pos, entityBox, collidingBoxes) > 0;
+        }
         int id = Block.getStateId(state);
         byte[] kind = KIND;
         if (id >= kind.length) {
@@ -65,20 +39,41 @@ public final class CollisionShapeCache {
         }
         double[] boxes = BOXES;
         int o = id * 6;
-        AxisAlignedBB box = new AxisAlignedBB(
-                boxes[o] + pos.getX(), boxes[o + 1] + pos.getY(), boxes[o + 2] + pos.getZ(),
-                boxes[o + 3] + pos.getX(), boxes[o + 4] + pos.getY(), boxes[o + 5] + pos.getZ());
-        if (entityBox.intersects(box)) {
-            collidingBoxes.add(box);
+        int px = pos.getX();
+        int py = pos.getY();
+        int pz = pos.getZ();
+        double minX = boxes[o] + px;
+        double minY = boxes[o + 1] + py;
+        double minZ = boxes[o + 2] + pz;
+        double maxX = boxes[o + 3] + px;
+        double maxY = boxes[o + 4] + py;
+        double maxZ = boxes[o + 5] + pz;
+        if (entityBox.intersects(minX, minY, minZ, maxX, maxY, maxZ)) {
+            collidingBoxes.add(new AxisAlignedBB(minX, minY, minZ, maxX, maxY, maxZ));
         }
         return true;
     }
 
-    /**
-     * Records the collision box vanilla produced for this state, as the
-     * local (un-offset) box. No-op for ineligible blocks.
-     */
     public static void store(IBlockState state, World world, BlockPos pos) {
+        if (state instanceof BlockStateFastCache) {
+            BlockStateFastCache fast = (BlockStateFastCache) state;
+            if (fast.superchunk$getCollisionKind() != 0) {
+                return;
+            }
+            if (!isCacheable(state.getBlock())) {
+                fast.superchunk$setCollisionIneligible();
+                return;
+            }
+            AxisAlignedBB box = state.getCollisionBoundingBox(world, pos);
+            if (box == Block.NULL_AABB || box == null) {
+                fast.superchunk$setCollisionNone();
+                return;
+            }
+            fast.superchunk$setCollisionBox(
+                    box.minX - pos.getX(), box.minY - pos.getY(), box.minZ - pos.getZ(),
+                    box.maxX - pos.getX(), box.maxY - pos.getY(), box.maxZ - pos.getZ());
+            return;
+        }
         if (!isCacheable(state.getBlock())) {
             return;
         }
@@ -116,7 +111,6 @@ public final class CollisionShapeCache {
         BOXES = biggerBoxes;
     }
 
-    /** True when neither collision entry point is overridden by the block class. */
     public static boolean isCacheable(Block block) {
         return ELIGIBILITY.computeIfAbsent(block.getClass(), CollisionShapeCache::computeEligibility);
     }
@@ -129,7 +123,6 @@ public final class CollisionShapeCache {
                 IBlockState.class, net.minecraft.world.IBlockAccess.class, BlockPos.class);
     }
 
-    /** Test hook: drops all cached values and eligibility verdicts. */
     static void clearForTests() {
         KIND = new byte[4096];
         BOXES = new double[4096 * 6];

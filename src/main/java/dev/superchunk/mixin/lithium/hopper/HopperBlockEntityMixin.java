@@ -137,6 +137,39 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
 
     private boolean shouldCheckSleep;
 
+    // 1.12.2 Forge: TileEntityHopper#pullItems invokes VanillaInventoryCodeHooks.extractHook(hopper)
+    // before getSourceInventory(hopper). When the block above is empty or a vanilla/Lithium inventory,
+    // extractHook scans all slots via InvWrapper and returns Boolean.FALSE, completely bypassing
+    // Lithium's extract cache and preventing checkSleepingConditions() from ever seeing an
+    // extractionMode. Skip extractHook for empty/LithiumInventory above; keep it for modded IItemHandler.
+    @Redirect(
+        method = "pullItems",
+        at = @At(
+            value = "INVOKE",
+            target = "Lnet/minecraftforge/items/VanillaInventoryCodeHooks;extractHook(Lnet/minecraft/tileentity/IHopper;)Ljava/lang/Boolean;",
+            remap = false
+        ),
+        require = 0
+    )
+    private static Boolean superchunk$skipExtractHookForLithium(net.minecraft.tileentity.IHopper hopper) {
+        if (!(hopper instanceof HopperBlockEntityMixin)) {
+            return net.minecraftforge.items.VanillaInventoryCodeHooks.extractHook(hopper);
+        }
+        HopperBlockEntityMixin h = (HopperBlockEntityMixin) hopper;
+        if (h.extractionMode != HopperCachingState.BlockInventory.UNKNOWN) {
+            return null;
+        }
+        World world = hopper.getWorld();
+        if (world != null) {
+            BlockPos up = new BlockPos(hopper.getXPos(), hopper.getYPos(), hopper.getZPos()).up();
+            TileEntity te = world.getTileEntity(up);
+            if (te == null || te instanceof LithiumInventory) {
+                return null;
+            }
+        }
+        return net.minecraftforge.items.VanillaInventoryCodeHooks.extractHook(hopper);
+    }
+
     // ---- extract inventory resolution (upstream @Redirect of getSourceContainer in suckInItems) ----
     @Redirect(method = "pullItems", at = @At(value = "INVOKE", target = "Lnet/minecraft/tileentity/TileEntityHopper;getSourceInventory(Lnet/minecraft/tileentity/IHopper;)Lnet/minecraft/inventory/IInventory;"), require = 0)
     private static IInventory superchunk$getExtractInventory(net.minecraft.tileentity.IHopper hopper) {
