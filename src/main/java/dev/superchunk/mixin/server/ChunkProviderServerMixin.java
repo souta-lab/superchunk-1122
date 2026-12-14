@@ -165,6 +165,16 @@ public abstract class ChunkProviderServerMixin {
         if (!superchunk$prefetchActive()) {
             return;
         }
+        // Blocker #6 (q-0293, integrated by q-superchunk-port-0300 from
+        // 31e6f21): provideChunk re-entered while this thread already holds
+        // genLock (a PopulatePool worker inside superchunk$runPopulate ->
+        // chunk.populate -> decoration neighbour access). Captured BEFORE
+        // this call's own lock() so holdCount reflects only outer holds.
+        // A reentrant call must never submit+join populate work: the joined
+        // task needs genLock, which this thread still holds after its own
+        // HEAD unlock (holdCount stays >= 1). Reentrant calls run populate
+        // synchronously on this thread, exactly like vanilla.
+        boolean reentrantProvide = superchunk$genLock().getHoldCount() > 0;
         long waitStart = SuperChunkDiag.ENABLED ? System.nanoTime() : 0L;
         superchunk$genLock().lock();
         OverworldGpuTerrain.setGenLockHeld(true);
@@ -206,7 +216,8 @@ public abstract class ChunkProviderServerMixin {
             // below, after genLock is released (the worker needs genLock).
             // isPopulated() is the isTerrainPopulated-equivalent guard; the
             // pool's per-key dedup covers the in-flight window beyond it.
-            boolean populateSubmitted = SuperChunkMod.config().populateParallel()
+            boolean populateSubmitted = !reentrantProvide
+                    && SuperChunkMod.config().populateParallel()
                     && !chunk.isPopulated();
             try {
                 this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
