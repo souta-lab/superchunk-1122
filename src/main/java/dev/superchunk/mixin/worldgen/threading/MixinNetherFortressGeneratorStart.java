@@ -5,7 +5,6 @@
 package dev.superchunk.mixin.worldgen.threading;
 
 import dev.superchunk.worldgen.threading.XPieceDataExtension;
-import dev.superchunk.worldgen.threading.asm.MakeVolatile;
 import net.minecraft.world.gen.structure.StructureNetherBridgePieces;
 import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
@@ -20,10 +19,10 @@ import java.util.Collections;
 import java.util.List;
 
 // 1.21 StartPiece.availableBridgePieces/availableCastlePieces -> 1.12.2
-// Start.primaryWeights/secondaryWeights (PieceWeight[] in 1.21 lists -> arrays in
-// 1.12.2 MCP: see field list primaryWeights/secondaryWeights; if they are arrays,
-// Collections.synchronizedList does not apply - verify types at integration).
-// 1.21 previousPiece -> 1.12.2 lastPlaced.
+// Start.primaryWeights/secondaryWeights.
+// 1.21 previousPiece -> 1.12.2 lastPlaced (field_74970_a, package-private type
+// PieceWeight; marked ACC_VOLATILE directly by ASMTransformerMakeVolatile in
+// postApply to avoid an Object @Shadow descriptor mismatch).
 @Mixin(StructureNetherBridgePieces.Start.class)
 public class MixinNetherFortressGeneratorStart {
 
@@ -32,12 +31,6 @@ public class MixinNetherFortressGeneratorStart {
     // descriptor (Ljava/util/List;) matches vanilla exactly (census 2026-12-13).
     @Shadow public List primaryWeights;
     @Shadow public List secondaryWeights;
-
-    // Vanilla type is StructureNetherBridgePieces.PieceWeight (package-private,
-    // cannot be named from this package). Object erasure is a known residual:
-    // the descriptor does not match vanilla; see census RESULT (pop243sign).
-    @MakeVolatile
-    @Shadow public Object lastPlaced;
 
     @Redirect(method = "<init>(Ljava/util/Random;II)V", at = @At(value = "FIELD", target = "Lnet/minecraft/world/gen/structure/StructureNetherBridgePieces$PieceWeight;placeCount:I", opcode = Opcodes.PUTFIELD), require = 0)
     private void superchunk$redirectSetPieceDataGeneratedCount(@Coerce Object pieceData, int value) {
@@ -50,7 +43,12 @@ public class MixinNetherFortressGeneratorStart {
 
     @Inject(method = "<init>*", at = @At("RETURN"))
     private void superchunk$onInit(CallbackInfo info) {
-        this.primaryWeights = Collections.synchronizedList(this.primaryWeights);
-        this.secondaryWeights = Collections.synchronizedList(this.secondaryWeights);
+        // Start() no-arg constructor (NBT deserialization) leaves both lists null.
+        if (this.primaryWeights != null) {
+            this.primaryWeights = Collections.synchronizedList(this.primaryWeights);
+        }
+        if (this.secondaryWeights != null) {
+            this.secondaryWeights = Collections.synchronizedList(this.secondaryWeights);
+        }
     }
 }

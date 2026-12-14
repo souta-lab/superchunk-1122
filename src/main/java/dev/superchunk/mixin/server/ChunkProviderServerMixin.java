@@ -5,7 +5,9 @@ import dev.superchunk.SuperChunkMod;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.scheduler.PopulatePool;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
+import dev.superchunk.worldgen.DecorationBiomes;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import net.minecraft.world.WorldServer;
@@ -18,9 +20,11 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import net.minecraft.world.gen.IChunkGenerator;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.ArrayList;
@@ -87,9 +91,6 @@ public abstract class ChunkProviderServerMixin {
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ChunkProviderServer, TerrainPrefetchPool<Chunk>> SUPERCHUNK_POOLS =
             Collections.synchronizedMap(new WeakHashMap<>());
-    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
-    private static final Map<ChunkProviderServer, PopulatePool> SUPERCHUNK_POPULATE_POOLS =
-            Collections.synchronizedMap(new WeakHashMap<>());
     // provideChunk genLock wait/hold stamps (q-0073 diag), HEAD -> RETURN.
     private static final ThreadLocal<long[]> SUPERCHUNK_PROVIDE_STAMPS = new ThreadLocal<>();
 
@@ -101,6 +102,7 @@ public abstract class ChunkProviderServerMixin {
     @Final
     public IChunkLoader chunkLoader;
 
+    @Mutable
     @Shadow
     @Final
     public Long2ObjectMap<Chunk> loadedChunks;
@@ -111,6 +113,21 @@ public abstract class ChunkProviderServerMixin {
 
     @Shadow
     public abstract Chunk getLoadedChunk(int x, int z);
+
+    @Inject(method = "<init>", at = @At("RETURN"))
+    private void superchunk$wrapLoadedChunksForPopulateParallel(CallbackInfo ci) {
+        // audit §6 #1: when populateParallel is enabled, PopulatePool workers
+        // read loadedChunks via Chunk.populate -> getLoadedChunk while the
+        // server thread can concurrently mutate/read loadedChunks in tick()
+        // and provideChunk(). Wrapping loadedChunks with fastutil's
+        // synchronized view closes the race across vanilla, Forge ChunkIO,
+        // and mixin callers with zero overhead when populateParallel is off.
+        if (SuperChunkMod.config().populateParallel()
+                && this.loadedChunks != null
+                && !(this.loadedChunks instanceof Long2ObjectMaps.SynchronizedMap)) {
+            this.loadedChunks = Long2ObjectMaps.synchronize(this.loadedChunks);
+        }
+    }
 
     @Inject(method = "provideChunk", at = @At("HEAD"), cancellable = true)
     private void superchunk$provideChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
@@ -160,6 +177,7 @@ public abstract class ChunkProviderServerMixin {
             // pool's per-key dedup covers the in-flight window beyond it.
             boolean populateSubmitted = SuperChunkMod.config().populateParallel()
                     && !chunk.isPopulated();
+            DecorationBiomes.Frame savedFrame = DecorationBiomes.current();
             try {
                 this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
                 chunk.onLoad();
@@ -169,6 +187,7 @@ public abstract class ChunkProviderServerMixin {
                     chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
                 }
             } finally {
+                DecorationBiomes.restore(savedFrame);
                 SUPERCHUNK_PROVIDE_STAMPS.remove();
                 OverworldGpuTerrain.setGenLockHeld(false);
                 superchunk$genLock().unlock();
@@ -399,26 +418,16 @@ public abstract class ChunkProviderServerMixin {
         }
     }
 
-    // ---- Parallel populate (q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.) ----
+    // ---- Parallel populate (q-0243 / q-0267) ----
 
     private PopulatePool superchunk$populatePool() {
-        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
-        synchronized (SUPERCHUNK_POPULATE_POOLS) {
-            PopulatePool pool = SUPERCHUNK_POPULATE_POOLS.get(self);
-            if (pool == null) {
-                pool = new PopulatePool(SuperChunkMod.config().populateThreads());
-                SUPERCHUNK_POPULATE_POOLS.put(self, pool);
-            }
-            return pool;
-        }
+        return PopulatePool.getOrCreate((ChunkProviderServer) (Object) this,
+                SuperChunkMod.config().populateThreads());
     }
 
     /** Existing pool or null — peeking must not create threads on the RETURN path when nothing was ever submitted. */
     private PopulatePool superchunk$populatePoolIfPresent() {
-        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
-        synchronized (SUPERCHUNK_POPULATE_POOLS) {
-            return SUPERCHUNK_POPULATE_POOLS.get(self);
-        }
+        return PopulatePool.getIfPresent((ChunkProviderServer) (Object) this);
     }
 
     /**
@@ -441,21 +450,28 @@ public abstract class ChunkProviderServerMixin {
         ReentrantLock lock = superchunk$genLock();
         lock.lock();
         OverworldGpuTerrain.setGenLockHeld(true);
+        DecorationBiomes.Frame savedFrame = DecorationBiomes.current();
         try {
             if (!chunk.isPopulated()) {
                 chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
             }
         } catch (RuntimeException | Error e) {
-            // pop254 §6 #2: a failed populate must not leave a permanently
-            // undecorated chunk in loadedChunks (later provideChunk calls
-            // would return it as-is with no retry). Evict only if the map
-            // still points at this exact chunk object, then propagate.
+            // pop254 §6 #2 + #1: a failed populate must not leave a permanently
+            // undecorated chunk in loadedChunks. Synchronize on loadedChunks
+            // (the same monitor used by Long2ObjectMaps.synchronize) so the
+            // check-and-evict is atomic with concurrent map operations.
             long key = TerrainPrefetchPool.key(chunk.x, chunk.z);
-            if (this.loadedChunks.get(key) == chunk) {
-                this.loadedChunks.remove(key);
+            synchronized (this.loadedChunks) {
+                if (this.loadedChunks.get(key) == chunk) {
+                    this.loadedChunks.remove(key);
+                }
             }
             throw e;
         } finally {
+            // audit §6 #4: unwind any DecorationBiomes frame leaked by an
+            // exception inside ChunkGeneratorOverworld.populate so the pooled
+            // worker thread never carries a stale frame into the next task.
+            DecorationBiomes.restore(savedFrame);
             OverworldGpuTerrain.setGenLockHeld(false);
             lock.unlock();
         }

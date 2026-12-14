@@ -4,6 +4,7 @@ import dev.superchunk.config.SuperChunkConfig;
 import dev.superchunk.gpu.NetherEndGpuTerrain;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
+import dev.superchunk.scheduler.PopulatePool;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.world.WorldEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -82,12 +83,16 @@ public final class SuperChunkMod {
 
     @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
+        if (event.getWorld() != null) {
+            PopulatePool.closeFor(event.getWorld().getChunkProvider());
+        }
         OverworldGpuTerrain.unload(event.getWorld());
         NetherEndGpuTerrain.unload(event.getWorld());
     }
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
+        PopulatePool.closeAll();
         OverworldGpuTerrain.shutdown();
         NetherEndGpuTerrain.shutdown();
         VkComputeBackend.shutdown();

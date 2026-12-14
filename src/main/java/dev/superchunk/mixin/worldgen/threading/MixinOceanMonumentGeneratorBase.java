@@ -4,22 +4,20 @@
  */
 package dev.superchunk.mixin.worldgen.threading;
 
-import dev.superchunk.worldgen.threading.asm.MakeVolatile;
 import net.minecraft.world.gen.structure.StructureOceanMonumentPieces;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 
+/**
+ * Marker mixin targeting {@link StructureOceanMonumentPieces.MonumentBuilding}
+ * so {@code SuperChunkMixinPlugin.postApply} triggers
+ * {@code ASMTransformerMakeVolatile} on this class.
+ *
+ * <p>{@code sourceRoom} ({@code field_175845_o}) and {@code coreRoom}
+ * ({@code field_175844_p}) have package-private type {@code RoomDefinition} in
+ * 1.12.2 and cannot be declared as {@code @Shadow} from this package without a
+ * descriptor mismatch; {@code ASMTransformerMakeVolatile} marks them
+ * {@code ACC_VOLATILE} directly by field name in {@code postApply}.
+ */
 @Mixin(StructureOceanMonumentPieces.MonumentBuilding.class)
 public class MixinOceanMonumentGeneratorBase {
-
-    // Vanilla type is StructureOceanMonumentPieces.RoomDefinition, which is
-    // package-private in 1.12.2 and cannot be named from this package. Object
-    // erasure is a known residual: the descriptor does not match vanilla; see
-    // census RESULT (pop243sign).
-    @MakeVolatile
-    @Shadow private Object sourceRoom;
-
-    @MakeVolatile
-    @Shadow private Object coreRoom;
-
 }

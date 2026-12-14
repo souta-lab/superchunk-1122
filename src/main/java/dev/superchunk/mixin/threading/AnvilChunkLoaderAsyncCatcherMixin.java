@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Async catcher for entity loading through chunk storage (C2ME
@@ -51,7 +52,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class AnvilChunkLoaderAsyncCatcherMixin {
 
     @Inject(method = "loadChunk", at = @At("HEAD"))
-    private void superchunk$preventAsyncEntityLoad(World worldIn, int x, int z, CallbackInfo ci) {
+    private void superchunk$preventAsyncEntityLoad(World worldIn, int x, int z, CallbackInfoReturnable<Chunk> cir) {
         AsyncCatcher.requireOnServerThread(worldIn, "AnvilChunkLoader#loadChunk");
     }
 

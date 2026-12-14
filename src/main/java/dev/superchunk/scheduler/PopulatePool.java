@@ -6,7 +6,10 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
@@ -65,6 +68,57 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class PopulatePool implements AutoCloseable {
 
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Populate");
+
+    // Per-provider pool registry (audit §6 #5): kept out of the mixin class so
+    // SuperChunkMod can close pools on WorldEvent.Unload / FMLServerStoppingEvent
+    // without touching a mixin class at runtime.
+    private static final Map<Object, PopulatePool> REGISTRY =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
+    public static PopulatePool getOrCreate(Object owner, int threads) {
+        synchronized (REGISTRY) {
+            PopulatePool pool = REGISTRY.get(owner);
+            if (pool == null || pool.isClosed()) {
+                pool = new PopulatePool(threads);
+                REGISTRY.put(owner, pool);
+            }
+            return pool;
+        }
+    }
+
+    public static PopulatePool getIfPresent(Object owner) {
+        synchronized (REGISTRY) {
+            return REGISTRY.get(owner);
+        }
+    }
+
+    public static void closeFor(Object owner) {
+        if (owner == null) {
+            return;
+        }
+        PopulatePool pool;
+        synchronized (REGISTRY) {
+            pool = REGISTRY.remove(owner);
+        }
+        if (pool != null) {
+            pool.close();
+        }
+    }
+
+    public static void closeAll() {
+        List<PopulatePool> toClose;
+        synchronized (REGISTRY) {
+            toClose = new ArrayList<>(REGISTRY.values());
+            REGISTRY.clear();
+        }
+        for (PopulatePool pool : toClose) {
+            pool.close();
+        }
+    }
+
+    public boolean isClosed() {
+        return closed;
+    }
 
     /** One populate run. Implementations must be safe to call from pool threads. */
     @FunctionalInterface

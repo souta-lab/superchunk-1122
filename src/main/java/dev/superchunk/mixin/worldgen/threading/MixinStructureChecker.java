@@ -9,7 +9,6 @@ import it.unimi.dsi.fastutil.longs.Long2ObjectMaps;
 import net.minecraft.world.gen.structure.MapGenStructure;
 import net.minecraft.world.gen.structure.StructureStart;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -30,7 +29,6 @@ public class MixinStructureChecker {
 
     // Raw type: the 1.12.2 key/value types (chunk-pos key) are verified at integration;
     // only the synchronization mechanism is transcribed here.
-    @Mutable
     @Shadow protected Long2ObjectMap<StructureStart> structureMap;
 
     @Inject(method = "<init>*", at = @At("RETURN"))

@@ -119,6 +119,20 @@ public final class DecorationBiomes {
     }
 
     /**
+     * Restores the thread-local frame pointer to {@code saved} (or clears it when null).
+     * Used from {@code finally} blocks around {@code Chunk.populate} so an exception inside
+     * {@code ChunkGeneratorOverworld.populate} cannot leak a stale frame onto a pooled
+     * worker thread (audit §6 #4).
+     */
+    public static void restore(Frame saved) {
+        if (saved != null) {
+            CURRENT.set(saved);
+        } else {
+            CURRENT.remove();
+        }
+    }
+
+    /**
      * The anchor lookup of the current frame: {@code pos} must be the vanilla anchor position
      * ((chunkX*16+16, 0, chunkZ*16+16)). The first call in a frame goes through the original
      * {@code world.getBiome(pos)} and caches the result; later calls reuse it. Returns null

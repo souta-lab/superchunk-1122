@@ -19,6 +19,6 @@ public class MixinOceanMonumentGeneratorPieceSetting {
     @Shadow boolean isSource;
 
     @MakeVolatile
-    @Shadow private int scanIndex;
+    @Shadow int scanIndex;
 
 }

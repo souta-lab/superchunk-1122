@@ -42,46 +42,46 @@ import java.util.Random;
 public abstract class BiomeDecoratorDecorationStepCacheMixin {
 
     @Shadow
-    protected boolean decorating;
+    public boolean decorating;
 
     @Shadow
-    protected BlockPos chunkPos;
+    public BlockPos chunkPos;
 
     @Shadow
-    protected ChunkGeneratorSettings chunkProviderSettings;
+    public ChunkGeneratorSettings chunkProviderSettings;
 
     @Shadow
-    protected WorldGenerator dirtGen;
+    public WorldGenerator dirtGen;
 
     @Shadow
-    protected WorldGenerator gravelOreGen;
+    public WorldGenerator gravelOreGen;
 
     @Shadow
-    protected WorldGenerator graniteGen;
+    public WorldGenerator graniteGen;
 
     @Shadow
-    protected WorldGenerator dioriteGen;
+    public WorldGenerator dioriteGen;
 
     @Shadow
-    protected WorldGenerator andesiteGen;
+    public WorldGenerator andesiteGen;
 
     @Shadow
-    protected WorldGenerator coalGen;
+    public WorldGenerator coalGen;
 
     @Shadow
-    protected WorldGenerator ironGen;
+    public WorldGenerator ironGen;
 
     @Shadow
-    protected WorldGenerator goldGen;
+    public WorldGenerator goldGen;
 
     @Shadow
-    protected WorldGenerator redstoneGen;
+    public WorldGenerator redstoneGen;
 
     @Shadow
-    protected WorldGenerator diamondGen;
+    public WorldGenerator diamondGen;
 
     @Shadow
-    protected WorldGenerator lapisGen;
+    public WorldGenerator lapisGen;
 
     @Shadow
     protected abstract void genDecorations(Biome biomeIn, World worldIn, Random random);
