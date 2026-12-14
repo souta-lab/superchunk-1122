@@ -13,6 +13,9 @@ import java.io.FileInputStream;
 import java.io.InputStream;
 import java.util.List;
 import java.util.Properties;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
 
 /**
@@ -94,6 +97,34 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
 
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Mixin");
 
+    /**
+     * Exact mixins that overlap with UniversalTweaks (audited against UniversalTweaks 1.21.0):
+     * - UTChunkSavingMixin hooks AnvilChunkLoader (writeNextIO / addChunkToPending / isChunkGeneratedAt),
+     *   overlapping only our AnvilChunkLoader async-IO & async-catcher mixins (NOT RegionFile,
+     *   BlockStateContainer, ExtendedBlockStorage, or other threading mixins).
+     * - UTChunkGenLimitMixin modifies PlayerChunkMap.tick budget constant, overlapping only
+     *   MixinPlayerChunkMapFullSpeed (NOT predictiveGen, latency metrics, or clientlink).
+     */
+    private static final Set<String> UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "dev.superchunk.mixin.chunkio.AnvilChunkLoaderMixin",
+                    "dev.superchunk.mixin.chunkio.AnvilChunkLoaderReadMixin",
+                    "dev.superchunk.mixin.chunkio.AnvilChunkLoaderWriteMixin",
+                    "dev.superchunk.mixin.threading.AnvilChunkLoaderAsyncCatcherMixin",
+                    "dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed"
+            ))
+    );
+
+    /**
+     * Exact mixins that overlap with LoliASM (audited against LoliASM 5.32 refmap + bytecode):
+     * LoliASM's mixins target client rendering, crash hardening, Forge/MC bugfixes, and
+     * ItemStack capability/strip fields (not count tracking, hopper, block-entity ticking,
+     * collisions, or worldgen). No SuperChunk mixin currently overlaps LoliASM's method targets;
+     * any future overlapping mixin should be added here individually rather than disabling whole clusters.
+     */
+    private static final Set<String> LOLIASM_OVERLAPPING_MIXINS = Collections.emptySet();
+
+
     private boolean hasCubicChunks;
     private boolean hasPulsar;
     private boolean hasRivalLightingEngine;
@@ -144,11 +175,11 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // down on this signal today.
         this.hasLoliASM = isClassPresent("zone.rong.loliasm.core.LoliMixinPlugin");
         if (this.hasLoliASM) {
-            LOGGER.info("Detected LoliASM; standing down SuperChunk lithium shapes mixin (q-superchunk-port-0241) and the lithium tick bundle (q-superchunk-port-0245).");
+            LOGGER.info("Detected LoliASM; per-feature stand-down active ({} overlapping mixins disabled; non-overlapping lithium mixins stay enabled).", LOLIASM_OVERLAPPING_MIXINS.size());
         }
         this.hasUniversalTweaks = isClassPresent("mod.acgaming.universaltweaks.UniversalTweaks");
         if (this.hasUniversalTweaks) {
-            LOGGER.info("Detected UniversalTweaks; standing down SuperChunk chunkio mixins (writeNextIO conflict).");
+            LOGGER.info("Detected UniversalTweaks; standing down only overlapping AnvilChunkLoader and PlayerChunkMapFullSpeed mixins ({} total).", UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS.size());
         }
         // OpenTerrainGenerator (modid "openterraingenerator", PG85/Team OTG and
         // its 1.12.2 forks, which keep the com.pg85.otg package). Probe several
@@ -277,7 +308,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // (chunk send/save tweaks) stands the whole dist group down, CubicChunks above
         // does the same via its chunk-storage rule. Config reads never throw out of the
         // gate (Throwable -> apply; the hooks self-disable on their static-final flags).
-        if (this.hasUniversalTweaks && mixinClassName.contains(".mixin.dist.")) {
+        if (this.hasUniversalTweaks && UNIVERSAL_TWEAKS_OVERLAPPING_MIXINS.contains(mixinClassName)) {
             return false;
         }
         if (mixinClassName.equals("dev.superchunk.mixin.dist.MixinPlayerChunkMapFullSpeed")
@@ -320,44 +351,7 @@ public final class SuperChunkMixinPlugin implements IMixinConfigPlugin {
         // The math/alloc/collections parts are internal wiring inside
         // SuperChunk's own classes with no LoliASM target overlap
         // (q-superchunk-port-0213 census) and are unaffected.
-        if (this.hasLoliASM
-                && mixinClassName.equals("dev.superchunk.mixin.lithium.BlockCollisionShapeMixin")) {
-            return false;
-        }
-        // q-superchunk-port-0245: the Lithium tick bundle (hopper,
-        // block-entity ticking, tick scheduler, entity collisions) is the
-        // densest LoliASM-overlap group in the port (q-superchunk-port-0238
-        // classification: LoliASM itself ships Lithium-derived optimizations
-        // in these domains). The bundle was transcribed on 2026-12-13 as
-        // UNVERIFIED transcriptions; until the per-file overlap map and the
-        // standalone measurements land, the whole group stands down when
-        // LoliASM is present rather than risking double application.
-        if (this.hasLoliASM
-                && (mixinClassName.contains(".mixin.lithium.hopper.")
-                        || mixinClassName.contains(".mixin.lithium.blockentityticking.")
-                        || mixinClassName.contains(".mixin.lithium.tickscheduler.")
-                        || mixinClassName.contains(".mixin.lithium.tracking.")
-                        || mixinClassName.contains(".mixin.lithium.collisions."))) {
-            return false;
-        }
-        // q-superchunk-port-0260: the q-0246 upstream Lithium bundle
-        // (dev.superchunk.lithium.mixin.*, registered by
-        // mixins.superchunk.lithium.json) is the same
-        // Lithium-derived surface as the q-0245 tick bundle above, only
-        // broader (alloc / collections / entity / world categories). It was
-        // transcribed as UNVERIFIED transcriptions; under the
-        // absolute-compat rule the whole bundle stands down when LoliASM is
-        // present, until the per-file overlap map (q-0263 follow-up) lands.
-        if (this.hasLoliASM
-                && mixinClassName.startsWith("dev.superchunk.lithium.mixin.")) {
-            return false;
-        }
-        if (this.hasUniversalTweaks && (mixinClassName.contains(".mixin.chunkio.")
-                || mixinClassName.contains(".mixin.threading."))) {
-            // pop254 §6 #3: the AsyncCatcher mixins live in .mixin.threading.
-            // (incl. AnvilChunkLoaderAsyncCatcherMixin, same target class as
-            // the chunkio stand-down) and previously matched no stand-down
-            // condition at all. Compat wins: stand down.
+        if (this.hasLoliASM && LOLIASM_OVERLAPPING_MIXINS.contains(mixinClassName)) {
             return false;
         }
         if (this.hasOpenTerrainGenerator && (mixinClassName.contains(".mixin.worldgen.")

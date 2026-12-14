@@ -34,8 +34,16 @@ public abstract class MinecraftServerAsyncCatcherMixin {
     @Shadow
     private Thread serverThread;
 
+    @Shadow
+    private boolean serverRunning;
+
     @Inject(method = "saveAllWorlds", at = @At("HEAD"))
     private void superchunk$preventAsyncSaveAllWorlds(boolean silent, CallbackInfo ci) {
+        // Vanilla 1.12.2's JVM shutdown hook ("Server Shutdown Thread") calls
+        // stopServer() -> saveAllWorlds(false) after serverRunning becomes false.
+        if (!this.serverRunning) {
+            return;
+        }
         AsyncCatcher.requireOnServerThread(this.serverThread,
                 "MinecraftServer#saveAllWorlds");
     }

@@ -269,11 +269,11 @@ class LithiumStackListMinecartCrashTest {
         hasLoliASM.setAccessible(true);
         hasLoliASM.setBoolean(plugin, true);
 
-        assertFalse(plugin.shouldApplyMixin("net.minecraft.item.ItemStack",
+        assertTrue(plugin.shouldApplyMixin("net.minecraft.item.ItemStack",
                 "dev.superchunk.lithium.mixin.util.item_component_and_count_tracking.ItemStackMixin"),
-                "ItemStackMixin must stand down when LoliASM is present");
-        assertFalse(plugin.shouldApplyMixin("net.minecraft.inventory.Container",
+                "ItemStackMixin count tracking does not overlap LoliASM and must stay enabled");
+        assertTrue(plugin.shouldApplyMixin("net.minecraft.inventory.Container",
                 "dev.superchunk.mixin.lithium.hopper.AbstractContainerMenuMixin"),
-                "Hopper mixins must keep standing down when LoliASM is present");
+                "Hopper mixins do not overlap LoliASM and must stay enabled under per-feature stand-down");
     }
 }
