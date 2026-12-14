@@ -35,11 +35,19 @@ the Vulkan compute path was confirmed live on real hardware.
   session). The dedup fix has landed (sc-partial2-1213): submissions
   are now held (`PopulatePool.submitHeld`) — a key stays tracked after
   its task completes until the chunk reports populated or is replaced,
-  so neighbour re-scans no longer re-execute no-op populate runs — and
-  the default is now **on**. Set `worldgen.populateParallel=false` to
-  restore the sequential path.
+  so neighbour re-scans no longer re-execute no-op populate runs.
+  It remains **off by default (opt-in)** pending a 0-tick bit-exactness
+  gate (`q-superchunk-port-0300`); set `worldgen.populateParallel=true`
+  in `config/superchunk.properties` to enable it.
 
 ### Fixed
+- `TickNextTick list out of synch` crash in `WorldServer.tickUpdates`
+  under fast movement and heavy chunk loading (`WorldServerTickSyncMixin`):
+  off-thread `updateBlockTick` / `scheduleBlockUpdate` calls from
+  `ChunkSystem` disk loads (`AnvilChunkLoader#loadChunk__Async`) and
+  parallel `populate` workers are now queued lock-free and drained on
+  the server thread before `tickUpdates` / `getPendingBlockUpdates` /
+  `isUpdateScheduled`.
 - pop254 §6 blockers for parallel populate (2026-12-13):
   - #1 `loadedChunks` race: with `populateParallel` on, the provider
     map is swapped for fastutil's synchronised wrapper at construction.
@@ -104,10 +112,16 @@ the Vulkan compute path was confirmed live on real hardware.
   numbers, not in-game FPS claims.
 
 ### Known limitations
-- `worldgen.populateParallel` is opt-in (see above).
-- Client-side visual verification has not been done; all
-  real-instance verification is on headless dedicated servers (and
-  the PC server instance for Vulkan).
+- `worldgen.populateParallel` is opt-in (`false` by default; set
+  `worldgen.populateParallel=true` in `config/superchunk.properties` to
+  enable).
+- Deep-surface optimization (`SurfaceSystem` / `SurfaceRules` shortcut):
+  not applicable to 1.12.2 (`SurfaceRules` was introduced in 1.18+;
+  1.12.2's `Biome.genTerrainBlocks` surface pass is already memoized
+  via `MixinSurfaceColumnMemo`).
+- Client-side verification: `runClient` + integrated singleplayer world
+  join (`pulsar-0.7.7-beta.jar` co-load) verified under `Xvfb` / Mesa;
+  hardware-GPU visual soak remains recommended before final release.
 - Upstream mod-compat shims (Distant Horizons / Skein / misc) are
   intentionally out of scope for now (2026-12-13 decision); the
   stand-down set above is unaffected.

@@ -20,6 +20,7 @@
     "chunkio.AnvilChunkLoaderReadMixin",
     "chunkio.AnvilChunkLoaderWriteMixin",
     "server.ChunkProviderServerMixin",
+    "server.WorldServerTickSyncMixin",
     "server.EnhancedAutosaveServerMixin",
     "server.EnhancedAutosaveChunkLoaderMixin",
     "server.MidTickServerMixin",
