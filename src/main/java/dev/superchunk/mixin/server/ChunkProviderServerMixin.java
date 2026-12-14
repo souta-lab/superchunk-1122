@@ -134,6 +134,15 @@ public abstract class ChunkProviderServerMixin {
         if (!superchunk$prefetchActive()) {
             return;
         }
+        // Blocker #6 (q-0293): provideChunk re-entered on a PopulatePool
+        // worker while that worker already holds genLock (inside
+        // superchunk$runPopulate -> chunk.populate -> decoration neighbour
+        // access). A reentrant call must never submit+join populate work:
+        // the joined task needs genLock, which this thread still holds
+        // after its own HEAD unlock (holdCount stays >= 1), so worker and
+        // joiner wait on each other forever. Reentrant calls therefore run
+        // populate synchronously on this thread, exactly like vanilla.
+        boolean reentrantProvide = superchunk$genLock().getHoldCount() > 0;
         long waitStart = SuperChunkDiag.ENABLED ? System.nanoTime() : 0L;
         superchunk$genLock().lock();
         OverworldGpuTerrain.setGenLockHeld(true);
@@ -175,7 +184,8 @@ public abstract class ChunkProviderServerMixin {
             // below, after genLock is released (the worker needs genLock).
             // isPopulated() is the isTerrainPopulated-equivalent guard; the
             // pool's per-key dedup covers the in-flight window beyond it.
-            boolean populateSubmitted = SuperChunkMod.config().populateParallel()
+            boolean populateSubmitted = !reentrantProvide
+                    && SuperChunkMod.config().populateParallel()
                     && !chunk.isPopulated();
             DecorationBiomes.Frame savedFrame = DecorationBiomes.current();
             try {
@@ -255,7 +265,16 @@ public abstract class ChunkProviderServerMixin {
         // below, then rethrown — mirroring vanilla, where a synchronous
         // populate failure propagates out of provideChunk.
         Throwable populateFailure = null;
-        if (chunk != null && SuperChunkMod.config().populateParallel()) {
+        // Blocker #6 (q-0293), RETURN side: the finally above released only
+        // this call's own genLock hold. If the current thread still holds
+        // genLock (holdCount > 0), this provideChunk is nested inside an
+        // outer hold — e.g. a PopulatePool worker's runPopulate — and
+        // joinAll here would wait for pool tasks that cannot acquire
+        // genLock until the outer hold ends: the same deadlock as the HEAD
+        // join. Skip join + neighbour pre-submit while nested; the
+        // outermost provideChunk RETURN (holdCount 0) performs them.
+        boolean nestedInGenLock = superchunk$genLock().getHoldCount() > 0;
+        if (chunk != null && !nestedInGenLock && SuperChunkMod.config().populateParallel()) {
             PopulatePool populatePool = superchunk$populatePoolIfPresent();
             if (populatePool != null) {
                 List<Long> neighbourhood = new ArrayList<>(9);
