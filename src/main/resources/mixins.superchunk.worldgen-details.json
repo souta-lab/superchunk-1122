@@ -1,6 +1,6 @@
 {
   "client": [],
-  "compatibilityLevel": "JAVA_8",
+  "compatibilityLevel": "JAVA_21",
   "mixins": [
     "carver.MixinCarverPlainRandom",
     "carver.MixinWorldCarverEllipsoidScratch",

@@ -1,5 +1,6 @@
 package dev.superchunk.notickvd.mixin;
 
+import dev.superchunk.lithium.blockentity.SleepingBlockEntity;
 import dev.superchunk.notickvd.common.NoTickChunkStatus;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.player.EntityPlayer;
@@ -52,6 +53,9 @@ public abstract class MixinWorldStatusGates {
 
     @Redirect(method = "updateEntities", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/ITickable;update()V"), require = 0)
     private void superchunk$gateNoTickTileEntityTick(ITickable tickable) {
+        if (tickable instanceof SleepingBlockEntity && ((SleepingBlockEntity) tickable).lithium$shouldSkipTick()) {
+            return;
+        }
         if (tickable instanceof TileEntity tileEntity) {
             World world = tileEntity.getWorld();
             if (world != null && NoTickChunkStatus.isNoTickOnly(world,

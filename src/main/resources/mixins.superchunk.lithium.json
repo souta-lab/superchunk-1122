@@ -1,7 +1,7 @@
 {
   "required": true,
   "package": "dev.superchunk.lithium.mixin",
-  "compatibilityLevel": "JAVA_8",
+  "compatibilityLevel": "JAVA_21",
   "refmap": "mixins.superchunk.refmap.json",
   "plugin": "dev.superchunk.SuperChunkMixinPlugin",
   "mixins": [
@@ -21,8 +21,6 @@
     "collections.entity_filtering.ClassInstanceMultiMapMixin",
     "collections.gamerules.GameRulesMixin",
     "collections.goals.GoalSelectorMixin",
-    "entity.equipment_tracking.ArmorStandMixin",
-    "entity.equipment_tracking.MobMixin",
     "entity.fast_hand_swing.LivingEntityMixin",
     "entity.inactive_navigations.LivingEntityMixin",
     "entity.inactive_navigations.MobMixin",
