@@ -10,6 +10,7 @@ import net.minecraft.world.gen.ChunkGeneratorSettings;
 import net.minecraft.world.gen.feature.WorldGenerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -85,11 +86,55 @@ public abstract class BiomeDecoratorDecorationStepCacheMixin {
     @Shadow
     protected abstract void genDecorations(Biome biomeIn, World worldIn, Random random);
 
+    @Unique
+    private static final ThreadLocal<Boolean> SUPERCHUNK_IN_WORKER_CLONE = new ThreadLocal<>();
+
+    @Unique
+    private final ThreadLocal<BiomeDecorator> superchunk$workerDecorator = new ThreadLocal<>();
+
+    @Unique
+    private BiomeDecorator superchunk$cloneForWorker() {
+        BiomeDecorator self = (BiomeDecorator) (Object) this;
+        BiomeDecorator copy = new BiomeDecorator();
+        copy.waterlilyPerChunk = self.waterlilyPerChunk;
+        copy.treesPerChunk = self.treesPerChunk;
+        copy.extraTreeChance = self.extraTreeChance;
+        copy.flowersPerChunk = self.flowersPerChunk;
+        copy.grassPerChunk = self.grassPerChunk;
+        copy.deadBushPerChunk = self.deadBushPerChunk;
+        copy.mushroomsPerChunk = self.mushroomsPerChunk;
+        copy.reedsPerChunk = self.reedsPerChunk;
+        copy.cactiPerChunk = self.cactiPerChunk;
+        copy.gravelPatchesPerChunk = self.gravelPatchesPerChunk;
+        copy.sandPatchesPerChunk = self.sandPatchesPerChunk;
+        copy.clayPerChunk = self.clayPerChunk;
+        copy.bigMushroomsPerChunk = self.bigMushroomsPerChunk;
+        copy.generateFalls = self.generateFalls;
+        return copy;
+    }
+
     @Inject(method = "decorate(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/biome/Biome;Lnet/minecraft/util/math/BlockPos;)V",
             at = @At("HEAD"), cancellable = true, require = 0, allow = 1)
     private void superchunk$decorateCached(World worldIn, Random random, Biome biome, BlockPos pos,
                                             CallbackInfo ci) {
         if (!DecorationStepCache.ENABLED) {
+            return;
+        }
+        if (!Boolean.TRUE.equals(SUPERCHUNK_IN_WORKER_CLONE.get())
+                && Thread.currentThread().getName().startsWith("SuperChunk-")
+                && ((Object) this).getClass() == BiomeDecorator.class) {
+            BiomeDecorator local = this.superchunk$workerDecorator.get();
+            if (local == null) {
+                local = superchunk$cloneForWorker();
+                this.superchunk$workerDecorator.set(local);
+            }
+            SUPERCHUNK_IN_WORKER_CLONE.set(Boolean.TRUE);
+            try {
+                local.decorate(worldIn, random, biome, pos);
+            } finally {
+                SUPERCHUNK_IN_WORKER_CLONE.remove();
+            }
+            ci.cancel();
             return;
         }
         if (this.decorating) {

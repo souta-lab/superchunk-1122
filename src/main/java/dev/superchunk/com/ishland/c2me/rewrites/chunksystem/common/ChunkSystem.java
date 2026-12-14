@@ -2,6 +2,12 @@ package dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common;
 
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.chunkio.AsyncAnvilIo;
+import dev.superchunk.gpu.GpuConfig;
+import dev.superchunk.gpu.GpuTerrainBatcher;
+import dev.superchunk.gpu.OverworldGpuTerrain;
+import dev.superchunk.gpu.VkComputeBackend;
+import dev.superchunk.worldgen.ChunkRegionLock;
+import dev.superchunk.worldgen.ParallelOverworldGenerator;
 import dev.superchunk.com.ishland.c2me.base.common.scheduler.SchedulingManager;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemHolder;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemTicket;
@@ -18,11 +24,16 @@ import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.storage.AnvilChunkLoader;
 import net.minecraft.world.chunk.storage.IChunkLoader;
 import net.minecraft.world.gen.ChunkProviderServer;
+import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraftforge.common.ForgeChunkManager;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -111,7 +122,12 @@ public final class ChunkSystem {
     private final IChunkGenerator generator;
     private final IChunkLoader chunkLoader;
     private final Long2ObjectMap<Chunk> loadedChunks;
+    private static final java.util.Map<ChunkProviderServer, ChunkSystem> BY_PROVIDER =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     private final ReentrantLock genLock;
+    private final ParallelOverworldGenerator parallelOverworld;
+    private final ChunkRegionLock populateRegionLock = new ChunkRegionLock();
     private final int ringRadius;
     /** The server thread (captured at construction, which happens inside a server-thread provideChunk). */
     private final Thread ownerThread;
@@ -129,6 +145,10 @@ public final class ChunkSystem {
     private final ConcurrentHashMap<Long, NBTTagCompound> fromDisk = new ConcurrentHashMap<>();
     /** Marker for disk loads that carry no deferred entity data. */
     private static final NBTTagCompound NO_ENTITY_DATA = new NBTTagCompound();
+    /** Last generated chunk coordinates (guarded by genLock) for GPU batch stride prediction. */
+    private boolean hasLastGen;
+    private int lastGenX;
+    private int lastGenZ;
 
     public ChunkSystem(ChunkProviderServer provider, WorldServer world, IChunkGenerator generator,
                        IChunkLoader chunkLoader, Long2ObjectMap<Chunk> loadedChunks,
@@ -139,9 +159,34 @@ public final class ChunkSystem {
         this.chunkLoader = chunkLoader;
         this.loadedChunks = loadedChunks;
         this.genLock = genLock;
+        this.parallelOverworld = ParallelOverworldGenerator.tryCreate(generator);
         this.ringRadius = Math.max(0, ringRadius);
         this.ownerThread = Thread.currentThread();
         this.scheduling = new SchedulingManager(this, workerThreads);
+        BY_PROVIDER.put(provider, this);
+    }
+
+    /** Looks up (creating via one spawn-center provideChunk if needed) the ChunkSystem for {@code provider}. */
+    public static ChunkSystem getOrCreateForSpawn(ChunkProviderServer provider) {
+        return BY_PROVIDER.get(provider);
+    }
+
+    /**
+     * Pre-submits the 25x25 vanilla spawn grid into the scheduler at high
+     * BASE priority so all CPU workers generate the spawn region in parallel.
+     */
+    public void prewarmSpawnGrid(int spawnX, int spawnZ) {
+        for (int k = -192; k <= 192; k += 16) {
+            for (int l = -192; l <= 192; l += 16) {
+                int cx = (spawnX + k) >> 4;
+                int cz = (spawnZ + l) >> 4;
+                long key = ChunkPos.asLong(cx, cz);
+                if (this.registeredChunks.containsKey(key) || this.loadedChunks.containsKey(key)) {
+                    continue;
+                }
+                this.scheduling.demandPrewarm(key);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -184,13 +229,45 @@ public final class ChunkSystem {
             return dormant;
         }
 
+        // Re-entrant demand while this thread already holds genLock (e.g. a
+        // populate worker's cascading worldgen load): no other thread can
+        // acquire genLock to run BASE/generateChunk, so waiting on an async
+        // BASE stage would deadlock. Materialize BASE inline on this thread
+        // first, then demand ACCESSIBLE (which only needs main-thread register
+        // and never touches genLock).
+        if (this.genLock.isHeldByCurrentThread() || this.populateRegionLock.isHeldByCurrentThread()) {
+            ItemHolder<Long, Chunk, ChunkSystem> existingHolder = this.scheduling.holder(key);
+            if (existingHolder == null || existingHolder.getStatus().ordinal() < ChunkStage.BASE.ordinal()) {
+                Chunk materialized = loadFromDiskOrNull(x, z);
+                if (materialized == null) {
+                    try {
+                        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+                            materialized = this.parallelOverworld.generateChunk(x, z);
+                        } else {
+                            tryBatchPrefetchGpu(x, z);
+                            materialized = this.generator.generateChunk(x, z);
+                        }
+                    } catch (Throwable t) {
+                        throw generationCrash(t, x, z);
+                    }
+                    if (materialized == null) {
+                        throw new IllegalStateException("Chunk generator returned null for (" + x + ", " + z + ")");
+                    }
+                    STAT_GENERATED.incrementAndGet();
+                } else {
+                    STAT_FROM_DISK.incrementAndGet();
+                }
+                this.scheduling.adopt(key, ChunkStage.BASE, materialized);
+            }
+        }
+
         ItemTicket<Long, Chunk, ChunkSystem> ticket =
                 this.scheduling.demand(key, ChunkStage.ACCESSIBLE);
         STAT_DEMANDED.incrementAndGet();
         long deadline = System.nanoTime() + DEMAND_WATCHDOG_NANOS;
         while (!ticket.future().isDone()) {
             if (!helpOneTask()) {
-                LockSupport.parkNanos(100_000L);
+                LockSupport.parkNanos(25_000L);
             }
             if (System.nanoTime() - deadline > 0) {
                 LOGGER.error("Chunk system demand for ({}, {}) exceeded the watchdog; "
@@ -294,19 +371,26 @@ public final class ChunkSystem {
 
     /** Submits BASE (materialisation) demand for the prefetch ring around a provided chunk. */
     private void submitRing(int x, int z) {
-        if (this.ringRadius <= 0) {
+        if (this.ringRadius <= 0 || this.world.playerEntities.isEmpty()) {
             return;
         }
         for (int dx = -this.ringRadius; dx <= this.ringRadius; dx++) {
             for (int dz = -this.ringRadius; dz <= this.ringRadius; dz++) {
-                if (Math.max(Math.abs(dx), Math.abs(dz)) == 0) {
+                int dist = Math.max(Math.abs(dx), Math.abs(dz));
+                if (dist == 0) {
                     continue;
                 }
                 long key = ChunkPos.asLong(x + dx, z + dz);
-                if (this.loadedChunks.containsKey(key)) {
+                if (this.registeredChunks.containsKey(key) || this.loadedChunks.containsKey(key)) {
                     continue;
                 }
-                this.scheduling.demandRing(key, Math.max(Math.abs(dx), Math.abs(dz)), this.ringRadius);
+                ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+                if (holder != null
+                        && (holder.getStatus().ordinal() >= ChunkStage.BASE.ordinal()
+                        || holder.getTargetStatus().ordinal() >= ChunkStage.BASE.ordinal())) {
+                    continue;
+                }
+                this.scheduling.demandRing(key, dist, this.ringRadius);
             }
         }
     }
@@ -359,6 +443,12 @@ public final class ChunkSystem {
             if (registered != null) {
                 holder.getItem().set(registered);
                 return CompletableFuture.completedFuture(null);
+            }
+            // Fast-path brand-new chunks: if the region header says the chunk
+            // does not exist on disk, skip the AsyncAnvilIo thread hop and
+            // CompletableFuture chain completely.
+            if (!this.chunkLoader.isChunkGeneratedAt(x, z)) {
+                return finishMaterialize(holder, key, x, z, null);
             }
             if (SuperChunkMod.config().asyncChunkIo()) {
                 // Async IO leg (q-superchunk-port-0249): the disk half runs
@@ -439,8 +529,7 @@ public final class ChunkSystem {
             STAT_FROM_DISK.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         }
-        this.genLock.lock();
-        try {
+        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
             Chunk registered = this.registeredChunks.get(key);
             if (registered != null) {
                 holder.getItem().set(registered);
@@ -448,11 +537,8 @@ public final class ChunkSystem {
             }
             Chunk chunk;
             try {
-                chunk = this.generator.generateChunk(x, z);
+                chunk = this.parallelOverworld.generateChunk(x, z);
             } catch (Throwable t) {
-                // Mirrored from vanilla provideChunk; a demand waiter
-                // rethrows this on the server thread, background ring
-                // failures only fail their ticket.
                 return CompletableFuture.failedFuture(generationCrash(t, x, z));
             }
             if (chunk == null) {
@@ -462,8 +548,37 @@ public final class ChunkSystem {
             holder.getItem().set(chunk);
             STAT_GENERATED.incrementAndGet();
             return CompletableFuture.completedFuture(null);
+        }
+        lockGenSafely();
+        try {
+            Chunk registered = this.registeredChunks.get(key);
+            if (registered != null) {
+                holder.getItem().set(registered);
+                return CompletableFuture.completedFuture(null);
+            }
+            tryBatchPrefetchGpu(x, z);
+            Chunk chunk;
+            try {
+                chunk = this.generator.generateChunk(x, z);
+            } catch (Throwable t) {
+                // Mirrored from vanilla provideChunk; a demand waiter
+                // rethrows this on the server thread, background ring
+                // failures only fail their ticket.
+                return CompletableFuture.failedFuture(generationCrash(t, x, z));
+            } finally {
+                this.hasLastGen = true;
+                this.lastGenX = x;
+                this.lastGenZ = z;
+            }
+            if (chunk == null) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "Chunk generator returned null for (" + x + ", " + z + ")"));
+            }
+            holder.getItem().set(chunk);
+            STAT_GENERATED.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
         } finally {
-            this.genLock.unlock();
+            unlockGenSafely();
         }
     }
 
@@ -547,7 +662,32 @@ public final class ChunkSystem {
             return CompletableFuture.failedFuture(
                     new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
         }
-        this.genLock.lock();
+        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+            int[] stripes;
+            if (Thread.currentThread() == this.ownerThread) {
+                while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {
+                    if (!this.scheduling.executeOne(StatusAdvancingScheduler.TaskFilter.MAIN)) {
+                        LockSupport.parkNanos(50_000L);
+                    }
+                }
+            } else {
+                stripes = this.populateRegionLock.lockRegion(x, z);
+            }
+            try {
+                if (this.registeredChunks.get(key) != chunk) {
+                    return CompletableFuture.failedFuture(
+                            new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
+                }
+                chunk.populate(this.provider, this.parallelOverworld.workerGenerator());
+                STAT_POPULATE_RUNS.incrementAndGet();
+                return CompletableFuture.completedFuture(null);
+            } catch (Throwable t) {
+                return CompletableFuture.failedFuture(t);
+            } finally {
+                this.populateRegionLock.unlockRegion(stripes);
+            }
+        }
+        lockGenSafely();
         try {
             if (this.registeredChunks.get(key) != chunk) {
                 return CompletableFuture.failedFuture(
@@ -559,7 +699,116 @@ public final class ChunkSystem {
         } catch (Throwable t) {
             return CompletableFuture.failedFuture(t);
         } finally {
-            this.genLock.unlock();
+            unlockGenSafely();
+        }
+    }
+
+    /**
+     * Acquires {@link #genLock} without deadlocking the server thread: if the
+     * owner (server) thread contends with a worker holding {@code genLock}
+     * (whose populate cascade may be waiting on a MAIN-thread registration),
+     * the owner drains queued MAIN tasks while waiting instead of blocking
+     * blindly. Also sets {@link OverworldGpuTerrain#setGenLockHeld(boolean)}
+     * so single-chunk GPU calls bypass immediately instead of waiting out the
+     * accumulation window.
+     */
+    private void lockGenSafely() {
+        if (Thread.currentThread() == this.ownerThread) {
+            while (!this.genLock.tryLock()) {
+                if (!this.scheduling.executeOne(StatusAdvancingScheduler.TaskFilter.MAIN)) {
+                    LockSupport.parkNanos(50_000L);
+                }
+            }
+        } else {
+            this.genLock.lock();
+        }
+        OverworldGpuTerrain.setGenLockHeld(true);
+    }
+
+    private void unlockGenSafely() {
+        this.genLock.unlock();
+        if (!this.genLock.isHeldByCurrentThread()) {
+            OverworldGpuTerrain.setGenLockHeld(false);
+        }
+    }
+
+    /**
+     * Dispatches a Vulkan GPU terrain batch for {@code (x, z)} plus queued
+     * ungenerated chunks (and sequential stride neighbours when walking a
+     * grid such as spawn generation, pregen, or straight-line flight).
+     * Caller holds {@link #genLock}.
+     */
+    private void tryBatchPrefetchGpu(int x, int z) {
+        if (!(this.generator instanceof ChunkGeneratorOverworld overworld)
+                || overworld.getClass() != ChunkGeneratorOverworld.class) {
+            return;
+        }
+        GpuConfig gpu = SuperChunkMod.config().gpuConfig();
+        if (!gpu.enabled() || !VkComputeBackend.isFp64() || OverworldGpuTerrain.hasPrecomputed(x, z)) {
+            return;
+        }
+        int limit = Math.max(GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS,
+                Math.min(gpu.batchLimit(), 32));
+        List<int[]> positions = new ArrayList<>(limit);
+        Set<Long> seen = new HashSet<>(limit * 2);
+        long selfKey = ChunkPos.asLong(x, z);
+        positions.add(new int[]{x, z});
+        seen.add(selfKey);
+
+        // 1. Collect pending EMPTY -> BASE holders already queued in the scheduler.
+        for (Long hKey : this.scheduling.scheduler().holderKeys()) {
+            if (positions.size() >= limit) {
+                break;
+            }
+            if (!seen.add(hKey)) {
+                continue;
+            }
+            if (this.registeredChunks.containsKey(hKey) || this.fromDisk.containsKey(hKey)) {
+                continue;
+            }
+            ItemHolder<Long, Chunk, ChunkSystem> h = this.scheduling.holder(hKey);
+            if (h == null || h.getStatus() != ChunkStage.EMPTY
+                    || h.getTargetStatus().ordinal() < ChunkStage.BASE.ordinal()) {
+                continue;
+            }
+            int hx = (int) hKey.longValue();
+            int hz = (int) (hKey.longValue() >> 32);
+            if (OverworldGpuTerrain.hasPrecomputed(hx, hz) || this.chunkLoader.isChunkGeneratedAt(hx, hz)) {
+                continue;
+            }
+            positions.add(new int[]{hx, hz});
+        }
+
+        // 2. If still below batch limit and a unit stride was observed (e.g. spawn
+        //    grid, pregen, or straight-line flight), batch ahead along that stride.
+        //    This only caches lightweight GPU heightmap/primer arrays; it does not
+        //    instantiate or populate unused Chunk objects.
+        if (positions.size() < limit && this.hasLastGen) {
+            int dx = x - this.lastGenX;
+            int dz = z - this.lastGenZ;
+            if (Math.abs(dx) + Math.abs(dz) == 1) {
+                int stepLimit = Math.min(limit, 16);
+                for (int i = 1; i < stepLimit && positions.size() < stepLimit; i++) {
+                    int nx = x + dx * i;
+                    int nz = z + dz * i;
+                    long nKey = ChunkPos.asLong(nx, nz);
+                    if (!seen.add(nKey)) {
+                        continue;
+                    }
+                    if (this.registeredChunks.containsKey(nKey)
+                            || this.loadedChunks.containsKey(nKey)
+                            || this.fromDisk.containsKey(nKey)
+                            || OverworldGpuTerrain.hasPrecomputed(nx, nz)
+                            || this.chunkLoader.isChunkGeneratedAt(nx, nz)) {
+                        continue;
+                    }
+                    positions.add(new int[]{nx, nz});
+                }
+            }
+        }
+
+        if (positions.size() >= GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS) {
+            OverworldGpuTerrain.batchPrefetchTerrain(overworld, positions);
         }
     }
 
@@ -615,7 +864,7 @@ public final class ChunkSystem {
     private Chunk vanillaInlineProvideGuarded(int x, int z) {
         Chunk chunk = loadFromFileInline(x, z);
         if (chunk == null) {
-            this.genLock.lock();
+            lockGenSafely();
             try {
                 try {
                     chunk = this.generator.generateChunk(x, z);
@@ -623,7 +872,7 @@ public final class ChunkSystem {
                     throw generationCrash(t, x, z);
                 }
             } finally {
-                this.genLock.unlock();
+                unlockGenSafely();
             }
         }
         if (chunk != null) {
