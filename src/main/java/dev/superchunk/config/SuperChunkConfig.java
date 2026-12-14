@@ -289,12 +289,16 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
                 // q-superchunk-port-0243: populate defaults (dynamic count).
-                // Default ON since the held-submission dedup fix
-                // (PopulatePool.submitHeld): the re-submission churn that
-                // kept this opt-in (~75M no-op executions per session) is
-                // gone; the real-run gate for the ON form is recorded in
-                // superchunk-partial2-1213/RESULT-2026-12-13.md.
-                true,
+                // Default OFF (q-superchunk-port-0300, 2026-12-14): the
+                // strict bit-exact gate (compare_mca.py, raw NBT payload)
+                // returned NOT-EXACT in both arms of the sc-gate295-1214
+                // gate (Phase 2 census267 and Phase 3 populateParallel),
+                // with the divergence seated in LastUpdate tick drift of
+                // the run harness. Until a 0-tick / tick-frozen harness
+                // proves bit-exact, the strict bar keeps this opt-in;
+                // the earlier default-ON rationale (submitHeld dedup)
+                // does not by itself establish bit-exactness.
+                false,
                 defaultWorkerCount(),
                 // q-superchunk-port-0272 re-review: lithium.fluidFlow default on.
                 true,
