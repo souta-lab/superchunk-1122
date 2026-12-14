@@ -99,7 +99,6 @@
     "lithium.collisions.intersection.EntityGetterMixin",
     "lithium.collisions.intersection.LevelMixin",
     "lithium.collisions.movement.EntityMixin",
-    "lithium.collisions.unpushable_cramming.AbstractMinecartMixin",
     "lithium.collisions.unpushable_cramming.BoatMixin",
     "lithium.collisions.unpushable_cramming.EntityMixin",
     "lithium.collisions.unpushable_cramming.EntitySelectorMixin",

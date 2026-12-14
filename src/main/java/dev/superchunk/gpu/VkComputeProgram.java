@@ -657,6 +657,12 @@ public final class VkComputeProgram implements AutoCloseable {
             return;
         }
         closed = true;
+        // If VkComputeBackend has already torn down or replaced this VkDevice,
+        // the native handle is invalid; skip Vulkan calls to avoid use-after-free SIGSEGV.
+        if (VkComputeBackend.getDevice() != device) {
+            buffers.clear();
+            return;
+        }
         vkDeviceWaitIdle(device);
         for (Buffer b : buffers) {
             if (b.mappedAddress != NULL) {

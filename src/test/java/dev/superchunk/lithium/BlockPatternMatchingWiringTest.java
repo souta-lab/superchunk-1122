@@ -48,9 +48,9 @@ class BlockPatternMatchingWiringTest {
         hasLoliASM.setAccessible(true);
         hasLoliASM.setBoolean(plugin, true);
 
-        assertFalse(plugin.shouldApplyMixin("net.minecraft.block.state.pattern.BlockPattern",
+        assertTrue(plugin.shouldApplyMixin("net.minecraft.block.state.pattern.BlockPattern",
                 "dev.superchunk.lithium.mixin.block_pattern_matching.BlockPatternMixin"),
-                "BlockPatternMixin must stand down when LoliASM is present");
+                "BlockPatternMixin has no LoliASM overlap and must stay enabled under per-feature stand-down");
     }
 
     @Test
