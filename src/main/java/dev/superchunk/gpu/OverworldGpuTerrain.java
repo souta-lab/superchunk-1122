@@ -174,6 +174,13 @@ public final class OverworldGpuTerrain {
         }
     }
 
+    /** Returns true if a batch prefetch entry is already cached for (x, z). */
+    public static boolean hasPrecomputed(int x, int z) {
+        synchronized (BATCH_LOCK) {
+            return precomputed.containsKey(chunkKey(x, z));
+        }
+    }
+
     static int precomputedSize() {
         synchronized (BATCH_LOCK) {
             return precomputed.size();
