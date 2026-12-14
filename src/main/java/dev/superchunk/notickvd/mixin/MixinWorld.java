@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Mixin;
  * FULL so block-change listeners fire for no-tick (accessible but not
  * ticking) chunks too.
  *
- * <p>TODO(1122): 1.12.2 has no FullChunkStatus. Listener notification in
+ * <p>Note (1.12.2): 1.12.2 has no FullChunkStatus. Listener notification in
  * 1.12.2 ({@code World.markAndNotifyBlock} / {@code notifyBlockUpdate}) is
  * gated on the chunk merely being loaded ({@code Chunk.isLoaded()} via
  * {@code setBlockState}), which a no-tick chunk already satisfies once

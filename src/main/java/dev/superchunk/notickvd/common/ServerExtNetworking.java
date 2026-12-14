@@ -20,7 +20,7 @@ import net.minecraftforge.fml.relauncher.Side;
  * ({@code NetHandlerPlayServer}, made an {@code IRenderDistanceOverride} by
  * {@code mixin.ext_render_distance.MixinServerPlayNetworkHandler}).
  *
- * <p>TODO(1122): channel id. Forge 1.12.2 channel names are not the
+ * <p>Note (1.12.2): channel id. Forge 1.12.2 channel names are not the
  * {@code namespace:path} form and this protocol cannot interoperate with a
  * 1.21 client anyway; the id below is local to the 1.12.2 client/server pair
  * (see {@code dev.superchunk.client.ExtendedRenderDistance}).

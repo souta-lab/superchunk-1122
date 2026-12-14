@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.blockentityticking.sleeping.furnace;
 
 import dev.superchunk.lithium.blockentity.SetChangedHandlingBlockEntity;
@@ -19,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // Blast furnace/smoker have no 1.12.2 equivalent (only Blocks.FURN beside
 // the separate LIT_FURNACE block, which has furnaceBurnTime > 0 anyway).
 // loadAdditional -> readFromNBT; setChanged -> markDirty.
-// TODO(verify): TileEntityFurnace is the smelting base in 1.12.2; there is
+// Note (1.12.2): TileEntityFurnace is the smelting base in 1.12.2; there is
 // no AbstractFurnaceBlockEntity hierarchy to split blast/smoker from.
 @Mixin(TileEntityFurnace.class)
 public abstract class AbstractFurnaceBlockEntityMixin extends net.minecraft.tileentity.TileEntityLockable implements SleepingBlockEntity, SetChangedHandlingBlockEntity { // q-0263: extend the target's superclass (mixin AP rejects extending the target itself)

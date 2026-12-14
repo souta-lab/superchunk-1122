@@ -268,19 +268,21 @@ class SurfaceFastParityTest {
         assertTrue(json.contains("\"worldgen.MixinSurfaceSystemFast\""),
                 "mixins.superchunk.json must register worldgen.MixinSurfaceSystemFast");
 
+        String refmap = new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("build/generated/mixin/mixins.superchunk.refmap.json")), StandardCharsets.UTF_8);
+
         String gradPool = classPool("dev.superchunk.mixin.worldgen.MixinSurfaceGradientRandom");
         assertTrue(gradPool.contains("generateBiomeTerrain"),
                 "MixinSurfaceGradientRandom must include MCP method spelling");
-        assertTrue(gradPool.contains("func_180628_b"),
-                "MixinSurfaceGradientRandom must include verified SRG spelling func_180628_b");
+        assertTrue(gradPool.contains("func_180628_b") || refmap.contains("func_180628_b"),
+                "MixinSurfaceGradientRandom must map to verified SRG spelling func_180628_b (class or refmap)");
         assertFalse(gradPool.contains("WrapMethod"),
                 "MixinSurfaceGradientRandom must not use @WrapMethod (silent death on Cleanroom 1.12.2)");
 
         String sysPool = classPool("dev.superchunk.mixin.worldgen.MixinSurfaceSystemFast");
         assertTrue(sysPool.contains("replaceBiomeBlocks"),
                 "MixinSurfaceSystemFast must include MCP method spelling");
-        assertTrue(sysPool.contains("func_185977_a"),
-                "MixinSurfaceSystemFast must include verified SRG spelling func_185977_a");
+        assertTrue(sysPool.contains("func_185977_a") || refmap.contains("func_185977_a"),
+                "MixinSurfaceSystemFast must map to verified SRG spelling func_185977_a (class or refmap)");
         assertFalse(sysPool.contains("func_180771_a"),
                 "MixinSurfaceSystemFast must not use stale wrong SRG spelling func_180771_a");
         assertFalse(sysPool.contains("WrapMethod"),

@@ -30,8 +30,8 @@ public abstract class ClassInstanceMultiMapMixin<T> {
     protected abstract Class<?> initializeClassLookup(Class<?> clazz);
 
     /**
-     * Only perform the slow filtering pass if a list doesn't exist for the type, otherwise
-     * we can assume it's already valid.
+     * @author SuperChunk (Lithium)
+     * @reason Only perform the slow filtering pass if a list doesn't exist for the type; otherwise reuse the cached list.
      */
     @Overwrite
     @SuppressWarnings("unchecked")

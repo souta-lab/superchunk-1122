@@ -1,5 +1,4 @@
 // Transcribed from: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/worldgen/DecorationBiomes.java
-// Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
 package dev.superchunk.worldgen;
 
 import net.minecraft.util.math.BlockPos;

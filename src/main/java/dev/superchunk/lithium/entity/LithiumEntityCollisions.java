@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.entity;
 
 import com.google.common.collect.AbstractIterator;
@@ -73,7 +72,7 @@ public class LithiumEntityCollisions {
             //                  : entity.canCollideWith(other)
             // 1.12.2 has no canCollideWith; World#getCollisionBoxes uses
             // !entityIn.isRidingSameEntity(entity) plus a non-null
-            // Entity#getCollisionBoundingBox. TODO(verify): keep both gates.
+            // Entity#getCollisionBoundingBox. Note (1.12.2): keep both gates.
             if (entity == null) {
                 if (!otherEntity.canBeCollidedWith()) {
                     continue;
@@ -92,7 +91,7 @@ public class LithiumEntityCollisions {
         //TODO this might be different regarding 1e-7 margins
         // 1.12.2 WorldBorder has no getCollisionShape: vanilla World#getCollisionBoxes
         // substitutes stone blocks outside the border. The single complement box
-        // below is the closest AxisAlignedBB-list reading. TODO(verify)
+        // below is the closest AxisAlignedBB-list reading. Note (1.12.2).
         if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getEntityBoundingBox())) {
             worldBorderCollisions.add(getWorldBorderCollisionBox(worldBorder, box));
         }

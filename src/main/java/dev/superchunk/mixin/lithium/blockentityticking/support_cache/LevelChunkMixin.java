@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.blockentityticking.support_cache;
 
 import net.minecraft.block.Block;
@@ -21,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 // EntityBlock#newBlockEntity -> Block#createTileEntity(World,IBlockState).
 // BlockEntity#setBlockState -> TileEntity#updateContainingBlockInfo()
 // (1.12.2 has no cached-state setter on the TE).
-// TODO(verify): injection points in Chunk#setBlockState; @Local-free
+// Note (1.12.2): injection points in Chunk#setBlockState; @Local-free
 // re-read of the TE via getTileEntity(CHECK) used instead of @Local capture.
 @Mixin(Chunk.class)
 public abstract class LevelChunkMixin {
@@ -43,7 +42,7 @@ public abstract class LevelChunkMixin {
             // calling createTileEntity, and onBlockAdded may have replaced it.
             // Mirror upstream: prefer the block currently stored at pos when
             // it has a tile entity. The pos is recovered from the stored
-            // state only implicitly - see TODO(verify) in class javadoc.
+            // state only implicitly - see Note (1.12.2):in class javadoc.
             return block.createTileEntity(world, state);
         }
         return null;

@@ -1,5 +1,4 @@
 // Transcribed from: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/mixin/MixinChunkGeneratorDecorationBiomes.java
-// Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
 package dev.superchunk.mixin.worldgen;
 
 import dev.superchunk.worldgen.DecorationBiomes;
@@ -38,20 +37,11 @@ import org.spongepowered.asm.mixin.injection.Redirect;
 @Mixin(ChunkGeneratorOverworld.class)
 public abstract class ChunkGeneratorOverworldDecorationBiomesMixin {
 
-    @Redirect(method = {"populate(II)V", "func_185931_b(II)V"},
+    @Redirect(method = "populate(II)V",
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/world/World;getBiome(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/world/biome/Biome;"),
-            remap = false, require = 0, allow = 1)
-    private Biome superchunk$anchorBiomeMcp(World world, BlockPos pos) {
-        Biome cached = DecorationBiomes.ENABLED ? DecorationBiomes.anchorBiome(world, pos) : null;
-        return cached != null ? cached : world.getBiome(pos);
-    }
-
-    @Redirect(method = {"populate(II)V", "func_185931_b(II)V"},
-            at = @At(value = "INVOKE",
-                    target = "Lnet/minecraft/world/World;func_180494_b(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/world/biome/Biome;"),
-            remap = false, require = 0, allow = 1)
-    private Biome superchunk$anchorBiomeSrg(World world, BlockPos pos) {
+            require = 0, allow = 1)
+    private Biome superchunk$anchorBiome(World world, BlockPos pos) {
         Biome cached = DecorationBiomes.ENABLED ? DecorationBiomes.anchorBiome(world, pos) : null;
         return cached != null ? cached : world.getBiome(pos);
     }

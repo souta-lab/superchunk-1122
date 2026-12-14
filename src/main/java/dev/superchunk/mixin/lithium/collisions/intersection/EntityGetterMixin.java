@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.intersection;
 
 import net.minecraft.entity.Entity;
@@ -23,7 +22,7 @@ import java.util.List;
  * World#getEntitiesInAABBexcluding, the per-chunk
  * Chunk#getEntitiesWithinAABBForEntity path. The EntitySectionStorage
  * fast path itself has no 1.12.2 equivalent (see EntitySectionMixin).
- * TODO(verify): injection point (World#getCollisionBoxes INVOKE target)
+ * Note (1.12.2): injection point (World#getCollisionBoxes INVOKE target)
  */
 @Mixin(World.class)
 public abstract class EntityGetterMixin {

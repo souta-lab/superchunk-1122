@@ -38,10 +38,9 @@ import java.io.OutputStream;
 @Mixin(RegionFile.class)
 public abstract class RegionFileMixin {
 
-    @Redirect(method = {"getChunkDataOutputStream(II)Ljava/io/DataOutputStream;",
-            "func_76710_b(II)Ljava/io/DataOutputStream;"},
-            at = @At(value = "NEW", target = "java/io/BufferedOutputStream"),
-            remap = false, require = 1, allow = 1)
+    @Redirect(method = "getChunkDataOutputStream(II)Ljava/io/DataOutputStream;",
+            at = @At(value = "NEW", target = "java/io/BufferedOutputStream", remap = false),
+            require = 1, allow = 1)
     private BufferedOutputStream superchunk$plainBuffered(OutputStream out) {
         return SuperChunkMod.config().asyncChunkIo()
                 ? new PlainBufferedOutputStream(out)

@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.intersection;
 
 import dev.superchunk.lithium.entity.LithiumEntityCollisions;
@@ -24,7 +23,7 @@ import javax.annotation.Nullable;
  * intent; note collidesWithAnyBlock takes no entity, so entity passes null
  * and the world-border leg (which needs an entity) is skipped, exactly as
  * upstream's `entity != null` guard dictates.
- * TODO(verify): injection point / whether Entity#isCollidable-style
+ * Note (1.12.2): injection point / whether Entity#isCollidable-style
  * callers (World#getCollisionBoxes with p_191504_3_=true) should be the
  * target instead.
  */

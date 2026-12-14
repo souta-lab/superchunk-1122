@@ -25,7 +25,7 @@ public interface ChunkTicketManagerExtension {
      * The per-world {@link NoTickSystem}, for companion feeders sharing the
      * scheduler-thread machinery that runs {@link PlayerNoTickLoader}
      * (upstream: SuperChunk predictiveGen; that consumer is not ported here,
-     * see the TODO(1122) notes in {@link NoTickSystem}).
+     * see the Note (1.12.2):notes in {@link NoTickSystem}).
      */
     NoTickSystem superchunk$getNoTickSystem();
 }

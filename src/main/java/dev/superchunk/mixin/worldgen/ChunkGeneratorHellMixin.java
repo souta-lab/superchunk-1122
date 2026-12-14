@@ -18,9 +18,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ChunkGeneratorHellMixin {
 
     // MCP in the RFG dev environment, SRG in the Cleanroom production environment.
-    @Inject(method = {"prepareHeights(IILnet/minecraft/world/chunk/ChunkPrimer;)V",
-            "func_185936_a(IILnet/minecraft/world/chunk/ChunkPrimer;)V"},
-            at = @At("HEAD"), remap = false, cancellable = true, require = 1, allow = 1)
+    @Inject(method = "prepareHeights(IILnet/minecraft/world/chunk/ChunkPrimer;)V",
+            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void superchunk$generateBaseTerrain(int x, int z, ChunkPrimer primer, CallbackInfo ci) {
         if (NetherEndGpuTerrain.tryGenerateHell((ChunkGeneratorHell) (Object) this, x, z, primer)) {
             ci.cancel();

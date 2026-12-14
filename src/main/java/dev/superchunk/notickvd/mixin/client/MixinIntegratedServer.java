@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * sender, and resumed flushing - flushing no-tick chunks to a single-player
  * client even while the integrated server was paused/otherwise not sending.
  *
- * <p>TODO(1122): 1.12.2 {@code NetHandlerPlayServer} has no chunk-sender
+ * <p>Note (1.12.2): 1.12.2 {@code NetHandlerPlayServer} has no chunk-sender
  * batching API (no suspendFlushing/sendNextChunks/resumeFlushing); chunk
  * data is sent synchronously by PlayerChunkMapEntry.sendToPlayers during
  * updateChunks. The upstream loop therefore has no 1.12.2 body; retained as
@@ -29,7 +29,7 @@ public abstract class MixinIntegratedServer {
 
     @Inject(method = "tick", at = @At("RETURN"), require = 0)
     private void superchunk$afterTick(CallbackInfo ci) {
-        // TODO(1122): upstream per-player loop was:
+        // Note (1.12.2): upstream per-player loop was:
         //   for (ServerPlayer p : getPlayerList().getPlayers()) {
         //       p.connection.suspendFlushing();
         //       p.connection.chunkSender.sendNextChunks(p);

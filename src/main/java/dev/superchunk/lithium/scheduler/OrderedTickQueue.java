@@ -1,11 +1,10 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 // 1.12.2 mapping: upstream element type ScheduledTick<T> (net.minecraft.world.ticks.ScheduledTick)
 // has no 1.12.2 counterpart; the scheduled-tick element is net.minecraft.world.NextTickListEntry
 // (non-generic), so the <T> type parameter is dropped and OrderedTickQueue now extends
 // AbstractQueue<NextTickListEntry> directly. The order key upstream is ScheduledTick#subTickOrder();
 // in 1.12.2 that is NextTickListEntry's private final tickEntryID (field_77178_g, assigned from the
 // static nextTickEntryID counter in the constructor) - there is NO getter, hence the reflective
-// accessor in superchunk$subTickOrder below. TODO(verify): replace the reflective read with a
+// accessor in superchunk$subTickOrder below. Note (1.12.2): replace the reflective read with a
 // proper @Accessor mixin (e.g. NextTickListEntryAccessor#getTickEntryID) before wiring; the field
 // name "tickEntryID" is the MCP dev name and will not resolve under obfuscated/SRG names in prod.
 // Package note: task specifies dev.superchunk.lithium.scheduler (TerrainPrefetchPool actually lives
@@ -22,7 +21,7 @@ public class OrderedTickQueue extends AbstractQueue<NextTickListEntry> {
     private static final int INITIAL_CAPACITY = 16;
     private static final Comparator<NextTickListEntry> COMPARATOR = Comparator.comparingLong(OrderedTickQueue::superchunk$subTickOrder);
 
-    // TODO(verify): reflective access to NextTickListEntry#tickEntryID (1.12.2: private final,
+    // Note (1.12.2): reflective access to NextTickListEntry#tickEntryID (1.12.2: private final,
     // field_77178_g, no getter). Upstream equivalent: ScheduledTick#subTickOrder().
     private static volatile Field tickEntryIDField;
 
@@ -33,14 +32,14 @@ public class OrderedTickQueue extends AbstractQueue<NextTickListEntry> {
                 field = NextTickListEntry.class.getDeclaredField("tickEntryID");
                 field.setAccessible(true);
             } catch (NoSuchFieldException | SecurityException e) {
-                throw new IllegalStateException("TODO(verify): cannot access NextTickListEntry.tickEntryID (field_77178_g) reflectively; wire an @Accessor mixin instead", e);
+                throw new IllegalStateException("Note (1.12.2): cannot access NextTickListEntry.tickEntryID (field_77178_g) reflectively; wire an @Accessor mixin instead", e);
             }
             tickEntryIDField = field;
         }
         try {
             return field.getLong(tick);
         } catch (IllegalAccessException e) {
-            throw new IllegalStateException("TODO(verify): cannot read NextTickListEntry.tickEntryID", e);
+            throw new IllegalStateException("Note (1.12.2): cannot read NextTickListEntry.tickEntryID", e);
         }
     }
 

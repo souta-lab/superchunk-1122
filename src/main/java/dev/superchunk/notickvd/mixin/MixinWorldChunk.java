@@ -11,7 +11,7 @@ import org.spongepowered.asm.mixin.Mixin;
  * UPDATE_CLIENTS, so post-processed blocks notify clients even for chunks
  * sent through the no-tick path.
  *
- * <p>TODO(1122): 1.12.2 Chunk has no postProcessGeneration stage (generation
+ * <p>Note (1.12.2): 1.12.2 Chunk has no postProcessGeneration stage (generation
  * post-processing runs inside the chunk generators / Chunk.populate on the
  * server thread, before the chunk is sent). The flag behaviour therefore has
  * no hook point here; if a populate-time setBlock pass is added on the

@@ -1,5 +1,4 @@
 // Transcribed from: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/worldgen/FeatureRegionReads.java
-// Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
 package dev.superchunk.worldgen;
 
 import org.apache.logging.log4j.LogManager;

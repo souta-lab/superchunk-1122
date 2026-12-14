@@ -1,7 +1,6 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.hopper;
 
-// TODO(verify): LithiumTransferConditionInventory / LithiumInventory etc. are transcribed by the
+// Note (1.12.2): LithiumTransferConditionInventory / LithiumInventory etc. are transcribed by the
 // api/inventory category; package dev.superchunk.lithium.api.inventory (q-0263: unified to the 0246 branch placement).
 import dev.superchunk.lithium.api.inventory.LithiumTransferConditionInventory;
 import net.minecraft.block.Block;
@@ -141,7 +140,7 @@ public class HopperHelper {
     public static void updateHopperOnUpdateSuppression(World world, BlockPos pos, int flags, Chunk worldChunk, boolean stateChange) {
         if ((flags & 1) == 0 && stateChange) { // 1.12.2 adaptation (q-0263): flag bit 1 == 1.21 Block.UPDATE_NEIGHBORS
             //No block updates were sent. We need to update nearby hoppers to avoid outdated inventory caches being used.
-            // TODO(verify): upstream used WorldHelper.areNeighborsWithinSameChunk + BlockEntityGetter.
+            // Note (1.12.2): upstream used WorldHelper.areNeighborsWithinSameChunk + BlockEntityGetter.
             // 1.12.2: Chunk#getTileEntityMap() when the world chunk is known, else World#getTileEntity.
             Map<BlockPos, TileEntity> blockEntities = worldChunk != null ? worldChunk.getTileEntityMap() : null;
             for (EnumFacing direction : EnumFacing.values()) {

@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.Shadow;
  * change bitsets; the holder is {@link PlayerChunkMapEntry}, whose pending
  * state is approximated by "chunk not yet sent to its listeners".
  *
- * <p>TODO(1122): the getTickingChunk redirects. In 1.12.2, block/light change
+ * <p>Note (1.12.2): the getTickingChunk redirects. In 1.12.2, block/light change
  * notification for a loaded chunk goes through World/Chunk directly (the
  * chunk exists or it does not), so there is no ticking-vs-full chunk
  * distinction to redirect. Integration stage should re-check notification

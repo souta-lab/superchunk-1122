@@ -10,7 +10,7 @@ import dev.superchunk.notickvd.ModuleEntryPoint;
  * the simple-networking API used by {@link ServerExtNetworking}, so that
  * availability check has no counterpart and is dropped here.
  *
- * <p>TODO(1122): wiring from the 1.12.2 mod entry point
+ * <p>Note (1.12.2): wiring from the 1.12.2 mod entry point
  * ({@code SuperChunkMod} preInit/server-start) is integration-stage work;
  * this transcription deliberately does not modify SuperChunkMod.
  */

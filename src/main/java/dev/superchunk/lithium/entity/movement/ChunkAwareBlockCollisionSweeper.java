@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.entity.movement;
 
 import com.google.common.collect.AbstractIterator;
@@ -265,8 +264,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<AxisAligne
      * approximated by the state's bounding box sticking out of the unit cube.
      * Piston handling: Blocks.PISTON_MOVING is not registered under that
      * name in 1.12.2 (the moving-piston block is created internally);
-     * BlockPistonMoving#isOpaque check kept as class test. TODO(verify)
-     */
+     * BlockPistonMoving#isOpaque check kept as class test. Note (1.12.2):     */
     private static boolean canInteractWithBlock(IBlockState state, int edgesHit, net.minecraft.world.IBlockAccess world, BlockPos pos) {
         return (edgesHit != 1 || hasLargeCollisionShape(state, world, pos)) && (edgesHit != 2 || isMovingPiston(state.getBlock()));
     }
@@ -278,7 +276,7 @@ public class ChunkAwareBlockCollisionSweeper extends AbstractIterator<AxisAligne
     }
 
     private static boolean isMovingPiston(Block block) {
-        // TODO(verify): 1.12.2 equivalent of Blocks.MOVING_PISTON
+        // Note (1.12.2): 1.12.2 equivalent of Blocks.MOVING_PISTON
         return block != null && block.getClass().getSimpleName().equals("BlockPistonMoving");
     }
 

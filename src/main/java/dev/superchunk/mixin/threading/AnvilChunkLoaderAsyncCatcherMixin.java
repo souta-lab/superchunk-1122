@@ -1,6 +1,5 @@
 /*
  * Upstream: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/com/ishland/c2me/fixes/general/threading_issues/mixin/asynccatchers/MixinThreadedAnvilChunkStorage.java
- * Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
  */
 package dev.superchunk.mixin.threading;
 

@@ -26,9 +26,8 @@ import java.util.Random;
 @Mixin(WorldGenMinable.class)
 public abstract class WorldGenMinableMixin {
 
-    @Inject(method = {"generate(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/util/math/BlockPos;)Z",
-            "func_180709_b(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/util/math/BlockPos;)Z"},
-            at = @At("HEAD"), remap = false, cancellable = true, require = 1, allow = 1)
+    @Inject(method = "generate(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/util/math/BlockPos;)Z",
+            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void superchunk$generateMinableDirect(World worldIn, Random rand, BlockPos position,
                                                   CallbackInfoReturnable<Boolean> cir) {
         WorldGenMinable self = (WorldGenMinable) (Object) this;

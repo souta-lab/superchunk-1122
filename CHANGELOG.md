@@ -115,10 +115,17 @@ the Vulkan compute path was confirmed live on real hardware.
 - `worldgen.populateParallel` is opt-in (`false` by default; set
   `worldgen.populateParallel=true` in `config/superchunk.properties` to
   enable).
-- Deep-surface optimization (`SurfaceSystem` / `SurfaceRules` shortcut):
-  not applicable to 1.12.2 (`SurfaceRules` was introduced in 1.18+;
-  1.12.2's `Biome.genTerrainBlocks` surface pass is already memoized
-  via `MixinSurfaceColumnMemo`).
+- Deep-surface optimization: 1.12.2 adaptation landed via
+  `MixinSurfaceGradientRandom` + `MixinSurfaceSystemFast` (paired with
+  `MixinSurfaceColumnMemo`); 1.18+ `SurfaceRules` shortcuts are N/A on
+  1.12.2.
+- Additional Lithium ports & hygiene: ported `collections.gamerules`
+  (`GameRulesMixin`) and `world.temperature_cache` (`BiomeMixin`) to
+  1.12.2, removed 95 detached 1.21-only mixin stubs from `src/main/java`,
+  eliminated all `compileJava` Mixin AP warnings (0 warnings), and added
+  guardrail/regression tests (`NoUnregisteredMixinsTest`,
+  `WorldServerTickSyncMixinTest`, `GameRulesMixinWiringTest`,
+  `BiomeTemperatureNoiseCacheTest`).
 - Client-side verification: `runClient` + integrated singleplayer world
   join (`pulsar-0.7.7-beta.jar` co-load) verified under `Xvfb` / Mesa;
   hardware-GPU visual soak remains recommended before final release.

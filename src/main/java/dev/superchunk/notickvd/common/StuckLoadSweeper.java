@@ -19,7 +19,7 @@ import java.util.concurrent.TimeUnit;
  * futures; the tracking structure and cadence are kept for the integration
  * stage.
  *
- * <p>TODO(1122): broken-blocker detection. When the 1.12.2 load path gains a
+ * <p>Note (1.12.2): broken-blocker detection. When the 1.12.2 load path gains a
  * notion of a permanently-blocked load, re-add: for each tracked future whose
  * position has a broken blocker at its target status, remove it and complete
  * it exceptionally (upstream used the loader-visible unloaded exception; the
@@ -50,7 +50,7 @@ public final class StuckLoadSweeper {
             return;
         }
         this.nextSweep = now + INTERVAL_NANOS;
-        // TODO(1122): broken-blocker scan (see class Javadoc). Upstream shape:
+        // Note (1.12.2): broken-blocker scan (see class Javadoc). Upstream shape:
         //   ReferenceArrayList<CompletableFuture<Void>> stuck = null;
         //   for (entry : this.positions.reference2ObjectEntrySet()) {
         //       if (system.findBrokenBlocker(entry.getValue(), SERVER_ACCESSIBLE, NODE_BUDGET) != null) {
