@@ -26,6 +26,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
     private ComparatorUpdatePattern cachedComparatorUpdatePattern;
 
     private boolean signalStrengthOverride;
+    private boolean trackingAllStacks = true;
 
     private long modCount;
     private int occupiedSlots;
@@ -47,6 +48,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
 
         this.occupiedSlots = 0;
         this.fullSlots = 0;
+        this.trackingAllStacks = true;
         int size = this.size();
         for (int i = 0; i < size; i++) {
             ItemStack stack = this.get(i);
@@ -55,8 +57,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
                 if (stack.getMaxStackSize() <= stack.getCount()) {
                     this.fullSlots++;
                 }
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) stack).lithium$subscribe(this, i);
+                this.subscribeStack(stack, i);
             }
         }
 
@@ -80,6 +81,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
         //fix occupied/full slot counters
         this.occupiedSlots = 0;
         this.fullSlots = 0;
+        this.trackingAllStacks = true;
         int size = this.size();
         //noinspection ForLoopReplaceableByForEach
         for (int i = 0; i < size; i++) {
@@ -89,15 +91,13 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
                 if (stack.getMaxStackSize() <= stack.getCount()) {
                     this.fullSlots++;
                 }
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) stack).lithium$unsubscribe(this);
+                this.unsubscribeStack(stack);
             }
         }
         for (int i = 0; i < size; i++) {
             ItemStack stack = this.get(i);
             if (!stack.isEmpty()) {
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) stack).lithium$subscribe(this, i);
+                this.subscribeStack(stack, i);
             }
         }
 
@@ -128,21 +128,18 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
         // At this point, the LithiumStackList unsubscribed from the stack when it reached 0.
         // Handle: If the previous == element, and the stack is not subscribed, we handle it as if an empty stack was replaced.
         if (previous == element && !element.isEmpty()) {
-            //noinspection unchecked
-            boolean notSubscribed = ((ChangePublisher<ItemStack>) (Object) previous).lithium$isSubscribedWithData(this, index);
-            if (!notSubscribed)  {
+            boolean subscribed = this.isStackSubscribedWithData(previous, index);
+            if (!subscribed) {
                 previous = ItemStack.EMPTY;
             }
         }
 
         if (previous != element) {
             if (!previous.isEmpty()) {
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) previous).lithium$unsubscribeWithData(this, index);
+                this.unsubscribeStackWithData(previous, index);
             }
             if (!element.isEmpty()) {
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) element).lithium$subscribe(this, index);
+                this.subscribeStack(element, index);
             }
 
             this.occupiedSlots += (previous.isEmpty() ? 1 : 0) - (element.isEmpty() ? 1 : 0);
@@ -157,8 +154,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
     public void add(int slot, ItemStack element) {
         super.add(slot, element);
         if (!element.isEmpty()) {
-            //noinspection unchecked
-            ((ChangePublisher<ItemStack>) (Object) element).lithium$subscribe(this, this.indexOf(element));
+            this.subscribeStack(element, this.indexOf(element));
         }
         this.changedALot();
     }
@@ -167,8 +163,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
     public ItemStack remove(int index) {
         ItemStack previous = super.remove(index);
         if (!previous.isEmpty()) {
-            //noinspection unchecked
-            ((ChangePublisher<ItemStack>) (Object) previous).lithium$unsubscribeWithData(this, index);
+            this.unsubscribeStackWithData(previous, index);
         }
         this.changedALot();
         return previous;
@@ -180,8 +175,7 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
         for (int i = 0; i < size; i++) {
             ItemStack stack = this.get(i);
             if (!stack.isEmpty()) {
-                //noinspection unchecked
-                ((ChangePublisher<ItemStack>) (Object) stack).lithium$unsubscribeWithData(this, i);
+                this.unsubscribeStackWithData(stack, i);
             }
         }
         super.clear();
@@ -195,6 +189,9 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
     public int getSignalStrength(IInventory inventory) {
         if (this.signalStrengthOverride) {
             return 0;
+        }
+        if (!this.trackingAllStacks) {
+            return this.calculateSignalStrength(inventory.getSizeInventory());
         }
         int signalStrength = this.cachedSignalStrength;
         if (signalStrength == -1) {
@@ -296,13 +293,43 @@ public class LithiumStackList extends NonNullList<ItemStack> implements LithiumD
         assert stack ==  this.get(index);
         int count = stack.getCount();
         if (newCount <= 0) {
-            //noinspection unchecked
-            ((ChangePublisher<ItemStack>) (Object) stack).lithium$unsubscribeWithData(this, index);
+            this.unsubscribeStackWithData(stack, index);
         }
         int maxCount = stack.getMaxStackSize();
         this.occupiedSlots -= newCount <= 0 ? 1 : 0;
         this.fullSlots += (newCount >= maxCount ? 1 : 0) - (count >= maxCount ? 1 : 0);
 
         this.changed();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void subscribeStack(ItemStack stack, int index) {
+        if ((Object) stack instanceof ChangePublisher) {
+            ((ChangePublisher<ItemStack>) (Object) stack).lithium$subscribe(this, index);
+        } else {
+            this.trackingAllStacks = false;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void unsubscribeStack(ItemStack stack) {
+        if ((Object) stack instanceof ChangePublisher) {
+            ((ChangePublisher<ItemStack>) (Object) stack).lithium$unsubscribe(this);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void unsubscribeStackWithData(ItemStack stack, int index) {
+        if ((Object) stack instanceof ChangePublisher) {
+            ((ChangePublisher<ItemStack>) (Object) stack).lithium$unsubscribeWithData(this, index);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private boolean isStackSubscribedWithData(ItemStack stack, int index) {
+        if ((Object) stack instanceof ChangePublisher) {
+            return ((ChangePublisher<ItemStack>) (Object) stack).lithium$isSubscribedWithData(this, index);
+        }
+        return true;
     }
 }

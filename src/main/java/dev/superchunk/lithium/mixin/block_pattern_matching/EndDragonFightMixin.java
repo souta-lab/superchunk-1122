@@ -27,7 +27,9 @@ public class EndDragonFightMixin {
     )
     private void setPatternToDragonPattern(WorldServer worldServer, NBTTagCompound compound, CallbackInfo ci) {
         //Small todo: Find a way to not hardcode this, as this breaks mod compatibility when modifying the exit portal pattern
-        // BlockPatternMixin が切り離されている間は portalPattern が Extended を実装しないため、ガード付きで呼ぶ。
+        // q-0289: BlockPatternMixin is registered in mixins.superchunk.lithium.json and
+        // implements BlockPatternExtended on BlockPattern; keep the instanceof guard for safety
+        // (e.g. LoliASM stand-down or non-mixin test environments).
         if (this.portalPattern instanceof BlockPatternExtended) {
             ((BlockPatternExtended) this.portalPattern).lithium$setRequiredBlock(Blocks.BEDROCK, 41);
         }
