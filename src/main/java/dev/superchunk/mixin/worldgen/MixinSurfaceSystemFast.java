@@ -43,10 +43,8 @@ public abstract class MixinSurfaceSystemFast {
     @Shadow private NoiseGeneratorPerlin surfaceNoise;
     @Shadow private double[] depthBuffer;
 
-    @Inject(method = {
-            "replaceBiomeBlocks(IILnet/minecraft/world/chunk/ChunkPrimer;[Lnet/minecraft/world/biome/Biome;)V",
-            "func_185977_a(IILnet/minecraft/world/chunk/ChunkPrimer;[Lnet/minecraft/world/biome/Biome;)V"
-    }, at = @At("HEAD"), cancellable = true, remap = false, require = 0)
+    @Inject(method = "replaceBiomeBlocks(IILnet/minecraft/world/chunk/ChunkPrimer;[Lnet/minecraft/world/biome/Biome;)V",
+            at = @At("HEAD"), cancellable = true, require = 0)
     private void superchunk$fastSurfacePass(
             int chunkX,
             int chunkZ,

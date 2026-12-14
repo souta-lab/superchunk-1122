@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
 import dev.superchunk.lithium.api.inventory.LithiumInventory;
@@ -14,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * 1.12.2 mapping: AbstractContainerMenu#getRedstoneSignalFromContainer(Container)
  * -> Container#calcRedstoneFromInventory(IInventory) (static). Injection point kept at the
  * first getSizeInventory() call inside it, returning the cached LithiumStackList signal strength.
- * TODO(verify): injection point (INVOKE ordinal 0 on getSizeInventory).
+ * Note (1.12.2): injection point (INVOKE ordinal 0 on getSizeInventory).
  */
 @Mixin(Container.class)
 public abstract class AbstractContainerMenuMixin {

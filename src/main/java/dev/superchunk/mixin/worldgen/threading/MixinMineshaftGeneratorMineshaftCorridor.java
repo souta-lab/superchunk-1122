@@ -1,6 +1,5 @@
 /*
  * Upstream: dev/superchunk/com/ishland/c2me/fixes/worldgen/threading_issues/mixin/threading/MixinMineshaftGeneratorMineshaftCorridor.java
- * Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
  */
 package dev.superchunk.mixin.worldgen.threading;
 

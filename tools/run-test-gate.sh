@@ -92,13 +92,17 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 152, "failures": 0, "errors": 0, "skipped": 9}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 152 / skipped 9 / 39 suites)
+expected = {"tests": 157, "failures": 0, "errors": 0, "skipped": 9}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 157 / skipped 9 / 43 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
+    "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.SuperChunkMixinPluginStandDownTest": (3, 0),
+    "dev.superchunk.WorldServerTickSyncMixinTest": (2, 0),
+    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": (1, 0),
+    "dev.superchunk.lithium.GameRulesMixinWiringTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.AsyncSerializationManagerTest": (1, 0),
     "dev.superchunk.chunkio.DirectChunkNbtEncoderTest": (3, 0),
@@ -151,6 +155,19 @@ expected_cases = {
         ("pulsarAloneKeepsChunkFastBuilder()", False),
         ("rivalAloneStandsDownChunkFastBuilder()", False),
         ("rivalWinsWhenBothPresent()", False),
+    },
+    "dev.superchunk.NoUnregisteredMixinsTest": {
+        ("allMixinClassesAreRegisteredAndAllRegisteredMixinsExist()", False),
+    },
+    "dev.superchunk.WorldServerTickSyncMixinTest": {
+        ("tickSyncMixinIsRegisteredAndCoversAllTickListEntryPoints()", False),
+        ("concurrentOffThreadEnqueueDrainsAllOpsWithoutLoss()", False),
+    },
+    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": {
+        ("cachedNoiseIsBitExactAcrossCoordinatesAndEdgeCases()", False),
+    },
+    "dev.superchunk.lithium.GameRulesMixinWiringTest": {
+        ("gameRulesMixinIsRegisteredWithReadAndInvalidationHooks()", False),
     },
     "dev.superchunk.SuperChunkMixinPluginStandDownTest": {
         ("loliAsmDoesNotStandDownNonOverlappingLithiumClusters()", False),

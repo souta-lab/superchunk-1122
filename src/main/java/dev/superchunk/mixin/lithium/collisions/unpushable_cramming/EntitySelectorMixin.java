@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.unpushable_cramming;
 
 import com.google.common.base.Predicate;
@@ -23,7 +22,7 @@ import javax.annotation.Nullable;
  * composition as a pushable-entity query. 1.12.2 predicates are Guava
  * Predicate, so the marker is a Guava-Predicate wrapper here (upstream
  * EntityPushablePredicate implements java.util.function.Predicate).
- * TODO(verify): injection point (the Predicates.and INVOKE inside
+ * Note (1.12.2): injection point (the Predicates.and INVOKE inside
  * getTeamCollisionPredicate; ordinal may be needed if other and() calls
  * share the method).
  */

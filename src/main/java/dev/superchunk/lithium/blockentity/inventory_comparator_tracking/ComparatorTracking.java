@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.blockentity.inventory_comparator_tracking;
 
 import net.minecraft.block.Block;
@@ -16,7 +15,7 @@ import net.minecraft.world.chunk.Chunk;
 // BlockEntityGetter#lithium$getLoadedExistingBlockEntity ->
 // Chunk#getTileEntity(pos, CHECK) (World#getTileEntity would CREATE the TE).
 // DirectionConstants.HORIZONTAL inlined (no such class in wt-tick245 yet).
-// TODO(verify): BlockEntityGetter equivalent / loaded-check semantics.
+// Note (1.12.2): BlockEntityGetter equivalent / loaded-check semantics.
 public class ComparatorTracking {
 
     private static final EnumFacing[] HORIZONTAL = new EnumFacing[] {

@@ -19,6 +19,7 @@
     "collections.block_entity_tickers.LevelChunkMixin",
     "collections.entity_by_type.ClassInstanceMultiMapMixin",
     "collections.entity_filtering.ClassInstanceMultiMapMixin",
+    "collections.gamerules.GameRulesMixin",
     "collections.goals.GoalSelectorMixin",
     "entity.equipment_tracking.ArmorStandMixin",
     "entity.equipment_tracking.MobMixin",
@@ -42,8 +43,8 @@
     "util.inventory_change_listening.BaseContainerBlockEntityMixin",
     "util.inventory_change_listening.BlockEntityMixin",
     "util.inventory_change_listening.StackListReplacementTracking$AbstractFurnaceBlockEntityMixin",
-    "util.inventory_change_listening.StackListReplacementTracking$BrewingStandBlockEntityMixin",
     "util.inventory_change_listening.StackListReplacementTracking$BaseContainerBlockEntityMixin",
+    "util.inventory_change_listening.StackListReplacementTracking$BrewingStandBlockEntityMixin",
     "util.inventory_change_listening.StackListReplacementTracking$ChestBlockEntityMixin",
     "util.inventory_change_listening.StackListReplacementTracking$DispenserBlockEntityMixin",
     "util.inventory_change_listening.StackListReplacementTracking$HopperBlockEntityMixin",
@@ -54,7 +55,8 @@
     "util.world_border_listener.WorldBorderMixin",
     "world.explosions.block_raycast.ExplosionMixin",
     "world.inline_block_access.LevelChunkMixin",
-    "world.inline_block_access.LevelMixin"
+    "world.inline_block_access.LevelMixin",
+    "world.temperature_cache.BiomeMixin"
   ],
   "client": [],
   "server": []

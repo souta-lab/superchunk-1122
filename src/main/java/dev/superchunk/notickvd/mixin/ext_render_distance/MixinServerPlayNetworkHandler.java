@@ -26,7 +26,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * distance as a GUI setting, and the server's sending radius is the global
  * {@code PlayerChunkMap} view distance, not a per-player field.
  *
- * <p>TODO(1122): per-player render-distance application. The override is
+ * <p>Note (1.12.2): per-player render-distance application. The override is
  * recorded sticky here; consuming it requires per-player radius support in
  * the 1.12.2 sending path (PlayerChunkMapEntry listener ranges), which does
  * not exist yet and is not invented in this transcription. The log line and
@@ -50,7 +50,7 @@ public abstract class MixinServerPlayNetworkHandler implements IRenderDistanceOv
     public void c2me_notickvd$setRenderDistance(int renderDistance) {
         this.superchunk$hasRenderDistanceOverride = true;
         this.superchunk$renderDistanceOverride = renderDistance;
-        // TODO(1122): apply to the player's sending radius once per-player
+        // Note (1.12.2): apply to the player's sending radius once per-player
         // radius exists in the 1.12.2 sending path (see class Javadoc).
         if (this.player != null) {
             SUPERCHUNK_LOGGER.info("{} render distance override recorded as {} (ext render distance)",
@@ -66,7 +66,7 @@ public abstract class MixinServerPlayNetworkHandler implements IRenderDistanceOv
     @Inject(method = "processClientSettings", at = @At("RETURN"), require = 0)
     private void superchunk$reapplyOverrideAfterClientSettings(CallbackInfo ci) {
         if (this.superchunk$hasRenderDistanceOverride) {
-            // TODO(1122): re-apply the sticky override after the vanilla
+            // Note (1.12.2): re-apply the sticky override after the vanilla
             // settings packet (upstream restored the synced view distance
             // here). No per-player field to restore into yet.
             SUPERCHUNK_LOGGER.debug("re-applying sticky render distance {} after client settings",

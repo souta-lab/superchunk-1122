@@ -27,7 +27,7 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
  *       nothing else ever raises it, so {@link #init()} raises it to
  *       {@link #maxRenderDistance()} directly through the public
  *       {@code setValueMax} instead of a mixin.</li>
- *   <li>TODO(1122): upstream checked channel presence on the connection
+ *   <li>Note (1.12.2): upstream checked channel presence on the connection
  *       before sending. Forge 1.12.2 SimpleNetworkWrapper has no equivalent
  *       query on the client handler here, so the send is attempted and
  *       failures fall through to vanilla view distance (logged).</li>

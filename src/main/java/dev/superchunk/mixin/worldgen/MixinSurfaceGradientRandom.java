@@ -34,10 +34,8 @@ import java.util.Random;
 @Mixin(Biome.class)
 public abstract class MixinSurfaceGradientRandom {
 
-    @Inject(method = {
-            "generateBiomeTerrain(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
-            "func_180628_b(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V"
-    }, at = @At("HEAD"), cancellable = true, remap = false, require = 0)
+    @Inject(method = "generateBiomeTerrain(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/chunk/ChunkPrimer;IID)V",
+            at = @At("HEAD"), cancellable = true, require = 0)
     private void superchunk$fastSurfaceGradientTerrain(
             World worldIn,
             Random rand,

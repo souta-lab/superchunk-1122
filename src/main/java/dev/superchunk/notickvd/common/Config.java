@@ -105,7 +105,7 @@ public final class Config {
     private static Properties peekProperties() {
         if (!peekTried) {
             peekTried = true;
-            // TODO(1122): the config directory is resolved relative to the
+            // Note (1.12.2): the config directory is resolved relative to the
             // launch working directory here because FML's Loader is not yet
             // usable at mixin-application time. Integration stage should
             // pass event.getModConfigurationDirectory() through instead.

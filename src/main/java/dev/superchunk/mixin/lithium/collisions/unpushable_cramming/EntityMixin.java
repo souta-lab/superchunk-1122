@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.unpushable_cramming;
 
 import net.minecraft.block.state.IBlockState;
@@ -25,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * per-tick invalidation -> Entity#onEntityUpdate HEAD (upstream baseTick
  * before isPassenger). The BlockCachingEntity interface itself (upstream
  * common/entity/pushable) is not part of this category; its methods are
- * kept as plain lithium$ methods. TODO(verify): injection points.
+ * kept as plain lithium$ methods. Note (1.12.2): injection points.
  */
 @Mixin(Entity.class)
 public abstract class EntityMixin {
@@ -33,7 +32,7 @@ public abstract class EntityMixin {
     @Unique
     private IBlockState lithium$cachedFeetBlockState;
 
-    // TODO(verify): injection point. Upstream:
+    // Note (1.12.2): injection point. Upstream:
     //   @Inject(method="setPosRaw(DDD)V", at=@At(INVOKE SectionPos#blockToSectionCoord, BEFORE))
     //   onPositionChanged -> lithium$OnBlockCacheDeleted()
     @Inject(method = "setPosition", at = @At("HEAD"))
@@ -41,7 +40,7 @@ public abstract class EntityMixin {
         this.lithium$OnBlockCacheDeleted();
     }
 
-    // TODO(verify): injection point. Upstream:
+    // Note (1.12.2): injection point. Upstream:
     //   @Inject(method="baseTick()V", at=@At(INVOKE Entity#isPassenger()Z, BEFORE))
     //   onBaseTick -> lithium$OnBlockCacheDeleted()
     @Inject(method = "onEntityUpdate", at = @At("HEAD"))
@@ -49,7 +48,7 @@ public abstract class EntityMixin {
         this.lithium$OnBlockCacheDeleted();
     }
 
-    // TODO(verify): injection point. Upstream caches after
+    // Note (1.12.2): injection point. Upstream caches after
     // Level#getBlockState inside Entity#getInBlockState (INVOKE_ASSIGN):
     //   onBlockCached -> lithium$OnBlockCacheSet(this.inBlockState)
     // 1.12.2 has no getInBlockState; the set-side hook is left unhooked and

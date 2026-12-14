@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
 import dev.superchunk.lithium.hopper.HopperHelper;
@@ -15,7 +14,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * 1.12.2 mapping: neoforge LevelMixin target Level#markAndNotifyBlock(BlockPos, LevelChunk,
  * BlockState, BlockState, int, int) exists as World#markAndNotifyBlock(BlockPos, Chunk,
  * IBlockState, IBlockState, int) (no maxUpdateDepth). The onBlockStateChange invoke moved:
- * here notifyBlockUpdate is the INVOKE anchor. TODO(verify): injection point.
+ * here notifyBlockUpdate is the INVOKE anchor. Note (1.12.2): injection point.
  */
 @Mixin(World.class)
 public class LevelMixin {

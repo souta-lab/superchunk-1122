@@ -44,9 +44,8 @@ public abstract class ChunkGeneratorEndMixin {
     // Note the End setBlocksInChunk SRG name (func_180518_a) differs from the
     // Overworld one (func_185976_a). On any fallback signal the injection does
     // not cancel and vanilla generation proceeds unchanged.
-    @Inject(method = {"setBlocksInChunk(IILnet/minecraft/world/chunk/ChunkPrimer;)V",
-            "func_180518_a(IILnet/minecraft/world/chunk/ChunkPrimer;)V"},
-            at = @At("HEAD"), remap = false, cancellable = true, require = 1, allow = 1)
+    @Inject(method = "setBlocksInChunk(IILnet/minecraft/world/chunk/ChunkPrimer;)V",
+            at = @At("HEAD"), cancellable = true, require = 1, allow = 1)
     private void superchunk$generateBaseTerrain(int x, int z, ChunkPrimer primer, CallbackInfo ci) {
         if (NetherEndGpuTerrain.tryGenerateEnd((ChunkGeneratorEnd) (Object) this, x, z, primer)) {
             ci.cancel();

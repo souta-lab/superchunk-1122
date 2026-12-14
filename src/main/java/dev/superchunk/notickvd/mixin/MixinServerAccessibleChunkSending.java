@@ -20,7 +20,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
  * machinery exists in 1.12.2: there are no chunk statuses, no proto/full
  * chunk split, and chunk sending is {@code PlayerChunkMapEntry.sendToPlayers}.
  *
- * <p>TODO(1122): the whole status-pipeline half of the upstream file has no
+ * <p>Note (1.12.2): the whole status-pipeline half of the upstream file has no
  * 1.12.2 counterpart:
  * <ul>
  *   <li>neighbour LIGHT dependencies - 1.12.2 lighting is computed inside
@@ -50,7 +50,7 @@ public abstract class MixinServerAccessibleChunkSending {
 
     @Inject(method = "<clinit>", at = @At("RETURN"))
     private static void superchunk$onCLInit(CallbackInfo ci) {
-        // TODO(1122): upstream built KeyStatusPair deps against the LIGHT
+        // Note (1.12.2): upstream built KeyStatusPair deps against the LIGHT
         // status here; see class Javadoc. Offsets kept for shape parity.
         superchunk$neighbourDeps = new long[]{
                 ChunkPos.asLong(-1, -1),

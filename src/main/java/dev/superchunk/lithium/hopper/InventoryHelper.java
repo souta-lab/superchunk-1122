@@ -1,7 +1,6 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.hopper;
 
-// TODO(verify): LithiumInventory is transcribed by the api/inventory category (assumed package below).
+// Note (1.12.2): LithiumInventory is transcribed by the api/inventory category (assumed package below).
 import dev.superchunk.lithium.api.inventory.LithiumInventory;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.NonNullList;

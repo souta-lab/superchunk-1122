@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.blockentityticking.sleeping.hopper;
 
 import dev.superchunk.lithium.blockentity.SleepingBlockEntity;
@@ -18,7 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 // isOnCooldown() -> isOnTransferCooldown(); setCooldown(I) ->
 // setTransferCooldown(int): 7-tick transfer cooldown value preserved.
 // tickedGameTime field exists with the same name/type in 1.12.2.
-// TODO(verify): ordinal/RETURN point in update() corresponding to upstream
+// Note (1.12.2): ordinal/RETURN point in update() corresponding to upstream
 // tryMoveItems RETURN ordinal 2; wake-on-setTransferCooldown HEAD preserved.
 @Mixin(TileEntityHopper.class)
 public abstract class HopperBlockEntityMixin extends net.minecraft.tileentity.TileEntityLockableLoot implements SleepingBlockEntity { // q-0263: extend the target's superclass (mixin AP rejects extending the target itself)

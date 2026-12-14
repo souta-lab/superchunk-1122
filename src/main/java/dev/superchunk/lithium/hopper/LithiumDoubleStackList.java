@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 // 1.12.2 mapping: CompoundContainer -> InventoryLargeChest (CompoundContainerAccessor: upperChest/lowerChest).
 package dev.superchunk.lithium.hopper;
 

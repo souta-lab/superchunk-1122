@@ -1,9 +1,8 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.blockentity.inventory_change_tracking;
 
 import dev.superchunk.lithium.hopper.LithiumStackList;
 
-// TODO(verify): dev.superchunk.lithium.hopper.LithiumStackList is owned by
+// Note (1.12.2): dev.superchunk.lithium.hopper.LithiumStackList is owned by
 // category A (common/hopper); this file only references it, as upstream does.
 public interface InventoryChangeEmitter {
     void lithium$emitStackListReplaced();

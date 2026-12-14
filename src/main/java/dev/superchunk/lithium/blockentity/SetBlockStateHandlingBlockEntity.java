@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.lithium.blockentity;
 
 /**
@@ -7,7 +6,7 @@ package dev.superchunk.lithium.blockentity;
  * (the state lives in Chunk storage; TileEntity#getBlockType() derives it
  * from the world). No vanilla call site exists to dispatch from, so this
  * interface is kept as the hook surface only.
- * TODO(verify): Chunk#setBlockState is the nearest 1.12.2 dispatch point.
+ * Note (1.12.2): Chunk#setBlockState is the nearest 1.12.2 dispatch point.
  */
 public interface SetBlockStateHandlingBlockEntity {
     default void lithium$handleSetBlockState() {

@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.unpushable_cramming;
 
 import net.minecraft.entity.Entity;
@@ -18,7 +17,7 @@ import java.util.List;
  * 1.12.2 EntityBoat's entity-push step is inside EntityBoat#onUpdate
  * (applyEntityCollision over neighbouring entities). Its
  * World#getEntitiesWithinAABBExcludingEntity call site is the redirect
- * target below. TODO(verify): exact 1.12.2 call site.
+ * target below. Note (1.12.2): exact 1.12.2 call site.
  *
  * 1.12.2 reading: upstream redirects Level#getEntities(Entity, AABB,
  * Predicate) to WorldHelper#getPushableEntities over the
@@ -28,7 +27,7 @@ import java.util.List;
  * Chunk#entityLists (ClassInheritanceMultiMap per section-Y), consulted by
  * World#getEntitiesInAABBexcluding, so the fast path has no 1.12.2
  * equivalent and the redirect falls through to the vanilla query, keeping
- * upstream's alwaysFalse short-circuit. TODO(verify): injection point and
+ * upstream's alwaysFalse short-circuit. Note (1.12.2): injection point and
  * whether a Chunk#entityLists-based pushable scan should replace it.
  */
 @Mixin(EntityBoat.class)

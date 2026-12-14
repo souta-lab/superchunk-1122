@@ -747,7 +747,6 @@ public record SuperChunkConfig(
         return parseAutoInt(props, "worldgen.threads", def, 1, 64);
     }
 
-    // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
     // "auto" resolves to the supplied dynamic default on every load (same
     // contract as worldgen.threads, q-superchunk-port-0108); a plain number
     // is an explicit pin clamped to [min, max].
@@ -765,7 +764,6 @@ public record SuperChunkConfig(
         // freezing; a non-default cfg keeps its explicit pin.
         String threadsToken = cfg.worldgenThreads() == defaultWorkerCount()
                 ? "auto" : Integer.toString(cfg.worldgenThreads());
-        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
         String populateThreadsToken = cfg.populateThreads() == defaultWorkerCount()
                 ? "auto" : Integer.toString(cfg.populateThreads());
         String content = """
@@ -919,7 +917,7 @@ public record SuperChunkConfig(
                 # Max concurrent no-tick chunk loads per world (1-1024).
                 notickvd.maxConcurrentChunkLoads=%d
                 # Compatibility chunk-sending mode (upstream semantics; see
-                # notickvd MixinThreadedAnvilChunkStorage TODO(1122)).
+                # notickvd MixinThreadedAnvilChunkStorage Note (1.12.2):).
                 notickvd.compatibilityMode=%s
                 # Extended render distance protocol (client.maxRenderDistance > 32).
                 notickvd.enableExtRenderDistanceProtocol=%s

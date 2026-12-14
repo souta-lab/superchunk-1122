@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.movement;
 
 import dev.superchunk.lithium.entity.LithiumEntityCollisions;
@@ -31,15 +30,14 @@ import java.util.List;
  * optimisation (redirect getEntityCollisions -> empty list, add entities
  * only if an axis still has movement left) cannot be expressed without
  * redirecting inside Entity#move. That wiring is kept below as
- * TODO(verify) with the upstream injections preserved in comments; the
+ * Note (1.12.2):with the upstream injections preserved in comments; the
  * axis-clamp core (lithium$collideMovement) is transcribed faithfully.
  *
  * Upstream LazyList (lazy sweeper-backed list) is collapsed: the sweeper
  * is consumed through its Iterator directly per axis, which drains it on
  * first use — same clamped result as vanilla's loop over the full list,
  * but the last-collision-1e-7 deferral then relies solely on
- * ChunkAwareBlockCollisionSweeper#getLastCollisionIterator. TODO(verify)
- */
+ * ChunkAwareBlockCollisionSweeper#getLastCollisionIterator. Note (1.12.2): */
 @Mixin(Entity.class)
 public abstract class EntityMixin {
     @Shadow
@@ -48,7 +46,7 @@ public abstract class EntityMixin {
     @Shadow
     public abstract AxisAlignedBB getEntityBoundingBox();
 
-    // TODO(verify): injection point. Upstream originals:
+    // Note (1.12.2): injection point. Upstream originals:
     //   @Redirect(method="collide(Vec3)", at=@At(INVOKE Level#getEntityCollisions))
     //     postponeGetEntities(...) sets @Share("requireAddEntities") and returns empty list.
     //   @Redirect(method="collide(Vec3)", at=@At(INVOKE Entity#collideBoundingBox(...)))

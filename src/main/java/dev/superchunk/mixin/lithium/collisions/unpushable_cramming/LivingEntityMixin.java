@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.collisions.unpushable_cramming;
 
 import com.google.common.base.Predicate;
@@ -29,7 +28,7 @@ import java.util.List;
  * falls through to the vanilla query. The climbing-cache update chain
  * (lithium$SetClimbingMobCachingSectionUpdateBehavior / OnBlockCacheSet /
  * Deleted) is preserved as flag-only state; translating it into
- * Chunk#entityLists visibility flips is TODO(verify).
+ * Chunk#entityLists visibility flips is Note (1.12.2):.
  */
 @Mixin(EntityLivingBase.class)
 public abstract class LivingEntityMixin extends Entity {
@@ -56,7 +55,7 @@ public abstract class LivingEntityMixin extends Entity {
         if (predicate instanceof dev.superchunk.lithium.collisions.PushablePredicate) {
             // upstream: WorldHelper.getPushableEntities(world, EntitySectionStorage, except, box, predicate)
             // 1.12.2: no EntitySectionStorage; fall through to the vanilla
-            // Chunk#entityLists-backed query below. TODO(verify)
+            // Chunk#entityLists-backed query below. Note (1.12.2).
         }
         return world.getEntitiesInAABBexcluding(except, box, predicate);
     }
@@ -86,7 +85,7 @@ public abstract class LivingEntityMixin extends Entity {
         //           -> ClimbingMobCachingSection#lithium$onEntityModifiedCachedBlock(this, newState)
         // 1.12.2 equivalent storage is Chunk#entityLists (ClassInheritanceMultiMap
         // per section-Y of the entity's chunk); no caching section exists to
-        // notify. TODO(verify): Chunk#entityLists-backed visibility update.
+        // notify. Note (1.12.2): Chunk#entityLists-backed visibility update.
         if (this.world.getChunkProvider().getLoadedChunk(
                 net.minecraft.util.math.MathHelper.floor(this.posX) >> 4,
                 net.minecraft.util.math.MathHelper.floor(this.posZ) >> 4) == null) {

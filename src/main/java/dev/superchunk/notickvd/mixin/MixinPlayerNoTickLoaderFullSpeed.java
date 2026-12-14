@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  * {@code notickvd.mixin.MixinPlayerNoTickLoaderFullSpeed} (SuperChunk
  * {@code player.fullSpeedLoading}: raise the no-tick concurrent-load cap).
  *
- * <p>TODO(1122): upstream raised the cap to at least
+ * <p>Note (1.12.2): upstream raised the cap to at least
  * {@code FullSpeedLoading.NOTICKVD_MAX_CONCURRENT_LOADS} when its toggle was
  * on. The full-speed-loading config/feature is not in the 1.12.2 tree yet,
  * so the redirect currently returns the configured value unchanged; wire the
@@ -30,7 +30,7 @@ public abstract class MixinPlayerNoTickLoaderFullSpeed {
             )
     )
     private int superchunk$liftConcurrentLoadCap() {
-        // TODO(1122): apply the full-speed-loading raise once ported.
+        // Note (1.12.2): apply the full-speed-loading raise once ported.
         return Config.maxConcurrentChunkLoads;
     }
 }

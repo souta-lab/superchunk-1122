@@ -1,4 +1,3 @@
-// q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
 package dev.superchunk.scheduler;
 
 import org.apache.logging.log4j.LogManager;

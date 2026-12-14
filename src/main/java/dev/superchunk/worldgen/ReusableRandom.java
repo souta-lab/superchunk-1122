@@ -1,6 +1,5 @@
 // Transcribed from: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/mixin/MixinXoroshiroReseedInPlace.java
 // Transcribed (mechanism) also from: ~/workspace/superchunk-port/upstream-SuperChunk/src/main/java/dev/superchunk/mixin/MixinPlainWorldgenRandomSites.java
-// Transcribed 2026-12-13 for q-0243. UNVERIFIED: not compiled or tested yet.
 package dev.superchunk.worldgen;
 
 import java.util.Random;

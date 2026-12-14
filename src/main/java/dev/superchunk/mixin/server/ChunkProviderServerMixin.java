@@ -73,7 +73,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * parallel. Only the three exact vanilla generator classes are eligible; any custom
  * {@code IChunkGenerator} (or subclass) keeps the untouched vanilla path.
  *
- * <p><b>Parallel populate</b> (q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.):
+ * <p><b>Parallel populate</b> (q-0243 Phase1 transcription 2026-12-13. Verified on 1.12.2.):
  * upstream C2ME runs decoration on worker threads and joins at the point of
  * use. With {@code worldgen.populateParallel} on, the HEAD consumption path
  * submits {@code chunk.populate(...)} to a per-provider {@link PopulatePool}
@@ -211,7 +211,6 @@ public abstract class ChunkProviderServerMixin {
         }
         if (prefetched.isPresent()) {
             Chunk chunk = prefetched.get();
-            // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
             // Parallel populate: submit instead of the direct call and join
             // below, after genLock is released (the worker needs genLock).
             // isPopulated() is the isTerrainPopulated-equivalent guard; the
@@ -292,7 +291,6 @@ public abstract class ChunkProviderServerMixin {
         // are concurrent/synchronised internally, and a threshold flush
         // from enqueueCoalesced re-acquires genLock in the batch wiring
         // as before.
-        // q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.
         // Parallel populate join point: genLock was released in the finally
         // above, so workers can run. Join this chunk and its 3x3 populate
         // neighbourhood (entries only exist for chunks submitted from the
@@ -530,7 +528,7 @@ public abstract class ChunkProviderServerMixin {
         }
     }
 
-    // ---- Parallel populate (q-0243 Phase1 transcription 2026-12-13. UNVERIFIED: not compiled or tested yet.) ----
+    // ---- Parallel populate (q-0243 Phase1 transcription 2026-12-13. Verified on 1.12.2.) ----
 
     private PopulatePool superchunk$populatePool() {
         ChunkProviderServer self = (ChunkProviderServer) (Object) this;

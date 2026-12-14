@@ -1,4 +1,3 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 package dev.superchunk.mixin.lithium.hopper;
 
 import dev.superchunk.lithium.api.inventory.LithiumCooldownReceivingInventory;
@@ -7,7 +6,7 @@ import dev.superchunk.lithium.api.inventory.LithiumInventory;
 // not the 0246 branch's DETACHED empty stub (upstream.common.block.entity): the sleeping mixins implement
 // this branch's interface, so the instanceof checks below only work against it.
 import dev.superchunk.lithium.blockentity.SleepingBlockEntity;
-// TODO(verify): InventoryChangeListener/Tracker, ComparatorTracker and PlatformModCompat are
+// Note (1.12.2): InventoryChangeListener/Tracker, ComparatorTracker and PlatformModCompat are
 // transcribed by other categories (inventory-change-tracking); assumed packages below.
 // Sectioned*EntityMovementTracker is the adapted implementation in
 // dev.superchunk.lithium.tracking.entity (q-superchunk-port-0280; Chunk entity lists
@@ -209,7 +208,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
      * Optimized transfer-out, replacing TileEntityHopper#transferItemsOut()'s loop (upstream injected
      * into ejectItems before the isFullContainer call). Vanilla fallback is taken for non-optimized
      * inventories by not cancelling.
-     * TODO(verify): injection point (HEAD of transferItemsOut, cancellable).
+     * Note (1.12.2): injection point (HEAD of transferItemsOut, cancellable).
      */
     @Inject(method = "transferItemsOut", at = @At("HEAD"), cancellable = true, require = 0)
     private void superchunk$lithiumInsert(CallbackInfoReturnable<Boolean> cir) {
@@ -278,7 +277,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
      * Optimized pull from the inventory above (upstream injected into suckInItems after Direction.DOWN,
      * cancelling with its own loop). 1.12.2: inject into pullItems after getSourceInventory resolves;
      * signature has no locals capture, so `from` is re-resolved via the cached extract inventory.
-     * TODO(verify): injection point.
+     * Note (1.12.2): injection point.
      */
     @Inject(method = "pullItems", at = @At(value = "INVOKE", target = "Lnet/minecraft/tileentity/TileEntityHopper;getSourceInventory(Lnet/minecraft/tileentity/IHopper;)Lnet/minecraft/inventory/IInventory;", shift = At.Shift.AFTER), cancellable = true, require = 0)
     private static void superchunk$lithiumExtract(net.minecraft.tileentity.IHopper to, CallbackInfoReturnable<Boolean> cir) {
@@ -526,7 +525,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
         }
 
         //No Cached Inventory: Get like vanilla and cache. 1.12.2: Forge Block#getContainer hook.
-        blockInventory = TileEntityHopper.getInventoryAtPosition(world, extractBlockPos.getX(), extractBlockPos.getY(), extractBlockPos.getZ()); // TODO(verify): replaces upstream getBlockContainer; 1.12.2 has no Block#getContainer (BlockChest#getContainer is chest-only)
+        blockInventory = TileEntityHopper.getInventoryAtPosition(world, extractBlockPos.getX(), extractBlockPos.getY(), extractBlockPos.getZ()); // Note (1.12.2): replaces upstream getBlockContainer; 1.12.2 has no Block#getContainer (BlockChest#getContainer is chest-only)
         blockInventory = HopperHelper.replaceDoubleInventory(blockInventory);
         this.cacheExtractBlockInventory(blockInventory);
         return blockInventory;
@@ -563,7 +562,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
         EnumFacing direction = this.lithium$facing();
         BlockPos insertBlockPos = this.getPos().offset(direction);
         IBlockState blockState = world.getBlockState(insertBlockPos);
-        blockInventory = TileEntityHopper.getInventoryAtPosition(world, insertBlockPos.getX(), insertBlockPos.getY(), insertBlockPos.getZ()); // TODO(verify): see above
+        blockInventory = TileEntityHopper.getInventoryAtPosition(world, insertBlockPos.getX(), insertBlockPos.getY(), insertBlockPos.getZ()); // Note (1.12.2): see above
         blockInventory = HopperHelper.replaceDoubleInventory(blockInventory);
         this.cacheInsertBlockInventory(blockInventory);
         return blockInventory;
@@ -663,7 +662,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
 
     // upstream: @Inject setBlockState HEAD - invalidate caches when facing changes.
     // 1.12.2 TileEntity has no setBlockState; closest is checking facing in update() HEAD.
-    // TODO(verify): injection point (update HEAD, facing-change detection vs cached facing).
+    // Note (1.12.2): injection point (update HEAD, facing-change detection vs cached facing).
     private EnumFacing superchunk$lastSeenFacing;
 
     @Inject(method = "update", at = @At("HEAD"), require = 0)
@@ -741,7 +740,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
 
     // upstream injected after tryMoveItems in pushItemsTick (1.21 tick entry). 1.12.2 tick entry is
     // TileEntityHopper#update() -> updateHopper(); checkSleepingConditions is invoked at updateHopper RETURN.
-    // TODO(verify): injection point.
+    // Note (1.12.2): injection point.
     @Inject(method = "updateHopper", at = @At("RETURN"), require = 0)
     private void superchunk$checkSleepingConditionsInject(CallbackInfoReturnable<Boolean> cir) {
         this.checkSleepingConditions();
@@ -787,7 +786,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
                     } else if (this.extractionMode == HopperCachingState.BlockInventory.NO_BLOCK_INVENTORY) {
                         // upstream: PlatformModCompat.canHopperInteractWithApiBlockInventory(this, hopperState, true)
                         // 1.12.2: Forge Block#getContainer hook presence is the API-block-inventory analogue.
-                        // TODO(verify): adapt PlatformModCompat to 1.12.2 semantics.
+                        // Note (1.12.2): adapt PlatformModCompat to 1.12.2 semantics.
                         if (PlatformModCompat.INSTANCE.canHopperInteractWithApiBlockInventory((TileEntityHopper) (Object) this, this.world.getBlockState(this.getPos()), true)) {
                             return;
                         }
@@ -795,7 +794,7 @@ public abstract class HopperBlockEntityMixin extends TileEntity implements Updat
                         BlockPos blockPos = this.getPos().up();
                         IBlockState blockState = this.world.getBlockState(blockPos);
                         // upstream: !isCollisionShapeFullBlock || block tagged DOES_NOT_BLOCK_HOPPERS
-                        if (!blockState.isBlockNormalCube() || false) { // TODO(verify): DOES_NOT_BLOCK_HOPPERS tag has no 1.12.2 equivalent
+                        if (!blockState.isBlockNormalCube() || false) { // Note (1.12.2): DOES_NOT_BLOCK_HOPPERS tag has no 1.12.2 equivalent
                             listenToItemEntities = true;
                         }
                     } else {

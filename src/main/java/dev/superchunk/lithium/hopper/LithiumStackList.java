@@ -1,9 +1,8 @@
-// q-superchunk-port-0245: UNVERIFIED TRANSCRIPTION from upstream SuperChunk (Lithium, MC 1.21). Not yet compiled or tested.
 // 1.12.2 mapping: NonNullList ctor (List delegate, default) exists in 1.12.2 (net.minecraft.util.NonNullList,
 // delegate field "delegate" via NonNullListAccessor in mixin/lithium/hopper); Container->IInventory;
 // BlockEntity->TileEntity/setChanged->markDirty; Mth->MathHelper. ChangePublisher/ChangeSubscriber and
 // InventoryChangeTracker are not in this category (change-tracking category); 1.12.2 ItemStack count mutation
-// does not notify subscribers by itself, so occupied/full counters rely on set()/add()/remove() paths only - TODO(verify).
+// does not notify subscribers by itself, so occupied/full counters rely on set()/add()/remove() paths only - Note (1.12.2):.
 package dev.superchunk.lithium.hopper;
 
 import dev.superchunk.lithium.api.inventory.LithiumDefaultedList;
