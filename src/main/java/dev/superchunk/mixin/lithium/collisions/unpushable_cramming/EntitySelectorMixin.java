@@ -38,15 +38,11 @@ public abstract class EntitySelectorMixin {
             method = "getTeamCollisionPredicate",
             at = @At(
                     value = "INVOKE",
-                    target = "Lcom/google/common/base/Predicates;and(Lcom/google/common/base/Predicate;Ljava/lang/Iterable;)Lcom/google/common/base/Predicate;"
+                    target = "Lcom/google/common/base/Predicates;and(Lcom/google/common/base/Predicate;Lcom/google/common/base/Predicate;)Lcom/google/common/base/Predicate;",
+                    remap = false
             )
     )
-    private static <T> Predicate<T> getEntityPushablePredicate(Predicate<T> first, Iterable<? extends Predicate<? super T>> second) {
-        // upstream: EntityPushablePredicate.and(first, second)
-        // 1.12.2 getTeamCollisionPredicate calls Predicates.and(NOT_SPECTATING, predicate)
-        // (two-arg overload); this handler signature follows that call's
-        // static target. TODO(verify): descriptor (may need the 2-arg
-        // Predicates.and(Predicate, Predicate) instead).
-        return new PushablePredicate<T>(first, null);
+    private static <T> Predicate<T> getEntityPushablePredicate(Predicate<T> first, Predicate<? super T> second) {
+        return new PushablePredicate<T>(first, second);
     }
 }
