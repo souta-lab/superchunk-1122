@@ -33,7 +33,7 @@ public abstract class LevelChunkMixin {
     public abstract TileEntity getTileEntity(BlockPos pos, Chunk.EnumCreateEntityType creationMode);
 
     @Redirect(method = "setBlockState",
-            at = @At(value = "INVOKE", target = "Lnet/minecraft/block/Block;createTileEntity(Lnet/minecraft/world/World;Lnet/minecraft/block/state/IBlockState;)Lnet/minecraft/tileentity/TileEntity;"))
+            at = @At(value = "INVOKE", target = "Lnet/minecraft/block/Block;createTileEntity(Lnet/minecraft/world/World;Lnet/minecraft/block/state/IBlockState;)Lnet/minecraft/tileentity/TileEntity;", remap = false))
     private TileEntity superchunk$createBlockEntityWithCachedStateFix(Block block, World world, IBlockState state) {
         // Modded blocks are not always the same as state.getBlock(), use their object if valid.
         // The mixin target Chunk is available via (Chunk)(Object)this in the real

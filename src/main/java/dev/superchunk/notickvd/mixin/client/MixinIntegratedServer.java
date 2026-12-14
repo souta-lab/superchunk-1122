@@ -2,9 +2,7 @@ package dev.superchunk.notickvd.mixin.client;
 
 import net.minecraft.server.integrated.IntegratedServer;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.management.PlayerList;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -29,9 +27,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(IntegratedServer.class)
 public abstract class MixinIntegratedServer {
 
-    @Shadow
-    public abstract PlayerList getPlayerList();
-
     @Inject(method = "tick", at = @At("RETURN"), require = 0)
     private void superchunk$afterTick(CallbackInfo ci) {
         // TODO(1122): upstream per-player loop was:
@@ -42,7 +37,7 @@ public abstract class MixinIntegratedServer {
         //   }
         // No batched chunk sender exists in 1.12.2 (see class Javadoc).
         MinecraftServer server = (MinecraftServer) (Object) this;
-        if (server != null && this.getPlayerList() != null) {
+        if (server != null && server.getPlayerList() != null) {
             // Hook retained; intentionally no sending work here yet.
         }
     }

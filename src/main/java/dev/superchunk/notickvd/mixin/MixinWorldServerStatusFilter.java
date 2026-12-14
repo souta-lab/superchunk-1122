@@ -26,7 +26,7 @@ public abstract class MixinWorldServerStatusFilter {
 
     // The redirected call is a this-call (receiver is the WorldServer
     // itself), so the handler takes the receiver as its first parameter.
-    @Redirect(method = "updateBlocks", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/WorldServer;getPersistentChunkIterable(Ljava/util/Iterator;)Ljava/util/Iterator;"), require = 0)
+    @Redirect(method = "updateBlocks", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/WorldServer;getPersistentChunkIterable(Ljava/util/Iterator;)Ljava/util/Iterator;", remap = false))
     private Iterator<Chunk> superchunk$filterNoTickOnlyChunks(WorldServer self, Iterator<Chunk> chunkIterator) {
         Iterator<Chunk> persistent = self.getPersistentChunkIterable(chunkIterator);
         return new FilteredChunkIterator(persistent, self);
