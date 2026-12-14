@@ -6,6 +6,8 @@ import dev.superchunk.gpu.GpuConfig;
 import dev.superchunk.gpu.GpuTerrainBatcher;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.gpu.VkComputeBackend;
+import dev.superchunk.worldgen.ChunkRegionLock;
+import dev.superchunk.worldgen.ParallelOverworldGenerator;
 import dev.superchunk.com.ishland.c2me.base.common.scheduler.SchedulingManager;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemHolder;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemTicket;
@@ -120,7 +122,12 @@ public final class ChunkSystem {
     private final IChunkGenerator generator;
     private final IChunkLoader chunkLoader;
     private final Long2ObjectMap<Chunk> loadedChunks;
+    private static final java.util.Map<ChunkProviderServer, ChunkSystem> BY_PROVIDER =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
     private final ReentrantLock genLock;
+    private final ParallelOverworldGenerator parallelOverworld;
+    private final ChunkRegionLock populateRegionLock = new ChunkRegionLock();
     private final int ringRadius;
     /** The server thread (captured at construction, which happens inside a server-thread provideChunk). */
     private final Thread ownerThread;
@@ -152,9 +159,34 @@ public final class ChunkSystem {
         this.chunkLoader = chunkLoader;
         this.loadedChunks = loadedChunks;
         this.genLock = genLock;
+        this.parallelOverworld = ParallelOverworldGenerator.tryCreate(generator);
         this.ringRadius = Math.max(0, ringRadius);
         this.ownerThread = Thread.currentThread();
         this.scheduling = new SchedulingManager(this, workerThreads);
+        BY_PROVIDER.put(provider, this);
+    }
+
+    /** Looks up (creating via one spawn-center provideChunk if needed) the ChunkSystem for {@code provider}. */
+    public static ChunkSystem getOrCreateForSpawn(ChunkProviderServer provider) {
+        return BY_PROVIDER.get(provider);
+    }
+
+    /**
+     * Pre-submits the 25x25 vanilla spawn grid into the scheduler at high
+     * BASE priority so all CPU workers generate the spawn region in parallel.
+     */
+    public void prewarmSpawnGrid(int spawnX, int spawnZ) {
+        for (int k = -192; k <= 192; k += 16) {
+            for (int l = -192; l <= 192; l += 16) {
+                int cx = (spawnX + k) >> 4;
+                int cz = (spawnZ + l) >> 4;
+                long key = ChunkPos.asLong(cx, cz);
+                if (this.registeredChunks.containsKey(key) || this.loadedChunks.containsKey(key)) {
+                    continue;
+                }
+                this.scheduling.demandPrewarm(key);
+            }
+        }
     }
 
     // ------------------------------------------------------------------
@@ -203,14 +235,18 @@ public final class ChunkSystem {
         // BASE stage would deadlock. Materialize BASE inline on this thread
         // first, then demand ACCESSIBLE (which only needs main-thread register
         // and never touches genLock).
-        if (this.genLock.isHeldByCurrentThread()) {
+        if (this.genLock.isHeldByCurrentThread() || this.populateRegionLock.isHeldByCurrentThread()) {
             ItemHolder<Long, Chunk, ChunkSystem> existingHolder = this.scheduling.holder(key);
             if (existingHolder == null || existingHolder.getStatus().ordinal() < ChunkStage.BASE.ordinal()) {
                 Chunk materialized = loadFromDiskOrNull(x, z);
                 if (materialized == null) {
-                    tryBatchPrefetchGpu(x, z);
                     try {
-                        materialized = this.generator.generateChunk(x, z);
+                        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+                            materialized = this.parallelOverworld.generateChunk(x, z);
+                        } else {
+                            tryBatchPrefetchGpu(x, z);
+                            materialized = this.generator.generateChunk(x, z);
+                        }
                     } catch (Throwable t) {
                         throw generationCrash(t, x, z);
                     }
@@ -493,6 +529,26 @@ public final class ChunkSystem {
             STAT_FROM_DISK.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         }
+        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+            Chunk registered = this.registeredChunks.get(key);
+            if (registered != null) {
+                holder.getItem().set(registered);
+                return CompletableFuture.completedFuture(null);
+            }
+            Chunk chunk;
+            try {
+                chunk = this.parallelOverworld.generateChunk(x, z);
+            } catch (Throwable t) {
+                return CompletableFuture.failedFuture(generationCrash(t, x, z));
+            }
+            if (chunk == null) {
+                return CompletableFuture.failedFuture(new IllegalStateException(
+                        "Chunk generator returned null for (" + x + ", " + z + ")"));
+            }
+            holder.getItem().set(chunk);
+            STAT_GENERATED.incrementAndGet();
+            return CompletableFuture.completedFuture(null);
+        }
         lockGenSafely();
         try {
             Chunk registered = this.registeredChunks.get(key);
@@ -605,6 +661,31 @@ public final class ChunkSystem {
         if (chunk == null || this.registeredChunks.get(key) != chunk) {
             return CompletableFuture.failedFuture(
                     new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
+        }
+        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+            int[] stripes;
+            if (Thread.currentThread() == this.ownerThread) {
+                while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {
+                    if (!this.scheduling.executeOne(StatusAdvancingScheduler.TaskFilter.MAIN)) {
+                        LockSupport.parkNanos(50_000L);
+                    }
+                }
+            } else {
+                stripes = this.populateRegionLock.lockRegion(x, z);
+            }
+            try {
+                if (this.registeredChunks.get(key) != chunk) {
+                    return CompletableFuture.failedFuture(
+                            new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
+                }
+                chunk.populate(this.provider, this.parallelOverworld.workerGenerator());
+                STAT_POPULATE_RUNS.incrementAndGet();
+                return CompletableFuture.completedFuture(null);
+            } catch (Throwable t) {
+                return CompletableFuture.failedFuture(t);
+            } finally {
+                this.populateRegionLock.unlockRegion(stripes);
+            }
         }
         lockGenSafely();
         try {

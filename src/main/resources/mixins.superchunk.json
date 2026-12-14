@@ -6,6 +6,7 @@
   "plugin": "dev.superchunk.SuperChunkMixinPlugin",
   "mixins": [
     "worldgen.IntCacheMixin",
+    "worldgen.BiomeProviderThreadLocalMixin",
     "worldgen.ChunkFastBuilderMixin",
     "worldgen.ChunkGeneratorEndMixin",
     "worldgen.ChunkGeneratorHellMixin",
@@ -20,6 +21,8 @@
     "chunkio.AnvilChunkLoaderReadMixin",
     "chunkio.AnvilChunkLoaderWriteMixin",
     "server.ChunkProviderServerMixin",
+    "server.MinecraftServerSpawnMixin",
+    "server.EntityTrackerSyncMixin",
     "server.WorldServerTickSyncMixin",
     "server.EnhancedAutosaveServerMixin",
     "server.EnhancedAutosaveChunkLoaderMixin",

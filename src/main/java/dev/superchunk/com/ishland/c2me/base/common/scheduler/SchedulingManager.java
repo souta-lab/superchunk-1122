@@ -80,9 +80,20 @@ public final class SchedulingManager {
         return this.scheduler.addTicket(key, target, PRIORITY_DEMAND);
     }
 
-    /** Places a ticket at the populate priority. */
+    /** Places a high-priority BASE prewarm ticket (outranks populate so workers finish terrain first). */
+    public void demandPrewarm(long key) {
+        this.scheduler.addTicket(key, ChunkStage.BASE, PRIORITY_DEMAND - 1);
+    }
+
+    /**
+     * Places a ticket at a 4x4 graph-colored populate priority (50..65) so
+     * workers simultaneously pull chunks >= 4 apart with zero 3x3 lock contention.
+     */
     public void demandPopulate(long key) {
-        this.scheduler.addTicket(key, ChunkStage.POPULATED, PRIORITY_POPULATE);
+        int x = (int) key;
+        int z = (int) (key >> 32);
+        int color = ((x & 3) << 2) | (z & 3);
+        this.scheduler.addTicket(key, ChunkStage.POPULATED, PRIORITY_POPULATE + color);
     }
 
     /** Places a ring ticket at the distance-scaled ring priority. */

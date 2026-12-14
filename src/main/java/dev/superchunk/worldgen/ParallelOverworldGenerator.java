@@ -1,0 +1,231 @@
+package dev.superchunk.worldgen;
+
+import net.minecraft.world.World;
+import net.minecraft.world.biome.Biome;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.ChunkPrimer;
+import net.minecraft.world.gen.ChunkGeneratorOverworld;
+import net.minecraft.world.gen.ChunkGeneratorSettings;
+import net.minecraft.world.gen.IChunkGenerator;
+import net.minecraft.world.gen.MapGenBase;
+import net.minecraft.world.gen.structure.MapGenMineshaft;
+import net.minecraft.world.gen.structure.MapGenScatteredFeature;
+import net.minecraft.world.gen.structure.MapGenStronghold;
+import net.minecraft.world.gen.structure.MapGenVillage;
+import net.minecraft.world.gen.structure.StructureOceanMonument;
+import net.minecraft.world.gen.structure.WoodlandMansion;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.lang.reflect.Field;
+import java.util.Random;
+
+/**
+ * Lock-free multi-threaded {@link ChunkGeneratorOverworld#generateChunk(int, int)}
+ * driver. Each worker thread owns a private {@link ChunkGeneratorOverworld}
+ * instance (private noise scratch buffers, {@code Random}, cave/ravine carvers)
+ * while delegating structure starts to the canonical generator's six
+ * {@code MapGenStructure} instances under their own per-structure monitors
+ * (matching vanilla's {@code synchronized recursiveGenerate/generateStructure}).
+ */
+public final class ParallelOverworldGenerator {
+
+    private static final Logger LOGGER = LogManager.getLogger("SuperChunk-ParallelGen");
+
+    private static final class Fields {
+        static final Field RAND = find("rand", "field_185990_i");
+        static final Field WORLD = find("world", "field_185995_n");
+        static final Field MAP_FEATURES = find("mapFeaturesEnabled", "field_185996_o");
+        static final Field SETTINGS = find("settings", "field_186000_s");
+        static final Field CAVE = find("caveGenerator", "field_186003_v");
+        static final Field RAVINE = find("ravineGenerator", "field_185979_A");
+        static final Field STRONGHOLD = find("strongholdGenerator", "field_186004_w");
+        static final Field VILLAGE = find("villageGenerator", "field_186005_x");
+        static final Field MINESHAFT = find("mineshaftGenerator", "field_186006_y");
+        static final Field SCATTERED = find("scatteredFeatureGenerator", "field_186007_z");
+        static final Field MONUMENT = find("oceanMonumentGenerator", "field_185980_B");
+        static final Field MANSION = find("woodlandMansionGenerator", "field_191060_C");
+        static final boolean AVAILABLE = RAND != null && WORLD != null && MAP_FEATURES != null
+                && SETTINGS != null && CAVE != null && RAVINE != null
+                && STRONGHOLD != null && VILLAGE != null && MINESHAFT != null
+                && SCATTERED != null && MONUMENT != null && MANSION != null;
+
+        private static Field find(String mcp, String srg) {
+            try {
+                Field f = ChunkGeneratorOverworld.class.getDeclaredField(mcp);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+                try {
+                    Field f = ChunkGeneratorOverworld.class.getDeclaredField(srg);
+                    f.setAccessible(true);
+                    return f;
+                } catch (NoSuchFieldException e) {
+                    return null;
+                }
+            }
+        }
+    }
+
+    private static final class WorkerState {
+        final ChunkGeneratorOverworld gen;
+        final Random rand;
+        final MapGenBase cave;
+        final MapGenBase ravine;
+        Biome[] biomes = new Biome[256];
+
+        WorkerState(ChunkGeneratorOverworld gen, Random rand, MapGenBase cave, MapGenBase ravine) {
+            this.gen = gen;
+            this.rand = rand;
+            this.cave = cave;
+            this.ravine = ravine;
+        }
+    }
+
+    private final World world;
+    private final long seed;
+    private final boolean mapFeaturesEnabled;
+    private final String generatorOptions;
+    private final ChunkGeneratorSettings settings;
+    private final MapGenStronghold stronghold;
+    private final MapGenVillage village;
+    private final MapGenMineshaft mineshaft;
+    private final MapGenScatteredFeature scattered;
+    private final StructureOceanMonument monument;
+    private final WoodlandMansion mansion;
+    private final ThreadLocal<WorkerState> workerLocal;
+
+    private ParallelOverworldGenerator(World world, boolean mapFeaturesEnabled, ChunkGeneratorSettings settings,
+                                       MapGenStronghold stronghold, MapGenVillage village, MapGenMineshaft mineshaft,
+                                       MapGenScatteredFeature scattered, StructureOceanMonument monument,
+                                       WoodlandMansion mansion) {
+        this.world = world;
+        this.seed = world.getSeed();
+        this.mapFeaturesEnabled = mapFeaturesEnabled;
+        this.generatorOptions = world.getWorldInfo().getGeneratorOptions();
+        this.settings = settings;
+        this.stronghold = stronghold;
+        this.village = village;
+        this.mineshaft = mineshaft;
+        this.scattered = scattered;
+        this.monument = monument;
+        this.mansion = mansion;
+        this.workerLocal = ThreadLocal.withInitial(this::createWorkerState);
+    }
+
+    public static ParallelOverworldGenerator tryCreate(IChunkGenerator generator) {
+        if (!Fields.AVAILABLE || generator == null || generator.getClass() != ChunkGeneratorOverworld.class) {
+            return null;
+        }
+        try {
+            World world = (World) Fields.WORLD.get(generator);
+            boolean mapFeatures = Fields.MAP_FEATURES.getBoolean(generator);
+            ChunkGeneratorSettings settings = (ChunkGeneratorSettings) Fields.SETTINGS.get(generator);
+            if (world == null || settings == null) {
+                return null;
+            }
+            return new ParallelOverworldGenerator(
+                    world,
+                    mapFeatures,
+                    settings,
+                    (MapGenStronghold) Fields.STRONGHOLD.get(generator),
+                    (MapGenVillage) Fields.VILLAGE.get(generator),
+                    (MapGenMineshaft) Fields.MINESHAFT.get(generator),
+                    (MapGenScatteredFeature) Fields.SCATTERED.get(generator),
+                    (StructureOceanMonument) Fields.MONUMENT.get(generator),
+                    (WoodlandMansion) Fields.MANSION.get(generator));
+        } catch (Throwable t) {
+            LOGGER.warn("ParallelOverworldGenerator init declined; falling back to genLock", t);
+            return null;
+        }
+    }
+
+    private WorkerState createWorkerState() {
+        try {
+            ChunkGeneratorOverworld clone = new ChunkGeneratorOverworld(
+                    this.world, this.seed, this.mapFeaturesEnabled, this.generatorOptions);
+            // Share canonical synchronized MapGenStructure instances so worker
+            // populate() sees and updates the exact same structureMap.
+            Fields.STRONGHOLD.set(clone, this.stronghold);
+            Fields.VILLAGE.set(clone, this.village);
+            Fields.MINESHAFT.set(clone, this.mineshaft);
+            Fields.SCATTERED.set(clone, this.scattered);
+            Fields.MONUMENT.set(clone, this.monument);
+            Fields.MANSION.set(clone, this.mansion);
+            return new WorkerState(
+                    clone,
+                    (Random) Fields.RAND.get(clone),
+                    (MapGenBase) Fields.CAVE.get(clone),
+                    (MapGenBase) Fields.RAVINE.get(clone));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Failed to initialize worker ChunkGeneratorOverworld", e);
+        }
+    }
+
+    /**
+     * Generates a vanilla-parity Overworld chunk completely lock-free across
+     * worker threads (except per-structure monitors on the canonical
+     * {@code MapGenStructure} instances).
+     */
+    /** Returns this worker thread's private ChunkGeneratorOverworld (sharing canonical structures). */
+    public ChunkGeneratorOverworld workerGenerator() {
+        return this.workerLocal.get().gen;
+    }
+
+    public Chunk generateChunk(int x, int z) {
+        WorkerState ws = this.workerLocal.get();
+        ws.rand.setSeed((long) x * 341873128712L + (long) z * 132897987541L);
+        ChunkPrimer primer = new ChunkPrimer();
+        ws.gen.setBlocksInChunk(x, z, primer);
+        ws.biomes = this.world.getBiomeProvider().getBiomes(ws.biomes, x * 16, z * 16, 16, 16);
+        ws.gen.replaceBiomeBlocks(x, z, primer, ws.biomes);
+
+        if (this.settings.useCaves) {
+            ws.cave.generate(this.world, x, z, primer);
+        }
+        if (this.settings.useRavines) {
+            ws.ravine.generate(this.world, x, z, primer);
+        }
+
+        if (this.mapFeaturesEnabled) {
+            if (this.settings.useMineShafts && this.mineshaft != null) {
+                synchronized (this.mineshaft) {
+                    this.mineshaft.generate(this.world, x, z, primer);
+                }
+            }
+            if (this.settings.useVillages && this.village != null) {
+                synchronized (this.village) {
+                    this.village.generate(this.world, x, z, primer);
+                }
+            }
+            if (this.settings.useStrongholds && this.stronghold != null) {
+                synchronized (this.stronghold) {
+                    this.stronghold.generate(this.world, x, z, primer);
+                }
+            }
+            if (this.settings.useTemples && this.scattered != null) {
+                synchronized (this.scattered) {
+                    this.scattered.generate(this.world, x, z, primer);
+                }
+            }
+            if (this.settings.useMonuments && this.monument != null) {
+                synchronized (this.monument) {
+                    this.monument.generate(this.world, x, z, primer);
+                }
+            }
+            if (this.settings.useMansions && this.mansion != null) {
+                synchronized (this.mansion) {
+                    this.mansion.generate(this.world, x, z, primer);
+                }
+            }
+        }
+
+        Chunk chunk = new Chunk(this.world, primer, x, z);
+        byte[] biomeIds = chunk.getBiomeArray();
+        for (int i = 0; i < biomeIds.length; ++i) {
+            biomeIds[i] = (byte) Biome.getIdForBiome(ws.biomes[i]);
+        }
+        chunk.generateSkylightMap();
+        return chunk;
+    }
+}
