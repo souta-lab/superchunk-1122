@@ -18,7 +18,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   152 tests / 0 failures / 0 errors / 9 skipped / 39 suites
+#   161 tests / 0 failures / 0 errors / 12 skipped / 47 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -92,8 +92,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 157, "failures": 0, "errors": 0, "skipped": 9}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 157 / skipped 9 / 43 suites)
+expected = {"tests": 161, "failures": 0, "errors": 0, "skipped": 12}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 161 / skipped 12 / 47 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -118,6 +118,10 @@ expected_suites = {
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
     "dev.superchunk.gpu.NetherEndCpuReferenceTest": (3, 0),
     "dev.superchunk.gpu.NetherEndVkTerrainLiveTest": (2, 2),
+    "dev.superchunk.gpu.OptBenchTest": (1, 1),
+    "dev.superchunk.gpu.OptCpuBenchTest": (1, 1),
+    "dev.superchunk.gpu.OptCpuGateTest": (1, 0),
+    "dev.superchunk.gpu.OptGateTest": (1, 1),
     "dev.superchunk.gpu.VkBatchSteadyBenchTest": (1, 1),
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
     "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
@@ -268,6 +272,18 @@ expected_cases = {
         ("endBridgeMatchesVanillaPrimerAndBuffer()", True),
         ("hellBridgeMatchesVanillaPrimerAndBuffer()", True),
     },
+    "dev.superchunk.gpu.OptBenchTest": {
+        ("benchPrimaryCase()", True),
+    },
+    "dev.superchunk.gpu.OptCpuBenchTest": {
+        ("benchPrimaryCaseCpu()", True),
+    },
+    "dev.superchunk.gpu.OptCpuGateTest": {
+        ("cpuOutputsMatchFrozenHashes()", False),
+    },
+    "dev.superchunk.gpu.OptGateTest": {
+        ("allCasesBitExact()", True),
+    },
     "dev.superchunk.gpu.VkBatchSteadyBenchTest": {
         ("steadyStatePerChunk()", True),
     },
@@ -399,5 +415,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 152 tests / 0 failures / 0 errors / 9 skipped / 39 suites reproduced")
+print("[gate] PASS: 161 tests / 0 failures / 0 errors / 12 skipped / 47 suites reproduced")
 PYEOF
