@@ -72,6 +72,7 @@
     "threading.AnvilChunkLoaderAsyncCatcherMixin",
     "worldgen.ChunkDecorationFrameMixin",
     "worldgen.ChunkEntityListConcurrencyMixin",
+    "worldgen.ChunkCascadingPopulatingMixin",
     "worldgen.ChunkGeneratorOverworldDecorationBiomesMixin",
     "worldgen.BiomeDecoratorDecorationStepCacheMixin",
     "worldgen.ProbeBiomeLookupMixin",

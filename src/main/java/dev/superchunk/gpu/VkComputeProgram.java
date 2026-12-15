@@ -3,7 +3,6 @@ package dev.superchunk.gpu;
 import org.lwjgl.PointerBuffer;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
-import org.lwjgl.util.shaderc.Shaderc;
 import org.lwjgl.vulkan.VkBufferCreateInfo;
 import org.lwjgl.vulkan.VkCommandBuffer;
 import org.lwjgl.vulkan.VkCommandBufferAllocateInfo;
@@ -441,12 +440,44 @@ public final class VkComputeProgram implements AutoCloseable {
         vkUpdateDescriptorSets(device, writes, null);
     }
 
-    /** Compiles GLSL compute source (entry point "main") into a pipeline. */
+    /** Compiles GLSL compute source (entry point "main") into a pipeline via shaderc. */
     public static VkComputeProgram compile(String glslSource, int storageBufferCount) {
         if (!VkComputeBackend.isAvailable()) {
             throw new IllegalStateException("Vulkan compute backend is not available");
         }
-        ByteBuffer spirv = compileGlslToSpirv(glslSource);
+        ByteBuffer spirv = VkGlslCompiler.compileGlslToSpirv(glslSource);
+        return createFromSpirvBuffer(spirv, storageBufferCount);
+    }
+
+    /** Loads a precompiled SPIR-V binary from a classpath resource into a pipeline (no shaderc). */
+    public static VkComputeProgram fromSpirvResource(String resourcePath, int storageBufferCount) {
+        return fromSpirv(VkKernelSource.readSpirvResource(resourcePath), storageBufferCount);
+    }
+
+    /** Creates a compute pipeline directly from precompiled SPIR-V bytes (no shaderc). */
+    public static VkComputeProgram fromSpirv(byte[] spirvBytes, int storageBufferCount) {
+        if (!VkComputeBackend.isAvailable()) {
+            throw new IllegalStateException("Vulkan compute backend is not available");
+        }
+        if (spirvBytes == null || spirvBytes.length < 20 || (spirvBytes.length & 3) != 0) {
+            throw new IllegalArgumentException("Invalid SPIR-V binary length: "
+                    + (spirvBytes == null ? -1 : spirvBytes.length));
+        }
+        // SPIR-V magic number 0x07230203 in little-endian byte order
+        int magic = (spirvBytes[0] & 0xFF)
+                | ((spirvBytes[1] & 0xFF) << 8)
+                | ((spirvBytes[2] & 0xFF) << 16)
+                | ((spirvBytes[3] & 0xFF) << 24);
+        if (magic != 0x07230203) {
+            throw new IllegalArgumentException(
+                    String.format("Invalid SPIR-V magic: 0x%08X", magic));
+        }
+        ByteBuffer spirv = MemoryUtil.memAlloc(spirvBytes.length);
+        spirv.put(spirvBytes).flip();
+        return createFromSpirvBuffer(spirv, storageBufferCount);
+    }
+
+    private static VkComputeProgram createFromSpirvBuffer(ByteBuffer spirv, int storageBufferCount) {
         VkDevice device = VkComputeBackend.getDevice();
         try (MemoryStack stack = stackPush()) {
             VkShaderModuleCreateInfo moduleInfo = VkShaderModuleCreateInfo.calloc(stack)
@@ -510,39 +541,6 @@ public final class VkComputeProgram implements AutoCloseable {
             return program;
         } finally {
             MemoryUtil.memFree(spirv);
-        }
-    }
-
-    private static ByteBuffer compileGlslToSpirv(String glslSource) {
-        long compiler = Shaderc.shaderc_compiler_initialize();
-        if (compiler == NULL) {
-            throw new IllegalStateException("shaderc_compiler_initialize failed");
-        }
-        long options = Shaderc.shaderc_compile_options_initialize();
-        try {
-            Shaderc.shaderc_compile_options_set_source_language(
-                    options, Shaderc.shaderc_source_language_glsl);
-            Shaderc.shaderc_compile_options_set_target_env(
-                    options, Shaderc.shaderc_target_env_vulkan, Shaderc.shaderc_env_version_vulkan_1_0);
-            long result = Shaderc.shaderc_compile_into_spv(
-                    compiler, glslSource, Shaderc.shaderc_glsl_compute_shader,
-                    "superchunk.comp", "main", options);
-            try {
-                int status = Shaderc.shaderc_result_get_compilation_status(result);
-                if (status != Shaderc.shaderc_compilation_status_success) {
-                    throw new IllegalStateException("GLSL compile failed: "
-                            + Shaderc.shaderc_result_get_error_message(result));
-                }
-                ByteBuffer bytes = Shaderc.shaderc_result_get_bytes(result);
-                ByteBuffer copy = MemoryUtil.memAlloc(bytes.remaining());
-                copy.put(bytes).flip();
-                return copy;
-            } finally {
-                Shaderc.shaderc_result_release(result);
-            }
-        } finally {
-            Shaderc.shaderc_compile_options_release(options);
-            Shaderc.shaderc_compiler_release(compiler);
         }
     }
 

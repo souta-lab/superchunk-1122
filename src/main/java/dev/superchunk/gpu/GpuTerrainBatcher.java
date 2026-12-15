@@ -47,6 +47,8 @@ public final class GpuTerrainBatcher implements AutoCloseable {
     private final Settings settings;
     private final float[] biomeWeights;
 
+    private static volatile boolean linkageDisabled = false;
+
     private volatile boolean gpuReady = false;
     private volatile boolean closed = false;
 
@@ -120,7 +122,13 @@ public final class GpuTerrainBatcher implements AutoCloseable {
                     tables, settings, chunkCoords, biomeBaseHeights, biomeHeightVars,
                     stoneStateId, oceanStateId);
             return new PendingGpuBatch(pending, numChunks, start);
-        } catch (Exception | LinkageError e) {
+        } catch (LinkageError e) {
+            LOGGER.warn("GPU terrain batch submit hit fatal LinkageError ({} chunks); disabling GPU path: {}",
+                    numChunks, e.toString());
+            gpuReady = false;
+            linkageDisabled = true;
+            throw e;
+        } catch (Exception e) {
             LOGGER.warn("GPU terrain batch submit failed ({} chunks); falling back: {}",
                     numChunks, e.toString());
             gpuReady = false;
@@ -138,7 +146,13 @@ public final class GpuTerrainBatcher implements AutoCloseable {
             OverworldVkTerrain.BatchOutput out = batch.pending.awaitOutput();
             return new BatchResult(batch.chunkCount, out.heightMaps(), out.primers(),
                     true, false, System.nanoTime() - batch.startNanos);
-        } catch (Exception | LinkageError e) {
+        } catch (LinkageError e) {
+            LOGGER.warn("GPU terrain batch readback hit fatal LinkageError ({} chunks); disabling GPU path: {}",
+                    batch.chunkCount, e.toString());
+            gpuReady = false;
+            linkageDisabled = true;
+            throw e;
+        } catch (Exception e) {
             LOGGER.warn("GPU terrain batch readback failed ({} chunks); falling back: {}",
                     batch.chunkCount, e.toString());
             gpuReady = false;
@@ -158,13 +172,13 @@ public final class GpuTerrainBatcher implements AutoCloseable {
     }
 
     public boolean isGpuReady() {
-        return gpuReady && !closed && VkComputeBackend.isAvailable();
+        return gpuReady && !closed && !linkageDisabled && VkComputeBackend.isAvailable();
     }
 
     private void initGpuResources() {
         // The Vulkan kernels are fp64-only (bit-exact gate, q-0216); an
         // fp32-only Vulkan device stays on the CPU path by design.
-        this.gpuReady = VkComputeBackend.isAvailable() && VkComputeBackend.isFp64();
+        this.gpuReady = !linkageDisabled && VkComputeBackend.isAvailable() && VkComputeBackend.isFp64();
     }
 
     /**
@@ -213,7 +227,13 @@ public final class GpuTerrainBatcher implements AutoCloseable {
                     stoneStateId, oceanStateId);
             return new BatchResult(numChunks, out.heightMaps(), out.primers(),
                     true, false, System.nanoTime() - start);
-        } catch (Exception | LinkageError e) {
+        } catch (LinkageError e) {
+            LOGGER.warn("GPU terrain batch hit fatal LinkageError ({} chunks); disabling GPU path: {}",
+                    numChunks, e.toString());
+            gpuReady = false;
+            linkageDisabled = true;
+            throw e;
+        } catch (Exception e) {
             LOGGER.warn("GPU terrain batch failed ({} chunks); falling back to CPU: {}",
                     numChunks, e.toString());
             gpuReady = false;

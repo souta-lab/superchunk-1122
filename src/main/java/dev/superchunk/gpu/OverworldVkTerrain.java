@@ -167,7 +167,7 @@ public final class OverworldVkTerrain {
             }
 
             if (heightmapProgram == null) {
-                heightmapProgram = VkComputeProgram.compile(VkKernelSource.loadHeightmapProgramSource(), 8);
+                heightmapProgram = VkComputeProgram.fromSpirvResource(VkKernelSource.HEIGHTMAP_SPV_RESOURCE, 8);
                 heightmapProgram.setPipelineDepth(depth);
                 bWeights = heightmapProgram.createBuffer(25L * Float.BYTES);
                 bWeights.mappedByteBuffer(25 * Float.BYTES).asFloatBuffer()
@@ -184,7 +184,7 @@ public final class OverworldVkTerrain {
                 }
             }
             if (blocksProgram == null) {
-                blocksProgram = VkComputeProgram.compile(VkKernelSource.loadBlocksProgramSource(), 3);
+                blocksProgram = VkComputeProgram.fromSpirvResource(VkKernelSource.BLOCKS_SPV_RESOURCE, 3);
                 blocksProgram.setPipelineDepth(depth);
                 sBlkParams = new VkComputeProgram.Buffer[depth];
                 for (int s = 0; s < depth; s++) {

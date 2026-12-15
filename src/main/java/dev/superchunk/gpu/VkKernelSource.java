@@ -18,8 +18,34 @@ public final class VkKernelSource {
             "assets/superchunk/kernels/mc1122_nether_end_heightmap.glsl";
     public static final String NETHER_END_BLOCKS_RESOURCE =
             "assets/superchunk/kernels/mc1122_nether_end_blocks.glsl";
+    public static final String MINABLE_RUNS_RESOURCE =
+            "assets/superchunk/kernels/mc1122_minable_runs.glsl";
+
+    public static final String HEIGHTMAP_SPV_RESOURCE =
+            "assets/superchunk/kernels/mc1122_overworld_heightmap.spv";
+    public static final String BLOCKS_SPV_RESOURCE =
+            "assets/superchunk/kernels/mc1122_overworld_blocks.spv";
+    public static final String NETHER_END_HEIGHTMAP_SPV_RESOURCE =
+            "assets/superchunk/kernels/mc1122_nether_end_heightmap.spv";
+    public static final String NETHER_END_BLOCKS_SPV_RESOURCE =
+            "assets/superchunk/kernels/mc1122_nether_end_blocks.spv";
+    public static final String MINABLE_RUNS_SPV_RESOURCE =
+            "assets/superchunk/kernels/mc1122_minable_runs.spv";
 
     private VkKernelSource() {
+    }
+
+    /** Loads a precompiled SPIR-V binary from the classpath. */
+    public static byte[] readSpirvResource(String resourcePath) {
+        ClassLoader cl = VkKernelSource.class.getClassLoader();
+        try (InputStream in = cl.getResourceAsStream(resourcePath)) {
+            if (in == null) {
+                throw new IllegalStateException("Missing SPIR-V kernel resource on classpath: " + resourcePath);
+            }
+            return in.readAllBytes();
+        } catch (IOException e) {
+            throw new IllegalStateException("Failed to read SPIR-V kernel resource: " + resourcePath, e);
+        }
     }
 
     /** Heightmap program source: shared noise chunk (with #version) + heightmap main. */

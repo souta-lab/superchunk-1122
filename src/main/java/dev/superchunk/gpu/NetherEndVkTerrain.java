@@ -45,8 +45,8 @@ public final class NetherEndVkTerrain {
     private static VkComputeProgram heightmapProgram() {
         org.lwjgl.vulkan.VkDevice device = VkComputeBackend.getDevice();
         if (heightmapProgram == null || heightmapDevice != device) {
-            heightmapProgram = VkComputeProgram.compile(
-                    VkKernelSource.loadNetherEndHeightmapProgramSource(), 6);
+            heightmapProgram = VkComputeProgram.fromSpirvResource(
+                    VkKernelSource.NETHER_END_HEIGHTMAP_SPV_RESOURCE, 6);
             heightmapDevice = device;
         }
         return heightmapProgram;
@@ -55,8 +55,8 @@ public final class NetherEndVkTerrain {
     private static VkComputeProgram blocksProgram() {
         org.lwjgl.vulkan.VkDevice device = VkComputeBackend.getDevice();
         if (blocksProgram == null || blocksDevice != device) {
-            blocksProgram = VkComputeProgram.compile(
-                    VkKernelSource.loadNetherEndBlocksProgramSource(), 3);
+            blocksProgram = VkComputeProgram.fromSpirvResource(
+                    VkKernelSource.NETHER_END_BLOCKS_SPV_RESOURCE, 3);
             blocksDevice = device;
         }
         return blocksProgram;

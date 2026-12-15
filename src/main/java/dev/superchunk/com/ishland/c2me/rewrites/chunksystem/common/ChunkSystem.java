@@ -696,6 +696,7 @@ public final class ChunkSystem {
             } else {
                 stripes = this.populateRegionLock.lockRegion(x, z);
             }
+            ChunkPos prevPopulating = dev.superchunk.worldgen.CascadingPopulatingState.get();
             try {
                 if (this.registeredChunks.get(key) != chunk) {
                     return CompletableFuture.failedFuture(
@@ -707,6 +708,7 @@ public final class ChunkSystem {
             } catch (Throwable t) {
                 return CompletableFuture.failedFuture(t);
             } finally {
+                dev.superchunk.worldgen.CascadingPopulatingState.set(prevPopulating);
                 this.populateRegionLock.unlockRegion(stripes);
             }
         }

@@ -47,6 +47,14 @@ val modEmbed: Configuration by configurations.creating {
     isCanBeConsumed = false
 }
 
+// Build-time SPIR-V precompilation classpath (q-superchunk-port-0313):
+// uses LWJGL shaderc + natives only at build time so the deployable jar
+// carries precompiled .spv binaries and never requires shaderc at runtime.
+val spirvCompileRuntime: Configuration by configurations.creating {
+    isCanBeResolved = true
+    isCanBeConsumed = false
+}
+
 val lwjglVersion = property("lwjgl_version").toString()
 val mixinBooterVersion = property("mixinbooter_version").toString()
 
@@ -76,6 +84,13 @@ dependencies {
     implementation("org.lwjgl:lwjgl-shaderc:$lwjglVersion") {
         isTransitive = false
     }
+
+    spirvCompileRuntime("org.lwjgl:lwjgl:$lwjglVersion")
+    spirvCompileRuntime("org.lwjgl:lwjgl:$lwjglVersion:natives-linux")
+    spirvCompileRuntime("org.lwjgl:lwjgl-shaderc:$lwjglVersion") {
+        isTransitive = false
+    }
+    spirvCompileRuntime("org.lwjgl:lwjgl-shaderc:$lwjglVersion:natives-linux")
 
     testImplementation("org.junit.jupiter:junit-jupiter:5.13.4")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -124,7 +139,32 @@ tasks.named<JavaCompile>("compileTestJava") {
     })
 }
 
+val spirvOutDir = layout.buildDirectory.dir("generated/spirv")
+val kernelsSrcDir = layout.projectDirectory.dir("src/main/resources/assets/superchunk/kernels")
+
+val precompileSpirv = tasks.register<JavaExec>("precompileSpirv") {
+    group = "build"
+    description = "Precompiles GLSL compute kernels to SPIR-V (.spv) via LWJGL shaderc at build time."
+    dependsOn(tasks.named("compileJava"))
+    inputs.dir(kernelsSrcDir)
+    outputs.dir(spirvOutDir)
+    javaLauncher.set(javaToolchains.launcherFor {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    })
+    classpath(
+        sourceSets.main.get().output.classesDirs,
+        spirvCompileRuntime
+    )
+    mainClass.set("dev.superchunk.gpu.VkGlslCompiler")
+    args(
+        kernelsSrcDir.asFile.absolutePath,
+        spirvOutDir.get().dir("assets/superchunk/kernels").asFile.absolutePath
+    )
+}
+
 tasks.named<Test>("test") {
+    dependsOn(precompileSpirv)
+    classpath += files(spirvOutDir)
     useJUnitPlatform()
     javaLauncher.set(javaToolchains.launcherFor {
         languageVersion.set(JavaLanguageVersion.of(21))
@@ -153,8 +193,9 @@ tasks.named<ProcessResources>("processResources") {
 }
 
 tasks.named<Jar>("jar") {
-    dependsOn(tasks.named("compileJava"))
+    dependsOn(tasks.named("compileJava"), precompileSpirv)
     from(mixinRefMapFile)
+    from(spirvOutDir)
     from(rootProject.file("LICENSE"))
     from(rootProject.file("NOTICE"))
     manifest {
@@ -169,8 +210,9 @@ tasks.named<Jar>("jar") {
 }
 
 tasks.named<ShadowJar>("shadowJar") {
-    dependsOn(tasks.named("compileJava"))
+    dependsOn(tasks.named("compileJava"), precompileSpirv)
     from(mixinRefMapFile)
+    from(spirvOutDir)
     // Match the plain jar: the deployable -all jar must carry the license
     // texts too (shadow does not inherit jar's from() entries).
     from(rootProject.file("LICENSE"))

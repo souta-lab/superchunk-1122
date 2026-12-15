@@ -79,7 +79,8 @@ public final class MinableRunsVk {
         if (!VkComputeBackend.isFp64()) {
             throw new IllegalStateException("bit-exact MinableRuns kernel requires shaderFloat64");
         }
-        try (VkComputeProgram program = VkComputeProgram.compile(KERNEL_SOURCE, 5)) {
+        try (VkComputeProgram program = VkComputeProgram.fromSpirvResource(
+                VkKernelSource.MINABLE_RUNS_SPV_RESOURCE, 5)) {
             VkComputeProgram.Buffer bS = program.createBuffer((long) n * Double.BYTES);
             VkComputeProgram.Buffer bC = program.createBuffer((long) n * Double.BYTES);
             VkComputeProgram.Buffer bR = program.createBuffer((long) n * Double.BYTES);
