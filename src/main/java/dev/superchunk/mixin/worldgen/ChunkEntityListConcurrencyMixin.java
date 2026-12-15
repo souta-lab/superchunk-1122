@@ -48,7 +48,7 @@ public abstract class ChunkEntityListConcurrencyMixin {
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/util/ClassInheritanceMultiMap;add(Ljava/lang/Object;)Z"),
             remap = false, require = 0)
-    private boolean superchunk$syncAddMcp(ClassInheritanceMultiMap<Entity> map, Entity entity,
+    private boolean superchunk$syncAddMcp(ClassInheritanceMultiMap<Entity> map, Object entity,
                                           Operation<Boolean> original) {
         return superchunk$syncAdd(map, entity, original);
     }
@@ -58,14 +58,14 @@ public abstract class ChunkEntityListConcurrencyMixin {
             at = @At(value = "INVOKE",
                     target = "Lnet/minecraft/util/ClassInheritanceMultiMap;remove(Ljava/lang/Object;)Z"),
             remap = false, require = 0)
-    private boolean superchunk$syncRemoveMcp(ClassInheritanceMultiMap<Entity> map, Entity entity,
+    private boolean superchunk$syncRemoveMcp(ClassInheritanceMultiMap<Entity> map, Object entity,
                                              Operation<Boolean> original) {
         synchronized (map) {
             return original.call(map, entity);
         }
     }
 
-    private boolean superchunk$syncAdd(ClassInheritanceMultiMap<Entity> map, Entity entity,
+    private boolean superchunk$syncAdd(ClassInheritanceMultiMap<Entity> map, Object entity,
                                        Operation<Boolean> original) {
         synchronized (map) {
             boolean added = original.call(map, entity);
