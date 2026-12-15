@@ -128,6 +128,17 @@ public final class ChunkSystem {
     private final ReentrantLock genLock;
     private final ParallelOverworldGenerator parallelOverworld;
     private final ChunkRegionLock populateRegionLock = new ChunkRegionLock();
+
+    /**
+     * Serialises GPU batch prefetch sessions (q-superchunk-port-0306). Before
+     * 0306, prefetch only ever ran under {@link #genLock}; with parallel
+     * generation enabled under {@code gpu.enabled=true} it is called from
+     * worker threads instead, and this lock preserves the one-session-at-a
+     * -time shape {@code OverworldGpuTerrain.batchPrefetchTerrain} was built
+     * for. Lock order: genLock → gpuPrefetchLock → GPU BATCH_LOCK, never the
+     * reverse.
+     */
+    private final Object gpuPrefetchLock = new Object();
     private final int ringRadius;
     /** The server thread (captured at construction, which happens inside a server-thread provideChunk). */
     private final Thread ownerThread;
@@ -241,7 +252,10 @@ public final class ChunkSystem {
                 Chunk materialized = loadFromDiskOrNull(x, z);
                 if (materialized == null) {
                     try {
-                        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+                        if (this.parallelOverworld != null) {
+                            synchronized (this.gpuPrefetchLock) {
+                                tryBatchPrefetchGpu(x, z);
+                            }
                             materialized = this.parallelOverworld.generateChunk(x, z);
                         } else {
                             tryBatchPrefetchGpu(x, z);
@@ -529,7 +543,7 @@ public final class ChunkSystem {
             STAT_FROM_DISK.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         }
-        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+        if (this.parallelOverworld != null) {
             Chunk registered = this.registeredChunks.get(key);
             if (registered != null) {
                 holder.getItem().set(registered);
@@ -537,6 +551,15 @@ public final class ChunkSystem {
             }
             Chunk chunk;
             try {
+                // Under gpu.enabled this fills the prefetch store (entries
+                // keyed to the canonical generator, consumable by the
+                // parallel worker clones) before the parallel CPU/GPU
+                // generation below — replacing the old shape where enabling
+                // the GPU disabled ParallelOverworldGenerator entirely and
+                // serialised all of BASE under genLock (q-0306).
+                synchronized (this.gpuPrefetchLock) {
+                    tryBatchPrefetchGpu(x, z);
+                }
                 chunk = this.parallelOverworld.generateChunk(x, z);
             } catch (Throwable t) {
                 return CompletableFuture.failedFuture(generationCrash(t, x, z));
@@ -662,7 +685,7 @@ public final class ChunkSystem {
             return CompletableFuture.failedFuture(
                     new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
         }
-        if (this.parallelOverworld != null && !SuperChunkMod.config().gpuConfig().enabled()) {
+        if (this.parallelOverworld != null) {
             int[] stripes;
             if (Thread.currentThread() == this.ownerThread) {
                 while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {

@@ -82,6 +82,33 @@ public final class OverworldGpuTerrain {
     // clearPrecomputed drop any leftovers from an aborted session.
     private static final Map<Long, Precomputed> precomputed = new HashMap<>();
 
+    // Worker clones of the canonical generator, registered by
+    // ParallelOverworldGenerator (q-superchunk-port-0306). A prefetch entry
+    // stored under the canonical generator may be consumed by one of its
+    // registered worker clones: clones are constructed from the same world
+    // and seed, so their noise fields are deterministic duplicates of the
+    // canonical generator's, and the entry's heightMap slice is written into
+    // the clone's own heightMap field. Identity map: generators must be
+    // matched by reference, never by equals.
+    private static final Map<ChunkGeneratorOverworld, ChunkGeneratorOverworld> workerToCanonical =
+            new java.util.IdentityHashMap<>();
+
+    /** Registers {@code worker} as a parallel-generation clone of {@code canonical}. */
+    public static void registerWorkerGenerator(ChunkGeneratorOverworld canonical,
+                                               ChunkGeneratorOverworld worker) {
+        if (canonical == null || worker == null || canonical == worker) {
+            return;
+        }
+        synchronized (BATCH_LOCK) {
+            workerToCanonical.put(worker, canonical);
+        }
+    }
+
+    private static boolean isConsumerFor(ChunkGeneratorOverworld entryGenerator,
+                                         ChunkGeneratorOverworld consumer) {
+        return entryGenerator == consumer || workerToCanonical.get(consumer) == entryGenerator;
+    }
+
     private static final class Precomputed {
         final ChunkGeneratorOverworld generator;
         final double[] heightMap;
@@ -151,8 +178,14 @@ public final class OverworldGpuTerrain {
      */
     private static boolean consumePrecomputed(ChunkGeneratorOverworld generator, int x, int z, ChunkPrimer primer) {
         synchronized (BATCH_LOCK) {
-            Precomputed pre = precomputed.remove(chunkKey(x, z));
-            if (pre == null || pre.generator != generator) return false;
+            // Peek first (q-superchunk-port-0306): a mismatched consumer must
+            // not destroy the entry — with parallel generation enabled under
+            // gpu.enabled, the canonical generator and its worker clones all
+            // reach this point, and the old remove-then-check dropped the
+            // entry for whichever thread arrived second.
+            Precomputed pre = precomputed.get(chunkKey(x, z));
+            if (pre == null || !isConsumerFor(pre.generator, generator)) return false;
+            precomputed.remove(chunkKey(x, z));
             char[] data = FastChunkBuilder.primerData(primer);
             if (data == null) return false;
             try {
@@ -721,6 +754,7 @@ public final class OverworldGpuTerrain {
         }
         failPendingLocked();
         precomputed.clear();
+        workerToCanonical.clear();
         if (batcher != null) batcher.close();
         batcher = null;
         owner = null;

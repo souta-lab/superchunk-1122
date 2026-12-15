@@ -83,6 +83,7 @@ public final class ParallelOverworldGenerator {
     }
 
     private final World world;
+    private final ChunkGeneratorOverworld canonicalGenerator;
     private final long seed;
     private final boolean mapFeaturesEnabled;
     private final String generatorOptions;
@@ -95,10 +96,12 @@ public final class ParallelOverworldGenerator {
     private final WoodlandMansion mansion;
     private final ThreadLocal<WorkerState> workerLocal;
 
-    private ParallelOverworldGenerator(World world, boolean mapFeaturesEnabled, ChunkGeneratorSettings settings,
+    private ParallelOverworldGenerator(ChunkGeneratorOverworld canonicalGenerator, World world,
+                                       boolean mapFeaturesEnabled, ChunkGeneratorSettings settings,
                                        MapGenStronghold stronghold, MapGenVillage village, MapGenMineshaft mineshaft,
                                        MapGenScatteredFeature scattered, StructureOceanMonument monument,
                                        WoodlandMansion mansion) {
+        this.canonicalGenerator = canonicalGenerator;
         this.world = world;
         this.seed = world.getSeed();
         this.mapFeaturesEnabled = mapFeaturesEnabled;
@@ -125,6 +128,7 @@ public final class ParallelOverworldGenerator {
                 return null;
             }
             return new ParallelOverworldGenerator(
+                    (ChunkGeneratorOverworld) generator,
                     world,
                     mapFeatures,
                     settings,
@@ -144,6 +148,13 @@ public final class ParallelOverworldGenerator {
         try {
             ChunkGeneratorOverworld clone = new ChunkGeneratorOverworld(
                     this.world, this.seed, this.mapFeaturesEnabled, this.generatorOptions);
+            // Register the clone as a GPU prefetch consumer of the canonical
+            // generator (q-superchunk-port-0306): batch prefetch entries are
+            // stored under the canonical instance, and this registration is
+            // what lets the clone's setBlocksInChunk consume them when
+            // gpu.enabled runs generation in parallel.
+            dev.superchunk.gpu.OverworldGpuTerrain.registerWorkerGenerator(
+                    this.canonicalGenerator, clone);
             // Share canonical synchronized MapGenStructure instances so worker
             // populate() sees and updates the exact same structureMap.
             Fields.STRONGHOLD.set(clone, this.stronghold);
