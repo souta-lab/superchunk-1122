@@ -49,6 +49,11 @@ public final class OverworldGpuTerrain {
     // GpuConfig batchLimit=32 / batchWindowMicros=500 as the accumulation shape.
     private static final Object BATCH_LOCK = new Object();
 
+    // q-superchunk-port-0315 GPU warmup state (see warmupAsync).
+    private static final java.util.concurrent.atomic.AtomicBoolean WARMUP_STARTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private static volatile boolean warmedUp;
+
     // Set by the mixin wiring while the calling thread holds the generator
     // genLock. Under that lock no other caller can reach the collector, so a
     // lone request can never grow past K=1: waiting out the accumulation
@@ -342,6 +347,50 @@ public final class OverworldGpuTerrain {
     }
 
     /**
+     * q-superchunk-port-0315: one dummy batch dispatch on a daemon thread,
+     * started at world load, so the first real batch does not pay SPIR-V
+     * pipeline creation (~190ms measured, lane sc-populate0314 §2) inside
+     * the measured prep phase. The dummy result is discarded — nothing is
+     * stored into the precomputed map. Runs at most once per JVM; failures
+     * fold to a log line and leave the normal first-batch path untouched.
+     */
+    public static void warmupAsync(ChunkGeneratorOverworld generator) {
+        if (generator == null || generator.getClass() != ChunkGeneratorOverworld.class
+                || !SuperChunkMod.config().gpuConfig().enabled()
+                || !WARMUP_STARTED.compareAndSet(false, true)) {
+            return;
+        }
+        Thread t = new Thread(() -> {
+            synchronized (BATCH_LOCK) {
+                if (disabled || !VkComputeBackend.isAvailable() || !VkComputeBackend.isFp64()) return;
+                try {
+                    if (!ensureBatcherLocked(generator)) return;
+                    int stoneId = Block.BLOCK_STATE_IDS.get(Blocks.STONE.getDefaultState());
+                    IBlockState ocean = (IBlockState) Fields.OCEAN.get(generator);
+                    int oceanId = Block.BLOCK_STATE_IDS.get(ocean);
+                    if (stoneId <= 0 || stoneId > Character.MAX_VALUE
+                            || oceanId <= 0 || oceanId > Character.MAX_VALUE) {
+                        return;
+                    }
+                    int n = GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS;
+                    int[] coords = new int[n * 2];
+                    float[] baseHeights = new float[n * BIOME_GRID_SIZE];
+                    float[] variations = new float[n * BIOME_GRID_SIZE];
+                    GpuTerrainBatcher.BatchResult res = dispatchLocked(
+                            coords, baseHeights, variations, (char) stoneId, (char) oceanId);
+                    warmedUp = res != null;
+                    VkComputeBackend.LOGGER.info("Overworld GPU warmup dispatch done (usedGpu={})",
+                            res != null && res.usedGpu());
+                } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+                    VkComputeBackend.LOGGER.warn("Overworld GPU warmup failed; first batch pays pipeline cost", e);
+                }
+            }
+        }, "SuperChunk-GpuWarmup");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    /**
      * Batch prefetch session (design §1.1 A+B): captures the biome grid for
      * every position, dispatches ONE generateBatch for all of them and stores
      * the per-position slices as precomputed entries for tryGenerate to
@@ -357,6 +406,35 @@ public final class OverworldGpuTerrain {
                 || !SuperChunkMod.config().gpuConfig().enabled()
                 || !VkComputeBackend.isFp64()) {
             return false;
+        }
+        // q-superchunk-port-0315 Phase A parallelisation: captureBiomeGrid is
+        // a pure read against the biome provider. BiomeProviderThreadLocalMixin
+        // gives off-thread callers a private GenLayer/BiomeCache stack, but
+        // ONLY for the exact BiomeProvider class — subclasses keep the serial
+        // in-lock capture below (thread-safety verdict recorded in lane
+        // sc-populate0315 RESULT §2). Capture runs BEFORE BATCH_LOCK so the
+        // lock only covers dispatch + store.
+        final int preN = Math.min(positions.size(), Math.max(
+                GpuTerrainBatcher.MIN_EFFICIENT_BATCH_CHUNKS,
+                Math.min(SuperChunkMod.config().gpuConfig().batchLimit(), 128)));
+        final BiomeProvider preProvider = world != null ? world.getBiomeProvider() : null;
+        final boolean parallelA = preProvider != null
+                && preProvider.getClass() == BiomeProvider.class && preN >= 32;
+        final int[] preCoords = parallelA ? new int[preN * 2] : null;
+        final float[] preBase = parallelA ? new float[preN * BIOME_GRID_SIZE] : null;
+        final float[] preVar = parallelA ? new float[preN * BIOME_GRID_SIZE] : null;
+        long preCaptureNanos = 0L;
+        if (parallelA) {
+            long t0 = System.nanoTime();
+            java.util.stream.IntStream.range(0, preN).parallel().forEach(c -> {
+                int[] pos = positions.get(c);
+                preCoords[c * 2] = pos[0];
+                preCoords[c * 2 + 1] = pos[1];
+                float[][] captured = captureBiomeGrid(preProvider, pos[0], pos[1]);
+                System.arraycopy(captured[0], 0, preBase, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                System.arraycopy(captured[1], 0, preVar, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+            });
+            preCaptureNanos = System.nanoTime() - t0;
         }
         synchronized (BATCH_LOCK) {
             if (disabled || !VkComputeBackend.isAvailable()) return false;
@@ -381,13 +459,22 @@ public final class OverworldGpuTerrain {
                 int[] coords = new int[n * 2];
                 float[] baseHeights = new float[n * BIOME_GRID_SIZE];
                 float[] variations = new float[n * BIOME_GRID_SIZE];
-                for (int c = 0; c < n; c++) {
-                    int[] pos = positions.get(c);
-                    coords[c * 2] = pos[0];
-                    coords[c * 2 + 1] = pos[1];
-                    float[][] captured = captureBiomeGrid(provider, pos[0], pos[1]);
-                    System.arraycopy(captured[0], 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
-                    System.arraycopy(captured[1], 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                if (parallelA && n == preN && provider == preProvider) {
+                    // Pre-captured outside BATCH_LOCK (see above). A_us in the
+                    // batchphases diag still reports the true capture cost.
+                    System.arraycopy(preCoords, 0, coords, 0, coords.length);
+                    System.arraycopy(preBase, 0, baseHeights, 0, baseHeights.length);
+                    System.arraycopy(preVar, 0, variations, 0, variations.length);
+                    phaseAStart = System.nanoTime() - preCaptureNanos;
+                } else {
+                    for (int c = 0; c < n; c++) {
+                        int[] pos = positions.get(c);
+                        coords[c * 2] = pos[0];
+                        coords[c * 2 + 1] = pos[1];
+                        float[][] captured = captureBiomeGrid(provider, pos[0], pos[1]);
+                        System.arraycopy(captured[0], 0, baseHeights, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                        System.arraycopy(captured[1], 0, variations, c * BIOME_GRID_SIZE, BIOME_GRID_SIZE);
+                    }
                 }
 
                 long phaseBStart = System.nanoTime();
@@ -729,6 +816,8 @@ public final class OverworldGpuTerrain {
             closeLocked();
             workerToCanonical.clear();
             disabled = false;
+            warmedUp = false;
+            WARMUP_STARTED.set(false);
         }
     }
 

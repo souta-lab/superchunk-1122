@@ -5,6 +5,9 @@ import dev.superchunk.SuperChunkMod;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
 import dev.superchunk.gpu.OverworldGpuTerrain;
 import dev.superchunk.scheduler.PopulatePool;
+import dev.superchunk.worldgen.CascadingPopulatingState;
+import dev.superchunk.worldgen.ChunkRegionLock;
+import dev.superchunk.worldgen.ParallelOverworldGenerator;
 import dev.superchunk.scheduler.PopulatePoolRegistry;
 import dev.superchunk.scheduler.TerrainPrefetchPool;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
@@ -94,6 +97,23 @@ public abstract class ChunkProviderServerMixin {
     private static final Logger SUPERCHUNK_LOGGER = LogManager.getLogger("SuperChunk-Prefetch");
 
     private static final Map<IChunkGenerator, ReentrantLock> SUPERCHUNK_GEN_LOCKS =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    // q-superchunk-port-0315: genLock granularity split for the legacy
+    // PopulatePool path. Per-generator ParallelOverworldGenerator (worker
+    // clones with private rand, canonical synchronized structure generators)
+    // plus a per-provider 3x3 ChunkRegionLock replace the single genLock
+    // around chunk.populate(...) — the same shape ChunkSystem.runPopulate
+    // already uses. Census (RESULT-2026-12-16 §1 of lane sc-populate0315):
+    // every populate stage either uses only the passed rand + world writes
+    // inside the 3x3 neighbourhood, or goes through MapGenStructure's own
+    // synchronized generateStructure. Generators that are not the exact
+    // ChunkGeneratorOverworld, or whose clone setup declines, keep the
+    // genLock path unchanged (stand-down).
+    private static final Map<IChunkGenerator, ParallelOverworldGenerator> SUPERCHUNK_PARALLEL_POPULATE =
+            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final java.util.Set<IChunkGenerator> SUPERCHUNK_PARALLEL_POPULATE_DECLINED =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final Map<ChunkProviderServer, ChunkRegionLock> SUPERCHUNK_POPULATE_REGION_LOCKS =
             Collections.synchronizedMap(new WeakHashMap<>());
     private static final Map<ChunkProviderServer, TerrainPrefetchPool<Chunk>> SUPERCHUNK_POOLS =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -639,8 +659,63 @@ public abstract class ChunkProviderServerMixin {
                 () -> chunk.isPopulated() || this.getLoadedChunk(x, z) != chunk);
     }
 
+    @Unique
+    private ParallelOverworldGenerator superchunk$parallelPopulate() {
+        IChunkGenerator gen = this.chunkGenerator;
+        if (gen == null || gen.getClass() != ChunkGeneratorOverworld.class
+                || SUPERCHUNK_PARALLEL_POPULATE_DECLINED.contains(gen)) {
+            return null;
+        }
+        ParallelOverworldGenerator parallel = SUPERCHUNK_PARALLEL_POPULATE.get(gen);
+        if (parallel == null) {
+            synchronized (SUPERCHUNK_PARALLEL_POPULATE) {
+                parallel = SUPERCHUNK_PARALLEL_POPULATE.get(gen);
+                if (parallel == null && !SUPERCHUNK_PARALLEL_POPULATE_DECLINED.contains(gen)) {
+                    parallel = ParallelOverworldGenerator.tryCreate(gen);
+                    if (parallel == null) {
+                        SUPERCHUNK_PARALLEL_POPULATE_DECLINED.add(gen);
+                    } else {
+                        SUPERCHUNK_PARALLEL_POPULATE.put(gen, parallel);
+                    }
+                }
+            }
+        }
+        return parallel;
+    }
+
+    @Unique
+    private ChunkRegionLock superchunk$populateRegionLock() {
+        ChunkProviderServer self = (ChunkProviderServer) (Object) this;
+        synchronized (SUPERCHUNK_POPULATE_REGION_LOCKS) {
+            return SUPERCHUNK_POPULATE_REGION_LOCKS.computeIfAbsent(self, p -> new ChunkRegionLock());
+        }
+    }
+
     private void superchunk$runPopulate(Chunk chunk) {
         if (chunk.isPopulated()) {
+            return;
+        }
+        ParallelOverworldGenerator parallel = superchunk$parallelPopulate();
+        if (parallel != null) {
+            // Split-lock path: no genLock. The worker clone's private rand is
+            // re-seeded per populate(x, z) call by vanilla itself, the shared
+            // structure generators serialise on their own monitors, and the
+            // 3x3 region lock covers the world-write neighbourhood that
+            // Chunk.populate cascades into.
+            ChunkRegionLock regionLock = superchunk$populateRegionLock();
+            int[] stripes = regionLock.lockRegion(chunk.x, chunk.z);
+            ChunkPos prevPopulating = CascadingPopulatingState.get();
+            try {
+                if (!chunk.isPopulated()) {
+                    chunk.populate((ChunkProviderServer) (Object) this, parallel.workerGenerator());
+                }
+            } catch (RuntimeException | Error e) {
+                superchunk$evictFailedPopulate(chunk);
+                throw e;
+            } finally {
+                CascadingPopulatingState.set(prevPopulating);
+                regionLock.unlockRegion(stripes);
+            }
             return;
         }
         ReentrantLock lock = superchunk$genLock();
@@ -651,22 +726,27 @@ public abstract class ChunkProviderServerMixin {
                 chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
             }
         } catch (RuntimeException | Error e) {
-            // pop254 §6 #2: a failed populate must not leave a permanently
-            // undecorated chunk in loadedChunks (later provideChunk calls
-            // would return it as-is with no retry). Evict only if the map
-            // still points at this exact chunk object, then propagate.
-            // This get/remove pair runs on a populate worker: the map is
-            // the synchronised wrapper whenever populateParallel is on
-            // (§6 #1), and the identity check keeps a lost race benign
-            // (worst case the failed chunk is re-provided later).
-            long key = TerrainPrefetchPool.key(chunk.x, chunk.z);
-            if (this.loadedChunks.get(key) == chunk) {
-                this.loadedChunks.remove(key);
-            }
+            superchunk$evictFailedPopulate(chunk);
             throw e;
         } finally {
             OverworldGpuTerrain.setGenLockHeld(false);
             lock.unlock();
+        }
+    }
+
+    @Unique
+    private void superchunk$evictFailedPopulate(Chunk chunk) {
+        // pop254 §6 #2: a failed populate must not leave a permanently
+        // undecorated chunk in loadedChunks (later provideChunk calls
+        // would return it as-is with no retry). Evict only if the map
+        // still points at this exact chunk object, then propagate.
+        // This get/remove pair runs on a populate worker: the map is
+        // the synchronised wrapper whenever populateParallel is on
+        // (§6 #1), and the identity check keeps a lost race benign
+        // (worst case the failed chunk is re-provided later).
+        long key = TerrainPrefetchPool.key(chunk.x, chunk.z);
+        if (this.loadedChunks.get(key) == chunk) {
+            this.loadedChunks.remove(key);
         }
     }
 }

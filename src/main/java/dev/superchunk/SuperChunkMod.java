@@ -154,6 +154,23 @@ public final class SuperChunkMod {
     }
 
     @SubscribeEvent
+    public void onWorldLoad(WorldEvent.Load event) {
+        // q-superchunk-port-0315: GPU warmup. The first real batch dispatch
+        // pays ~190ms of SPIR-V pipeline creation inside the measured prep
+        // phase (lane sc-populate0314 census §2). World load precedes any
+        // chunk-generation demand, so run one dummy batch here, off the
+        // measured path. Overworld only; exact-class check lives inside.
+        if (event.getWorld() instanceof WorldServer) {
+            net.minecraft.world.gen.IChunkGenerator gen =
+                    ((WorldServer) event.getWorld()).getChunkProvider().chunkGenerator;
+            if (gen instanceof net.minecraft.world.gen.ChunkGeneratorOverworld) {
+                OverworldGpuTerrain.warmupAsync(
+                        (net.minecraft.world.gen.ChunkGeneratorOverworld) gen);
+            }
+        }
+    }
+
+    @SubscribeEvent
     public void onWorldUnload(WorldEvent.Unload event) {
         OverworldGpuTerrain.unload(event.getWorld());
         NetherEndGpuTerrain.unload(event.getWorld());
