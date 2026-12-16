@@ -77,6 +77,9 @@ class IcePassParityTest {
                     new WorldInfo(new WorldSettings(seed, GameType.SURVIVAL, true, false, WorldType.DEFAULT), "icepass-test"),
                     new WorldProviderSurface(), new Profiler(), false);
             this.chunkProvider = provider;
+            // WorldProvider.canBlockFreeze/canSnowAt delegate back through
+            // provider.world; the stub must install it explicitly.
+            this.provider.setWorld(this);
         }
 
         static long key(int x, int z) {
