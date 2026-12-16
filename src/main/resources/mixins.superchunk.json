@@ -24,6 +24,7 @@
     "server.ChunkProviderServerMixin",
     "server.MinecraftServerSpawnMixin",
     "server.EntityTrackerSyncMixin",
+    "server.EntityIdAtomicMixin",
     "server.WorldServerTickSyncMixin",
     "server.EnhancedAutosaveServerMixin",
     "server.EnhancedAutosaveChunkLoaderMixin",
