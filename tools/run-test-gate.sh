@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # run-test-gate.sh — superchunk-1122 test ゲート恒常化スクリプト (q-superchunk-port-0059)
 #
-# ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。VK 系 9 件
-# はデバイス不在で skip され skipped=9 になる。
+# ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。VK 系は
+# デバイス不在で skip される (現行固定点の skipped 総数 12 の内訳の大半)。
 # 固定点は 2026-12-14 に q-superchunk-port-0285 で再 pin: lithium 統合
 # (q-0265, main 67585e8) 後の実測 139 tests / 35 suites が現行値
 # (sc-ser266-1214 の完全オフライン実走 test-run-offline-3.log で全緑を
 # 実測し、本 script の再 pin 後の完走で再現を確認する)。
+# 2026-12-16 に q-superchunk-port-0326 で再 pin: 候補2
+# (StructureSpatialIndex) と候補3 (IcePass) のテスト追加後の VM 実測
+# 168 tests / 49 suites が現行値 (本 script の完走で再現を確認する)。
+# 同日 q-superchunk-port-0327 の IntHashMap 同期化
+# (SynchronizedIntHashMapTest 2 件) を含め 170 tests / 50 suites へ再 pin。
 # PC 等で Vulkan device が見えれば VK 系が実行されて skipped が減り固定点
 # 不一致で FAIL するが、それは製品欠陥ではなく固定点の環境依存である。
 # PC の合否判定にこのスクリプトを使うな (PC 判定には別固定点が要る)
@@ -18,7 +23,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   161 tests / 0 failures / 0 errors / 12 skipped / 47 suites
+#   170 tests / 0 failures / 0 errors / 12 skipped / 50 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -92,8 +97,8 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 161, "failures": 0, "errors": 0, "skipped": 12}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 161 / skipped 12 / 47 suites)
+expected = {"tests": 170, "failures": 0, "errors": 0, "skipped": 12}
+# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 170 / skipped 12 / 50 suites)
 expected_suites = {
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -101,6 +106,7 @@ expected_suites = {
     "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.SuperChunkMixinPluginStandDownTest": (3, 0),
     "dev.superchunk.WorldServerTickSyncMixinTest": (2, 0),
+    "dev.superchunk.server.SynchronizedIntHashMapTest": (2, 0),
     "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": (1, 0),
     "dev.superchunk.lithium.GameRulesMixinWiringTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
@@ -139,11 +145,13 @@ expected_suites = {
     "dev.superchunk.worldgen.FastNoiseCacheTest": (2, 0),
     "dev.superchunk.worldgen.FastNoiseOctavesTest": (4, 0),
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
+    "dev.superchunk.worldgen.IcePassParityTest": (2, 0),
     "dev.superchunk.worldgen.MinableRunsTest": (4, 0),
+    "dev.superchunk.worldgen.StructureSpatialIndexTest": (5, 0),
     "dev.superchunk.worldgen.SurfaceFastParityTest": (4, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 152 件、skipped True は 9 件)
+# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 170 件、skipped True は 12 件)
 # 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
     "dev.superchunk.PopulateGateContractTest": {
@@ -166,6 +174,10 @@ expected_cases = {
     "dev.superchunk.WorldServerTickSyncMixinTest": {
         ("tickSyncMixinIsRegisteredAndCoversAllTickListEntryPoints()", False),
         ("concurrentOffThreadEnqueueDrainsAllOpsWithoutLoss()", False),
+    },
+    "dev.superchunk.server.SynchronizedIntHashMapTest": {
+        ("basicOperationsMatchVanillaSemantics()", False),
+        ("concurrentDisjointKeyAccessLosesNothing()", False),
     },
     "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": {
         ("cachedNoiseIsBitExactAcrossCoordinatesAndEdgeCases()", False),
@@ -383,11 +395,22 @@ expected_cases = {
     "dev.superchunk.worldgen.FastRandomTest": {
         ("bitExactParityWithJavaUtilRandom()", False),
     },
+    "dev.superchunk.worldgen.IcePassParityTest": {
+        ("icePassMatchesVanillaLoop()", False),
+        ("icePassStandsDownWhenChunkMissing()", False),
+    },
     "dev.superchunk.worldgen.MinableRunsTest": {
         ("matchesVanillaAcrossVanillaVeinSizes()", False),
         ("matchesVanillaNearBuildHeightAndWithLightEmittingOre()", False),
         ("matchesVanillaWithCustomPredicate()", False),
         ("runMatchesBruteForceSphereTest()", False),
+    },
+    "dev.superchunk.worldgen.StructureSpatialIndexTest": {
+        ("boxSpanningCellsIsFoundFromEachSide()", False),
+        ("chunkQueryOnlyVisitsItsCell()", False),
+        ("duplicatesAndNoBox()", False),
+        ("negativeCoordinatesUseFloorCells()", False),
+        ("removeAndReindex()", False),
     },
     "dev.superchunk.worldgen.SurfaceFastParityTest": {
         ("fastRandomNextInt5AndSkipMatchJavaRandomBitExactly()", False),
@@ -415,5 +438,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 161 tests / 0 failures / 0 errors / 12 skipped / 47 suites reproduced")
+print("[gate] PASS: 170 tests / 0 failures / 0 errors / 12 skipped / 50 suites reproduced")
 PYEOF
