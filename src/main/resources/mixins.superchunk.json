@@ -11,6 +11,7 @@
     "worldgen.ChunkGeneratorEndMixin",
     "worldgen.ChunkGeneratorHellMixin",
     "worldgen.ChunkGeneratorOverworldMixin",
+    "worldgen.ChunkGeneratorOverworldIceMixin",
     "worldgen.WorldGenMinableMixin",
     "worldgen.ChunkGeneratorOverworldFastRandomMixin",
     "worldgen.ChunkGeneratorHellFastRandomMixin",
