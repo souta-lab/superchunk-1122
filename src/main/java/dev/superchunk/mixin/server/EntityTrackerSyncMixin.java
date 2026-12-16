@@ -1,5 +1,6 @@
 package dev.superchunk.mixin.server;
 
+import dev.superchunk.server.SynchronizedIntHashMap;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityTracker;
 import net.minecraft.entity.EntityTrackerEntry;
@@ -21,6 +22,13 @@ import java.util.concurrent.ConcurrentHashMap;
  * {@link EntityTracker#tick()} when parallel worldgen populate workers spawn
  * animals via {@code WorldEntitySpawner.performWorldGenSpawning} while the
  * server thread is already ticking tracked entities.
+ *
+ * <p>Also replaces {@code trackedEntityHashTable} with a
+ * {@link SynchronizedIntHashMap} (q-superchunk-port-0326/0327): the vanilla
+ * {@link IntHashMap} is unsynchronized, and the same parallel {@code track}
+ * path writes to it while the server thread reads it, which can corrupt the
+ * bucket array or entry links. At constructor RETURN the table is still
+ * empty (it is created inside {@code <init>}), so the swap needs no copy.
  */
 @Mixin(EntityTracker.class)
 public abstract class EntityTrackerSyncMixin {
@@ -30,6 +38,7 @@ public abstract class EntityTrackerSyncMixin {
     @Final
     private Set<EntityTrackerEntry> entries;
 
+    @Mutable
     @Shadow
     @Final
     private IntHashMap<EntityTrackerEntry> trackedEntityHashTable;
@@ -41,5 +50,6 @@ public abstract class EntityTrackerSyncMixin {
             concurrent.addAll(this.entries);
         }
         this.entries = concurrent;
+        this.trackedEntityHashTable = new SynchronizedIntHashMap<>();
     }
 }
