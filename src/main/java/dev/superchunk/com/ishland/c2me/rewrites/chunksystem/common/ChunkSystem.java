@@ -107,6 +107,12 @@ public final class ChunkSystem {
             new java.util.concurrent.atomic.AtomicBoolean();
     private static final java.util.concurrent.atomic.AtomicBoolean STAT_MATERIALIZE_WORKER_LOGGED =
             new java.util.concurrent.atomic.AtomicBoolean();
+    // Populate candidate 1 (q-superchunk-port-0317): while a thread is in the
+    // tryLock+help loop for the populate region lock, nested populate stages
+    // it helps must not re-enter that loop (unbounded recursion); they fall
+    // back to the blocking lockRegion instead.
+    private static final ThreadLocal<Boolean> POPULATE_LOCK_HELPING = new ThreadLocal<>();
+    public static final AtomicLong STAT_POPULATE_LOCK_HELPED = new AtomicLong();
 
     // Run statistics, surfaced through /sc chunksystem.
     public static final AtomicLong STAT_DEMANDED = new AtomicLong();
@@ -693,8 +699,31 @@ public final class ChunkSystem {
                         LockSupport.parkNanos(50_000L);
                     }
                 }
-            } else {
+            } else if (POPULATE_LOCK_HELPING.get() != null) {
+                // Nested populate reached by helping: do not recurse into
+                // the help loop; the outer loop already keeps this thread
+                // productive, so blocking here is bounded by one holder.
                 stripes = this.populateRegionLock.lockRegion(x, z);
+            } else {
+                // Candidate 1: workers previously blocked idle on the 9
+                // stripe locks. Use tryLock and, while waiting, help run
+                // other ready scheduler tasks (helpOneTask picks WORKER
+                // tasks for non-owner threads) — those may be populates
+                // with disjoint stripes, so the worker stays productive
+                // instead of parking on a contended neighbourhood. The 3x3
+                // exclusion guarantee is unchanged; only scheduling changes.
+                POPULATE_LOCK_HELPING.set(Boolean.TRUE);
+                try {
+                    while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {
+                        if (helpOneTask()) {
+                            STAT_POPULATE_LOCK_HELPED.incrementAndGet();
+                        } else {
+                            LockSupport.parkNanos(50_000L);
+                        }
+                    }
+                } finally {
+                    POPULATE_LOCK_HELPING.remove();
+                }
             }
             ChunkPos prevPopulating = dev.superchunk.worldgen.CascadingPopulatingState.get();
             try {
