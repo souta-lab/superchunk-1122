@@ -140,6 +140,7 @@ public abstract class MixinStructureChecker {
         }
         if (hits.size() == 1) {
             StructureStart start = hits.get(0);
+            StructureBoundingBox boxBefore = start.getBoundingBox();
             synchronized (start) {
                 // Re-check under the per-start monitor: notifyPostProcessAt
                 // mutates the monument processed set that isValid reads.
@@ -150,6 +151,13 @@ public abstract class MixinStructureChecker {
                 start.generateStructure(worldIn, randomIn, new StructureBoundingBox(i, j, i + 15, j + 15));
                 start.notifyPostProcessAt(chunkCoord);
                 this.superchunk$setStructureStart(start.getChunkPosX(), start.getChunkPosZ(), start);
+                // StartMonument rebuilds its box on first post-process of an
+                // NBT-loaded start; re-index if the box object was replaced.
+                StructureBoundingBox boxAfter = start.getBoundingBox();
+                if (boxAfter != boxBefore && boxBefore != null && boxAfter != null) {
+                    this.superchunk$spatialIndex.remove(start, boxBefore.minX, boxBefore.minZ, boxBefore.maxX, boxBefore.maxZ);
+                    this.superchunk$spatialIndex.addIfAbsent(start, boxAfter.minX, boxAfter.minZ, boxAfter.maxX, boxAfter.maxZ);
+                }
             }
             StructureSpatialIndex.STAT_FAST_PATH.incrementAndGet();
             return true;
@@ -164,10 +172,16 @@ public abstract class MixinStructureChecker {
                 StructureStart structurestart = objectiterator.next();
                 if (structurestart.isSizeableStructure() && structurestart.isValidForPostProcess(chunkCoord)
                         && structurestart.getBoundingBox().intersectsWith(i, j, i + 15, j + 15)) {
-                    structurestart.generateStructure(worldIn, randomIn, new StructureBoundingBox(i, j, i + 15, j + 15));
-                    structurestart.notifyPostProcessAt(chunkCoord);
+                    // Per-start monitor nested inside the generator monitor
+                    // (lock order this -> start everywhere) so a fallback
+                    // placement can never race a fast-path placement of the
+                    // same start, which holds only the start monitor.
+                    synchronized (structurestart) {
+                        structurestart.generateStructure(worldIn, randomIn, new StructureBoundingBox(i, j, i + 15, j + 15));
+                        structurestart.notifyPostProcessAt(chunkCoord);
+                        this.superchunk$setStructureStart(structurestart.getChunkPosX(), structurestart.getChunkPosZ(), structurestart);
+                    }
                     flag = true;
-                    this.superchunk$setStructureStart(structurestart.getChunkPosX(), structurestart.getChunkPosZ(), structurestart);
                 }
             }
             return flag;

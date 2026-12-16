@@ -40,6 +40,16 @@ class StructureSpatialIndexTest {
     }
 
     @Test
+    void removeAndReindex() {
+        StructureSpatialIndex<String> index = new StructureSpatialIndex<>();
+        index.addIfAbsent("a", 0, 0, 15, 15);
+        index.remove("a", 0, 0, 15, 15);
+        assertTrue(index.candidatesForChunk(0, 0).isEmpty());
+        assertTrue(index.addIfAbsent("a", 4096, 0, 4111, 15));
+        assertEquals(List.of("a"), index.candidatesForChunk(256, 0));
+    }
+
+    @Test
     void duplicatesAndNoBox() {
         StructureSpatialIndex<String> index = new StructureSpatialIndex<>();
         assertTrue(index.addIfAbsent("a", 0, 0, 15, 15));

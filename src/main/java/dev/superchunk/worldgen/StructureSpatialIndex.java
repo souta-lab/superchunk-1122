@@ -87,6 +87,28 @@ public final class StructureSpatialIndex<T> {
         }
     }
 
+    /** Removes {@code value} from every cell overlapped by the given box (used when a start's box is rebuilt). */
+    public void remove(T value, int minX, int minZ, int maxX, int maxZ) {
+        synchronized (this.addLock) {
+            if (!this.indexed.remove(value)) {
+                return;
+            }
+            int minCellX = Math.floorDiv(Math.floorDiv(minX, 16), CELL_CHUNKS);
+            int minCellZ = Math.floorDiv(Math.floorDiv(minZ, 16), CELL_CHUNKS);
+            int maxCellX = Math.floorDiv(Math.floorDiv(maxX, 16), CELL_CHUNKS);
+            int maxCellZ = Math.floorDiv(Math.floorDiv(maxZ, 16), CELL_CHUNKS);
+            for (int cx = minCellX; cx <= maxCellX; cx++) {
+                for (int cz = minCellZ; cz <= maxCellZ; cz++) {
+                    List<T> bucket = this.buckets.get(ChunkPos.asLong(cx, cz));
+                    if (bucket != null) {
+                        bucket.remove(value);
+                    }
+                }
+            }
+            this.noBox.remove(value);
+        }
+    }
+
     public boolean isIndexed(T value) {
         synchronized (this.addLock) {
             return this.indexed.contains(value);
