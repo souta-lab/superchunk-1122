@@ -79,7 +79,7 @@ class IcePassParityTest {
             this.chunkProvider = provider;
             // WorldProvider.canBlockFreeze/canSnowAt delegate back through
             // provider.world; the stub must install it explicitly.
-            this.provider.setWorld(this);
+            super.provider.setWorld(this);
         }
 
         static long key(int x, int z) {
