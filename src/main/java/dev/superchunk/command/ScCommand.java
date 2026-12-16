@@ -152,7 +152,11 @@ public final class ScCommand extends CommandBase {
                 + " registered=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_REGISTERED.get()
                 + " populated=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_RUNS.get()
                 + " fallbacks=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_FALLBACKS.get()
-                + " aborts=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_ABORTS.get();
+                + " aborts=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_ABORTS.get()
+                + " structFast=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_FAST_PATH.get()
+                + " structFallback=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_FALLBACK.get()
+                + " structEmpty=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_EMPTY.get()
+                + " structIndexed=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_INDEXED.get();
     }
 
     @Override
