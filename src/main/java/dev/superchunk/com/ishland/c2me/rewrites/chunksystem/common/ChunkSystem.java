@@ -187,6 +187,9 @@ public final class ChunkSystem {
     private final Thread ownerThread;
     /** Ticket placement, priority policy and reconcile: owned by the SchedulingManager. */
     private final SchedulingManager scheduling;
+    /** q-0340: ChunkSystem-only pending light registration aggregation (default OFF). */
+    public final dev.superchunk.scheduler.PendingLightAggregator pendingLightAggregator =
+            new dev.superchunk.scheduler.PendingLightAggregator(false);
     /** Mirror of the provider's loaded set, safe to read from workers. */
     private final ConcurrentHashMap<Long, Chunk> registeredChunks = new ConcurrentHashMap<>();
     /**
@@ -843,6 +846,7 @@ public final class ChunkSystem {
                 this.generator.recreateStructures(chunk, x, z);
             }
             chunk.onLoad();
+            this.pendingLightAggregator.offer(key);
             STAT_REGISTERED.incrementAndGet();
             if (this.scheduling.consumeDependencyOnly(key)) {
                 // Dependency-only registration: this chunk was loaded

@@ -73,33 +73,52 @@ public final class IcePass {
 
     // ---- stand-down checks -------------------------------------------------
 
-    private static volatile Boolean worldMethodsVanilla;
-    private static volatile Boolean providerMethodsVanilla;
+    // q-superchunk-port-0341: per-class caches (the previous single static
+    // Boolean reused the first world/provider class's verdict for every
+    // other class) and SRG alias resolution (the previous lookup used MCP
+    // names only, which never resolve in the reobfuscated production
+    // runtime, so applicable() rejected 618/618 calls — q-0338).
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean> WORLD_METHODS =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Class<?>, Boolean> PROVIDER_METHODS =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private static volatile Boolean blockClassesVanilla;
 
-    private static boolean declaredIn(Class<?> owner, Class<?> cls, String name, Class<?>... params) {
-        try {
-            Method m = cls.getMethod(name, params);
-            return m.getDeclaringClass() == owner;
-        } catch (Throwable t) {
-            return false;
+    public static final java.util.concurrent.atomic.AtomicLong STAT_REASON_DISABLED =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong STAT_REASON_WORLD =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong STAT_REASON_PROVIDER =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong STAT_REASON_BLOCKS =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong STAT_REASON_ENV =
+            new java.util.concurrent.atomic.AtomicLong();
+    public static final java.util.concurrent.atomic.AtomicLong STAT_APPLICABLE_PASS =
+            new java.util.concurrent.atomic.AtomicLong();
+
+    private static boolean declaredIn(Class<?> owner, Class<?> cls, Class<?>[] params, String... names) {
+        for (Method m : cls.getMethods()) {
+            if (m.getDeclaringClass() != owner) continue;
+            for (String n : names) if (m.getName().equals(n) && java.util.Arrays.equals(m.getParameterTypes(), params)) return true;
         }
+        return false;
     }
 
     private static boolean checkWorldMethods(Class<?> cls) {
-        return declaredIn(World.class, cls, "canBlockFreezeWater", BlockPos.class)
-                && declaredIn(World.class, cls, "canSnowAt", BlockPos.class, boolean.class)
-                && declaredIn(World.class, cls, "getPrecipitationHeight", BlockPos.class)
-                && declaredIn(World.class, cls, "getLightFor", EnumSkyBlock.class, BlockPos.class)
-                && declaredIn(World.class, cls, "getBlockState", BlockPos.class)
-                && declaredIn(World.class, cls, "setBlockState", BlockPos.class, IBlockState.class, int.class)
-                && declaredIn(World.class, cls, "updateObservingBlocksAt", BlockPos.class, Block.class)
-                && declaredIn(World.class, cls, "getBiome", BlockPos.class);
+        return declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "canBlockFreezeWater", "func_175675_v")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class, boolean.class}, "canSnowAt", "func_175708_f")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getPrecipitationHeight", "func_175725_q", "func_177440_h")
+                && declaredIn(World.class, cls, new Class<?>[]{EnumSkyBlock.class, BlockPos.class}, "getLightFor", "func_175642_b")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getBlockState", "func_180495_p")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class, IBlockState.class, int.class}, "setBlockState", "func_180501_a")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class, Block.class}, "updateObservingBlocksAt", "func_190522_c")
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getBiome", "func_177411_a");
     }
 
     private static boolean checkProviderMethods(Class<?> cls) {
-        return declaredIn(WorldProvider.class, cls, "canBlockFreeze", BlockPos.class, boolean.class)
-                && declaredIn(WorldProvider.class, cls, "canSnowAt", BlockPos.class, boolean.class);
+        return declaredIn(WorldProvider.class, cls, new Class<?>[]{BlockPos.class, boolean.class}, "canBlockFreeze")
+                && declaredIn(WorldProvider.class, cls, new Class<?>[]{BlockPos.class, boolean.class}, "canSnowAt");
     }
 
     private static boolean checkBlockClasses() {
@@ -113,33 +132,19 @@ public final class IcePass {
 
     /** Whether the fast path may run in this world. Any doubt stands down. */
     public static boolean applicable(World world) {
-        if (!ENABLED || world == null || world.isRemote || world.captureBlockSnapshots
+        if (!ENABLED) { STAT_REASON_DISABLED.incrementAndGet(); return false; }
+        if (world == null || world.isRemote || world.captureBlockSnapshots
                 || world.getWorldType() == WorldType.DEBUG_ALL_BLOCK_STATES
-                || world.provider == null) {
-            return false;
-        }
-        Boolean w = worldMethodsVanilla;
-        if (w == null) {
-            w = checkWorldMethods(world.getClass());
-            worldMethodsVanilla = w;
-        }
-        if (!w) {
-            return false;
-        }
-        Boolean p = providerMethodsVanilla;
-        if (p == null) {
-            p = checkProviderMethods(world.provider.getClass());
-            providerMethodsVanilla = p;
-        }
-        if (!p) {
-            return false;
-        }
+                || world.provider == null) { STAT_REASON_ENV.incrementAndGet(); return false; }
+        Boolean w = WORLD_METHODS.computeIfAbsent(world.getClass(), IcePass::checkWorldMethods);
+        if (!w) { STAT_REASON_WORLD.incrementAndGet(); return false; }
+        Boolean p = PROVIDER_METHODS.computeIfAbsent(world.provider.getClass(), IcePass::checkProviderMethods);
+        if (!p) { STAT_REASON_PROVIDER.incrementAndGet(); return false; }
         Boolean b = blockClassesVanilla;
-        if (b == null) {
-            b = checkBlockClasses();
-            blockClassesVanilla = b;
-        }
-        return b;
+        if (b == null) { b = checkBlockClasses(); blockClassesVanilla = b; }
+        if (!b) { STAT_REASON_BLOCKS.incrementAndGet(); return false; }
+        STAT_APPLICABLE_PASS.incrementAndGet();
+        return true;
     }
 
     // ---- generation --------------------------------------------------------

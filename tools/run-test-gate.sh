@@ -96,8 +96,9 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 176, "failures": 0, "errors": 0, "skipped": 12}
+expected = {"tests": 180, "failures": 0, "errors": 0, "skipped": 12}
 expected_suites = {
+    "dev.superchunk.Bundle340ContractTest": (4, 0),
     "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
@@ -400,6 +401,12 @@ expected_cases = {
     "dev.superchunk.worldgen.FastRandomTest": {
         ("bitExactParityWithJavaUtilRandom()", False),
     },
+    "dev.superchunk.Bundle340ContractTest": {
+        ("aggregatorDedupesAndFlushes()", False),
+        ("aggregatorStandsDownWithRival()", False),
+        ("aggregatorWiredOnlyInChunkSystemNotPopulatePool()", False),
+        ("icePassUsesSrgAliasesAndPerClassCaches()", False),
+    },
     "dev.superchunk.worldgen.IcePassParityTest": {
         ("icePassMatchesVanillaLoop()", False),
         ("icePassStandsDownWhenChunkMissing()", False),
@@ -443,5 +450,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 176 tests / 0 failures / 0 errors / 12 skipped / 51 suites reproduced")
+print("[gate] PASS: 180 tests / 0 failures / 0 errors / 12 skipped / 52 suites reproduced")
 PYEOF
