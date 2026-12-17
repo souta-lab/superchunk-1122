@@ -134,6 +134,8 @@ public final class ChunkSystem {
     public static final AtomicLong STAT_DEP_SUPPRESSED = new AtomicLong();
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_OWED_FIRED = new AtomicLong();
+    /** Owed-cascade releases skipped because the touch came from inside a populate cascade. */
+    public static final AtomicLong STAT_DEP_OWED_SKIPPED = new AtomicLong();
 
     private final ChunkProviderServer provider;
     private final WorldServer world;
@@ -368,6 +370,23 @@ public final class ChunkSystem {
      * state, so the hot path costs one emptiness check.
      */
     public void releaseOwedCascade(int x, int z) {
+        // Never release from inside a populate cascade. Decoration
+        // features touch their (already gate-loaded) spill chunks
+        // through provideChunk, and releasing there makes the frontier
+        // self-propagating: each released cascade demands the next
+        // ring's gate chunks, whose own spill touches release the ring
+        // after that — an unbounded wave that vanilla never has,
+        // because vanilla decoration never loads or populates a chunk
+        // that demand did not ask for (bench q-superchunk-port-0328:
+        // registered grew past 47,000 against a genuine demand of 625).
+        // Genuine demand arrives outside populate (spawn prep, player
+        // chunk loading, explicit loads) and still releases the owed
+        // cascade there. The owed marker is left in place on a skip so
+        // a later genuine touch can release it.
+        if (dev.superchunk.worldgen.CascadingPopulatingState.get() != null) {
+            STAT_DEP_OWED_SKIPPED.incrementAndGet();
+            return;
+        }
         long key = ChunkPos.asLong(x, z);
         if (!this.cascadeOwed.isEmpty() && this.cascadeOwed.remove(key)) {
             STAT_DEP_OWED_FIRED.incrementAndGet();
