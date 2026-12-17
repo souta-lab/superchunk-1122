@@ -162,7 +162,30 @@ public final class ScCommand extends CommandBase {
                 + " depSuppressed=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_SUPPRESSED.get()
                 + " depPromoted=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_PROMOTED.get()
                 + " iceFired=" + dev.superchunk.worldgen.IcePass.STAT_FIRED.get()
-                + " iceStandDown=" + dev.superchunk.worldgen.IcePass.STAT_STAND_DOWN.get();
+                + " iceStandDown=" + dev.superchunk.worldgen.IcePass.STAT_STAND_DOWN.get()
+                + " popWaitMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_TICKET_WAIT_NS.get() / 1_000_000L)
+                + " popWaitMaxMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_TICKET_WAIT_MAX_NS.get() / 1_000_000L)
+                + " popLockMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_LOCK_WAIT_NS.get() / 1_000_000L)
+                + " popExecMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_NS.get() / 1_000_000L)
+                + " popExecMaxMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_MAX_NS.get() / 1_000_000L)
+                + " popConcMax=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_CONC_MAX.get()
+                + " popExecOwner=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_OWNER.get()
+                + " popLeadMs=" + popLeadMs()
+                + " popSpanMs=" + popSpanMs();
+    }
+
+    /** ms from the first populate ticket to the first POPULATED stage start (0329 diag). */
+    private static long popLeadMs() {
+        long firstTicket = dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_FIRST_TICKET_NS.get();
+        long firstStart = dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_FIRST_START_NS.get();
+        return firstTicket == 0L || firstStart == 0L ? -1L : (firstStart - firstTicket) / 1_000_000L;
+    }
+
+    /** ms from the first populate ticket to the last populate completion (0329 diag). */
+    private static long popSpanMs() {
+        long firstTicket = dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_FIRST_TICKET_NS.get();
+        long lastEnd = dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_LAST_END_NS.get();
+        return firstTicket == 0L || lastEnd == 0L ? -1L : (lastEnd - firstTicket) / 1_000_000L;
     }
 
     @Override

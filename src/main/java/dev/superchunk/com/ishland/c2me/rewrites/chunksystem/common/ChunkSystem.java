@@ -132,6 +132,29 @@ public final class ChunkSystem {
     public static final AtomicLong STAT_DEP_DEMANDED = new AtomicLong();
     /** Registrations that arrived via dependency demand only; their populate cascade is suppressed (propagation stays one ring deep). */
     public static final AtomicLong STAT_DEP_SUPPRESSED = new AtomicLong();
+
+    // Populate-phase instrumentation (q-superchunk-port-0329): where does
+    // the wall time between "all 625 registered" and "pending=0" go?
+    // Decomposed per POPULATED stage execution into ticket wait (ticket
+    // placement -> stage start: gate wait + ready-queue latency), region
+    // lock wait (tryLock/help loop), and the chunk.populate call itself.
+    // Phase span markers use raw nanoTime; only differences are surfaced.
+    public static final AtomicLong STAT_POP_TICKET_WAIT_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_TICKET_WAIT_MAX_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_LOCK_WAIT_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_EXEC_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_EXEC_MAX_NS = new AtomicLong();
+    /** POPULATED stage executions that ran on the owner (server) thread instead of a scheduler worker. */
+    public static final AtomicLong STAT_POP_EXEC_OWNER = new AtomicLong();
+    public static final AtomicLong STAT_POP_FIRST_TICKET_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_FIRST_START_NS = new AtomicLong();
+    public static final AtomicLong STAT_POP_LAST_END_NS = new AtomicLong();
+    private static final java.util.concurrent.atomic.AtomicInteger POP_EXEC_INFLIGHT =
+            new java.util.concurrent.atomic.AtomicInteger();
+    public static final java.util.concurrent.atomic.AtomicInteger STAT_POP_EXEC_CONC_MAX =
+            new java.util.concurrent.atomic.AtomicInteger();
+    /** nanoTime of the first outstanding populate ticket per key (consumed at stage start). */
+    private final ConcurrentHashMap<Long, Long> populateTicketNanos = new ConcurrentHashMap<>();
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
 
@@ -414,6 +437,11 @@ public final class ChunkSystem {
                 if (holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal()
                         || holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal()) {
                     continue; // already populated, or a populate ticket is already outstanding
+                }
+                long ticketNs = System.nanoTime();
+                if (this.populateTicketNanos.putIfAbsent(key, ticketNs) == null) {
+                    STAT_POP_FIRST_TICKET_NS.accumulateAndGet(ticketNs,
+                            (cur, cand) -> cur == 0L ? cand : Math.min(cur, cand));
                 }
                 this.scheduling.demandPopulate(key);
                 this.cascadeSuppressed.remove(key);
@@ -849,12 +877,22 @@ public final class ChunkSystem {
         long key = holder.getKey();
         int x = (int) key;
         int z = (int) (key >> 32);
+        long popStartNs = System.nanoTime();
+        Long ticketNs = this.populateTicketNanos.remove(key);
+        if (ticketNs != null) {
+            long waitNs = popStartNs - ticketNs;
+            STAT_POP_TICKET_WAIT_NS.addAndGet(waitNs);
+            STAT_POP_TICKET_WAIT_MAX_NS.accumulateAndGet(waitNs, Math::max);
+        }
+        STAT_POP_FIRST_START_NS.accumulateAndGet(popStartNs,
+                (cur, cand) -> cur == 0L ? cand : Math.min(cur, cand));
         Chunk chunk = holder.getItem().get();
         if (chunk == null || this.registeredChunks.get(key) != chunk) {
             return CompletableFuture.failedFuture(
                     new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
         }
         if (this.parallelOverworld != null) {
+            long lockStartNs = System.nanoTime();
             int[] stripes;
             if (Thread.currentThread() == this.ownerThread) {
                 while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {
@@ -888,13 +926,14 @@ public final class ChunkSystem {
                     POPULATE_LOCK_HELPING.remove();
                 }
             }
+            STAT_POP_LOCK_WAIT_NS.addAndGet(System.nanoTime() - lockStartNs);
             ChunkPos prevPopulating = dev.superchunk.worldgen.CascadingPopulatingState.get();
             try {
                 if (this.registeredChunks.get(key) != chunk) {
                     return CompletableFuture.failedFuture(
                             new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
                 }
-                chunk.populate(this.provider, this.parallelOverworld.workerGenerator());
+                timedPopulate(chunk, this.parallelOverworld.workerGenerator());
                 STAT_POPULATE_RUNS.incrementAndGet();
                 return CompletableFuture.completedFuture(null);
             } catch (Throwable t) {
@@ -910,13 +949,38 @@ public final class ChunkSystem {
                 return CompletableFuture.failedFuture(
                         new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
             }
-            chunk.populate(this.provider, this.generator);
+            timedPopulate(chunk, this.generator);
             STAT_POPULATE_RUNS.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         } catch (Throwable t) {
             return CompletableFuture.failedFuture(t);
         } finally {
             unlockGenSafely();
+        }
+    }
+
+    /**
+     * Runs one {@code Chunk.populate} cascade under the populate-phase
+     * instrumentation (q-superchunk-port-0329): execution wall time,
+     * concurrency high-water mark, owner-thread share and the phase
+     * end marker. Pure observation; no behavioural change.
+     */
+    private void timedPopulate(Chunk chunk, IChunkGenerator generator) {
+        int inflight = POP_EXEC_INFLIGHT.incrementAndGet();
+        STAT_POP_EXEC_CONC_MAX.accumulateAndGet(inflight, Math::max);
+        long execStartNs = System.nanoTime();
+        try {
+            chunk.populate(this.provider, generator);
+        } finally {
+            long endNs = System.nanoTime();
+            long execNs = endNs - execStartNs;
+            STAT_POP_EXEC_NS.addAndGet(execNs);
+            STAT_POP_EXEC_MAX_NS.accumulateAndGet(execNs, Math::max);
+            POP_EXEC_INFLIGHT.decrementAndGet();
+            if (Thread.currentThread() == this.ownerThread) {
+                STAT_POP_EXEC_OWNER.incrementAndGet();
+            }
+            STAT_POP_LAST_END_NS.accumulateAndGet(endNs, Math::max);
         }
     }
 
