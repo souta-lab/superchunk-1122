@@ -3,10 +3,12 @@
 #
 # ★ VM 専用ゲート ★ 前提は Vulkan device 不在 (現行 VM)。VK 系 9 件
 # はデバイス不在で skip され skipped=9 になる。
-# 固定点は 2026-12-14 に q-superchunk-port-0285 で再 pin: lithium 統合
-# (q-0265, main 67585e8) 後の実測 139 tests / 35 suites が現行値
-# (sc-ser266-1214 の完全オフライン実走 test-run-offline-3.log で全緑を
-# 実測し、本 script の再 pin 後の完走で再現を確認する)。
+# 固定点は 2026-12-17 に q-superchunk-port-0328 で再 pin: main 0190e8b +
+# POPULATED 依存是正 (ChunkStageDependenciesTest 追加) の VM 実走
+# 171 tests / 50 suites が現行値。旧 pin (161/47) は IcePassParityTest /
+# StructureSpatialIndexTest を含んでおらず 0190e8b 時点で既に陳腐化して
+# いた (実走 168/49)。ブランチ fix/cand3resid-1216 上の 170/50 は
+# 未着地コミット (q-0324/0327) を含む別構成の値で、本 pin とは別物。
 # PC 等で Vulkan device が見えれば VK 系が実行されて skipped が減り固定点
 # 不一致で FAIL するが、それは製品欠陥ではなく固定点の環境依存である。
 # PC の合否判定にこのスクリプトを使うな (PC 判定には別固定点が要る)
@@ -18,7 +20,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   161 tests / 0 failures / 0 errors / 12 skipped / 47 suites
+#   171 tests / 0 failures / 0 errors / 12 skipped / 50 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -92,17 +94,14 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 161, "failures": 0, "errors": 0, "skipped": 12}
-# suite 名集合 + suite 別 (tests, skipped) の固定点 (合計 tests 161 / skipped 12 / 47 suites)
+expected = {"tests": 171, "failures": 0, "errors": 0, "skipped": 12}
 expected_suites = {
+    "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.PopulateGateContractTest": (4, 0),
     "dev.superchunk.PulsarLayerContractTest": (6, 0),
     "dev.superchunk.SuperChunkDiagLeadTest": (1, 0),
-    "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.SuperChunkMixinPluginStandDownTest": (3, 0),
     "dev.superchunk.WorldServerTickSyncMixinTest": (2, 0),
-    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": (1, 0),
-    "dev.superchunk.lithium.GameRulesMixinWiringTest": (1, 0),
     "dev.superchunk.chunkio.AsyncAnvilIoTest": (4, 0),
     "dev.superchunk.chunkio.AsyncSerializationManagerTest": (1, 0),
     "dev.superchunk.chunkio.DirectChunkNbtEncoderTest": (3, 0),
@@ -110,6 +109,7 @@ expected_suites = {
     "dev.superchunk.chunkio.PaletteCountingTest": (4, 0),
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
     "dev.superchunk.com.ishland.c2me.base.common.scheduler.SchedulingManagerTest": (1, 0),
+    "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStageDependenciesTest": (3, 0),
     "dev.superchunk.com.ishland.flowsched.executor.ExecutorManagerTest": (2, 0),
     "dev.superchunk.com.ishland.flowsched.scheduler.SchedStatsWiringTest": (1, 1),
     "dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingSchedulerTest": (9, 0),
@@ -126,8 +126,10 @@ expected_suites = {
     "dev.superchunk.gpu.VkMinableRunsParityTest": (1, 1),
     "dev.superchunk.gpu.VkNetherEndParityTest": (2, 2),
     "dev.superchunk.gpu.VkOverworldParityTest": (2, 2),
+    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": (1, 0),
     "dev.superchunk.lithium.BlockPatternMatchingWiringTest": (2, 0),
     "dev.superchunk.lithium.FluidFlowSearchTest": (7, 0),
+    "dev.superchunk.lithium.GameRulesMixinWiringTest": (1, 0),
     "dev.superchunk.lithium.LowRiskBundleTest": (4, 0),
     "dev.superchunk.lithium.PathNodeTypeCacheTest": (3, 0),
     "dev.superchunk.lithium.StateFlagCacheTest": (3, 0),
@@ -139,13 +141,16 @@ expected_suites = {
     "dev.superchunk.worldgen.FastNoiseCacheTest": (2, 0),
     "dev.superchunk.worldgen.FastNoiseOctavesTest": (4, 0),
     "dev.superchunk.worldgen.FastRandomTest": (1, 0),
+    "dev.superchunk.worldgen.IcePassParityTest": (2, 0),
     "dev.superchunk.worldgen.MinableRunsTest": (4, 0),
+    "dev.superchunk.worldgen.StructureSpatialIndexTest": (5, 0),
     "dev.superchunk.worldgen.SurfaceFastParityTest": (4, 0),
     "dev.superchunk.worldgen.ThreadLocalIntCacheTest": (4, 0),
 }
-# suite 別 (testcase名, skipped有無) 集合の固定点 (合計 152 件、skipped True は 9 件)
-# 同一 suite 内の実行<->skipped 入れ替え・テスト改名 (件数不変) を検出する (q-superchunk-port-0101)。
 expected_cases = {
+    "dev.superchunk.NoUnregisteredMixinsTest": {
+        ("allMixinClassesAreRegisteredAndAllRegisteredMixinsExist()", False),
+    },
     "dev.superchunk.PopulateGateContractTest": {
         ("decorationFrameMixinIsRegisteredAndTargetsChunkPopulate()", False),
         ("oldLeakingBracketIsGone()", False),
@@ -160,26 +165,17 @@ expected_cases = {
         ("rivalAloneStandsDownChunkFastBuilder()", False),
         ("rivalWinsWhenBothPresent()", False),
     },
-    "dev.superchunk.NoUnregisteredMixinsTest": {
-        ("allMixinClassesAreRegisteredAndAllRegisteredMixinsExist()", False),
-    },
-    "dev.superchunk.WorldServerTickSyncMixinTest": {
-        ("tickSyncMixinIsRegisteredAndCoversAllTickListEntryPoints()", False),
-        ("concurrentOffThreadEnqueueDrainsAllOpsWithoutLoss()", False),
-    },
-    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": {
-        ("cachedNoiseIsBitExactAcrossCoordinatesAndEdgeCases()", False),
-    },
-    "dev.superchunk.lithium.GameRulesMixinWiringTest": {
-        ("gameRulesMixinIsRegisteredWithReadAndInvalidationHooks()", False),
+    "dev.superchunk.SuperChunkDiagLeadTest": {
+        ("leadBucketsMatchRegisteredBoundaries()", False),
     },
     "dev.superchunk.SuperChunkMixinPluginStandDownTest": {
         ("loliAsmDoesNotStandDownNonOverlappingLithiumClusters()", False),
         ("pulsarAndRivalLightingStandDownOnlyOverlappingLightingMixins()", False),
         ("universalTweaksStandsDownOnlyOverlappingFeatures()", False),
     },
-    "dev.superchunk.SuperChunkDiagLeadTest": {
-        ("leadBucketsMatchRegisteredBoundaries()", False),
+    "dev.superchunk.WorldServerTickSyncMixinTest": {
+        ("concurrentOffThreadEnqueueDrainsAllOpsWithoutLoss()", False),
+        ("tickSyncMixinIsRegisteredAndCoversAllTickListEntryPoints()", False),
     },
     "dev.superchunk.chunkio.AsyncAnvilIoTest": {
         ("differentStripesRunInParallel()", False),
@@ -209,6 +205,11 @@ expected_cases = {
     },
     "dev.superchunk.com.ishland.c2me.base.common.scheduler.SchedulingManagerTest": {
         ("ringPriorityIsDistanceScaledAndCappedBelowPopulate()", False),
+    },
+    "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStageDependenciesTest": {
+        ("baseAndAccessibleHaveNoDependencies()", False),
+        ("populatedGateIsEastSouthSouthEastAtAccessible()", False),
+        ("populatedGateNeverIncludesSelfOrWestNorthNeighbours()", False),
     },
     "dev.superchunk.com.ishland.flowsched.executor.ExecutorManagerTest": {
         ("higherPriorityRunsFirstOnSingleWorker()", False),
@@ -298,6 +299,9 @@ expected_cases = {
         ("vkOverworldParityAmplified64Chunks()", True),
         ("vkOverworldParityDefault256Chunks()", True),
     },
+    "dev.superchunk.lithium.BiomeTemperatureNoiseCacheTest": {
+        ("cachedNoiseIsBitExactAcrossCoordinatesAndEdgeCases()", False),
+    },
     "dev.superchunk.lithium.BlockPatternMatchingWiringTest": {
         ("blockPatternMixinRegisteredAndStandsDownWithLoliASM()", False),
         ("blockSearchCountsAndShortCircuitsAtFindMax()", False),
@@ -310,6 +314,9 @@ expected_cases = {
         ("randomLayoutsMatchVanilla()", False),
         ("sourceCellItselfCanBeTheHole()", False),
         ("sourceHoleLosesToCloserHole()", False),
+    },
+    "dev.superchunk.lithium.GameRulesMixinWiringTest": {
+        ("gameRulesMixinIsRegisteredWithReadAndInvalidationHooks()", False),
     },
     "dev.superchunk.lithium.LowRiskBundleTest": {
         ("fastMathFloorMatchesMathHelper()", False),
@@ -383,11 +390,22 @@ expected_cases = {
     "dev.superchunk.worldgen.FastRandomTest": {
         ("bitExactParityWithJavaUtilRandom()", False),
     },
+    "dev.superchunk.worldgen.IcePassParityTest": {
+        ("icePassMatchesVanillaLoop()", False),
+        ("icePassStandsDownWhenChunkMissing()", False),
+    },
     "dev.superchunk.worldgen.MinableRunsTest": {
         ("matchesVanillaAcrossVanillaVeinSizes()", False),
         ("matchesVanillaNearBuildHeightAndWithLightEmittingOre()", False),
         ("matchesVanillaWithCustomPredicate()", False),
         ("runMatchesBruteForceSphereTest()", False),
+    },
+    "dev.superchunk.worldgen.StructureSpatialIndexTest": {
+        ("boxSpanningCellsIsFoundFromEachSide()", False),
+        ("chunkQueryOnlyVisitsItsCell()", False),
+        ("duplicatesAndNoBox()", False),
+        ("negativeCoordinatesUseFloorCells()", False),
+        ("removeAndReindex()", False),
     },
     "dev.superchunk.worldgen.SurfaceFastParityTest": {
         ("fastRandomNextInt5AndSkipMatchJavaRandomBitExactly()", False),
@@ -415,5 +433,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 161 tests / 0 failures / 0 errors / 12 skipped / 47 suites reproduced")
+print("[gate] PASS: 171 tests / 0 failures / 0 errors / 12 skipped / 50 suites reproduced")
 PYEOF
