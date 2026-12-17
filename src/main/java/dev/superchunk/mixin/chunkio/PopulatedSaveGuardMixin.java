@@ -66,11 +66,11 @@ public abstract class PopulatedSaveGuardMixin {
         }
     }
 
-    public static long guardWaits() {
+    private static long guardWaits() {
         return WAITS.get();
     }
 
-    public static long guardTimeouts() {
+    private static long guardTimeouts() {
         return TIMEOUTS.get();
     }
 }
