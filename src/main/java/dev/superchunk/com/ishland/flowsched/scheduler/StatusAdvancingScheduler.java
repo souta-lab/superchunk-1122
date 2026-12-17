@@ -85,6 +85,10 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     private final DynamicPriorityQueue<ItemHolder<K, V, Ctx>> ready = new DynamicPriorityQueue<>();
     private final Set<ItemHolder<K, V, Ctx>> dirty = new HashSet<>();
     /** Holders waiting for a dependency key that has no holder yet: dep key -> waiters. */
+    private static final boolean USE_SLOTS = Boolean.parseBoolean(
+            System.getProperty("superchunk.scheduler.dependencySlots", "true"));
+    // Indexed by position, surviving absence, eviction and replacement.
+    private final Map<K, ItemHolder<K, V, Ctx>[]> slotOwners = new HashMap<>();
     private final Map<K, Set<ItemHolder<K, V, Ctx>>> waitingOnAbsent = new HashMap<>();
     private final AtomicLong ticketIds = new AtomicLong();
     /** Owns the worker threads; null when {@code workerCount == 0}. */
@@ -467,6 +471,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
     private void onStatusChangedLocked(ItemHolder<K, V, Ctx> holder, List<Runnable> completions) {
         recomputeLocked(holder, completions);
         markDirtyLocked(holder);
+        notifySlotsLocked(holder);
         for (ItemHolder<K, V, Ctx> dependent : holder.dependents) {
             markDirtyLocked(dependent);
         }
@@ -510,6 +515,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         holder.getItem().set(null);
         holder.setStatus(this.statuses[0]);
         clearDependencyRegistrationLocked(holder);
+        notifySlotsLocked(holder);
         for (ItemHolder<K, V, Ctx> dependent : holder.dependents) {
             markDirtyLocked(dependent);
         }
@@ -646,7 +652,9 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         if (next == null) {
             return false;
         }
-        boolean satisfied = refreshDependenciesLocked(holder, next);
+        if (holder.slotStage != null && holder.slotStage != next) clearSlotsLocked(holder);
+        boolean satisfied = USE_SLOTS && next.dependencySlotCount() > 0
+                ? registerSlotsLocked(holder, next) : refreshDependenciesLocked(holder, next);
         if (!satisfied) {
             if (holder.queued) {
                 this.ready.remove(holder);
@@ -666,6 +674,61 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         return true;
     }
 
+    @SuppressWarnings("unchecked")
+    private boolean registerSlotsLocked(ItemHolder<K, V, Ctx> owner, ItemStatus<K, V, Ctx> stage) {
+        if (owner.slotStage == stage) return owner.missingSlots == 0;
+        if (!owner.depRequirements.isEmpty()) clearDependencyRegistrationLocked(owner);
+        int count = stage.dependencySlotCount();
+        owner.slotStage = stage;
+        owner.slotKeys = new Object[count];
+        for (int i = 0; i < count; i++) {
+            K key = stage.dependencyKey(owner.getKey(), i);
+            owner.slotKeys[i] = key;
+            slotOwners.computeIfAbsent(key, k -> new ItemHolder[count])[i] = owner;
+            ItemHolder<K, V, Ctx> neighbour = holders.get(key);
+            if (neighbour == null || neighbour.getStatus().ordinal() < stage.requiredOrdinal(i)) {
+                owner.missingSlots |= 1 << i;
+            }
+            if (SchedStats.ENABLED) {
+                SchedStats.count(SchedStats.DEP_ADD);
+                SchedStats.count(neighbour == null ? SchedStats.TICKET_ADD_EXT : SchedStats.TICKET_ADD_DEP);
+            }
+        }
+        return owner.missingSlots == 0;
+    }
+
+    private void notifySlotsLocked(ItemHolder<K, V, Ctx> neighbour) {
+        if (slotOwners.isEmpty()) return;
+        ItemHolder<K, V, Ctx>[] owners = slotOwners.get(neighbour.getKey());
+        if (owners == null) return;
+        for (int i = 0; i < owners.length; i++) {
+            ItemHolder<K, V, Ctx> owner = owners[i];
+            if (owner == null) continue;
+            int before = owner.missingSlots;
+            if (neighbour.getStatus().ordinal() >= owner.slotStage.requiredOrdinal(i)) {
+                owner.missingSlots &= ~(1 << i);
+            } else {
+                owner.missingSlots |= 1 << i;
+            }
+            if ((before == 0) != (owner.missingSlots == 0)) markDirtyLocked(owner);
+        }
+    }
+
+    private void clearSlotsLocked(ItemHolder<K, V, Ctx> owner) {
+        for (int i = 0; i < owner.slotKeys.length; i++) {
+            Object key = owner.slotKeys[i];
+            ItemHolder<K, V, Ctx>[] owners = slotOwners.get(key);
+            owners[i] = null;
+            boolean empty = true;
+            for (ItemHolder<K, V, Ctx> other : owners) empty &= other == null;
+            if (empty) slotOwners.remove(key);
+            if (SchedStats.ENABLED) SchedStats.count(SchedStats.DEP_REMOVE);
+        }
+        owner.slotKeys = null;
+        owner.slotStage = null;
+        owner.missingSlots = 0;
+    }
+
     /**
      * Recomputes the dependency registration of {@code holder} for
      * advancing to {@code next} and reports whether every dependency is
@@ -673,6 +736,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      */
     private boolean refreshDependenciesLocked(ItemHolder<K, V, Ctx> holder, ItemStatus<K, V, Ctx> next) {
         KeyStatusPair<K, V, Ctx>[] deps = next.getDependencies(holder);
+        if ((deps == null || deps.length == 0) && holder.depRequirements.isEmpty()) return true;
         Map<K, ItemStatus<K, V, Ctx>> wanted = new HashMap<>();
         if (deps != null) {
             for (KeyStatusPair<K, V, Ctx> dep : deps) {
@@ -732,6 +796,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     /** Read-only check of the holder's registered dependency requirements. Lock held. */
     private boolean dependenciesSatisfiedLocked(ItemHolder<K, V, Ctx> holder) {
+        if (holder.slotStage != null) return holder.missingSlots == 0;
         for (Map.Entry<K, ItemStatus<K, V, Ctx>> entry : holder.depRequirements.entrySet()) {
             ItemHolder<K, V, Ctx> depHolder = this.holders.get(entry.getKey());
             if (depHolder == null || depHolder.getStatus().ordinal() < entry.getValue().ordinal()) {
@@ -743,6 +808,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     /** Lock held. */
     private void clearDependencyRegistrationLocked(ItemHolder<K, V, Ctx> holder) {
+        if (holder.slotStage != null) clearSlotsLocked(holder);
         if (SchedStats.ENABLED) {
             for (int i = 0; i < holder.depRequirements.size(); i++) {
                 SchedStats.count(SchedStats.DEP_REMOVE);

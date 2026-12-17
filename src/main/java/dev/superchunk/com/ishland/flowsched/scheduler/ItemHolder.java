@@ -36,6 +36,11 @@ public final class ItemHolder<K, V, Ctx> {
     boolean downgradePending;
     /** Last advancement failure; cleared by the next ticket. */
     Throwable failure;
+    // Under scheduler lock. One active next stage, so each bit is a single gate.
+    ItemStatus<K, V, Ctx> slotStage;
+    Object[] slotKeys;
+    int missingSlots;
+
     /** Holders whose next-status dependencies include this holder. */
     final Set<ItemHolder<K, V, Ctx>> dependents = new HashSet<>();
     /** Dependency requirements declared for the current next status: dep key -> required status. */
