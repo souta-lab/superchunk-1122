@@ -19,6 +19,7 @@
     "worldgen.ChunkGeneratorFlatFastRandomMixin",
     "worldgen.MapGenBaseFastRandomMixin",
     "chunkio.AnvilChunkLoaderMixin",
+    "chunkio.PopulatedSaveGuardMixin",
     "chunkio.AnvilChunkLoaderReadMixin",
     "chunkio.AnvilChunkLoaderWriteMixin",
     "server.ChunkProviderServerMixin",
