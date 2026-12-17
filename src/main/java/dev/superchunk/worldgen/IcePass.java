@@ -57,6 +57,17 @@ public final class IcePass {
     public static final boolean ENABLED =
             !"false".equalsIgnoreCase(System.getProperty("superchunk.worldgen.icePass", "true"));
 
+    // Firing evidence (q-superchunk-port-0328): until these counters
+    // existed, the pass had no observable signal at all — a bench could
+    // not tell whether the fast loop ever ran. Surfaced through
+    // /sc chunksystem (iceFired / iceStandDown).
+    /** generate() ran the chunk-direct loop to completion. */
+    public static final java.util.concurrent.atomic.AtomicLong STAT_FIRED =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** generate() stood down (a target chunk was not loaded) and the vanilla loop ran instead. */
+    public static final java.util.concurrent.atomic.AtomicLong STAT_STAND_DOWN =
+            new java.util.concurrent.atomic.AtomicLong();
+
     private IcePass() {
     }
 
@@ -146,6 +157,7 @@ public final class IcePass {
             for (int dx = 0; dx <= 1; dx++) {
                 Chunk c = world.getChunkProvider().getLoadedChunk(chunkX + dx, chunkZ + dz);
                 if (c == null) {
+                    STAT_STAND_DOWN.incrementAndGet();
                     return false;
                 }
                 chunks[dx + dz * 2] = c;
@@ -169,6 +181,7 @@ public final class IcePass {
                 }
             }
         }
+        STAT_FIRED.incrementAndGet();
         return true;
     }
 

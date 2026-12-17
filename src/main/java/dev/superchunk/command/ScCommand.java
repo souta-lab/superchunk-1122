@@ -156,7 +156,13 @@ public final class ScCommand extends CommandBase {
                 + " structFast=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_FAST_PATH.get()
                 + " structFallback=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_FALLBACK.get()
                 + " structEmpty=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_EMPTY.get()
-                + " structIndexed=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_INDEXED.get();
+                + " structIndexed=" + dev.superchunk.worldgen.StructureSpatialIndex.STAT_INDEXED.get()
+                + " popLockHelped=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_LOCK_HELPED.get()
+                + " depDemanded=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_DEMANDED.get()
+                + " depSuppressed=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_SUPPRESSED.get()
+                + " depOwedFired=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_OWED_FIRED.get()
+                + " iceFired=" + dev.superchunk.worldgen.IcePass.STAT_FIRED.get()
+                + " iceStandDown=" + dev.superchunk.worldgen.IcePass.STAT_STAND_DOWN.get();
     }
 
     @Override
