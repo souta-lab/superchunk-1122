@@ -22,7 +22,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   175 tests / 0 failures / 0 errors / 12 skipped / 51 suites
+#   176 tests / 0 failures / 0 errors / 12 skipped / 51 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -96,7 +96,7 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 175, "failures": 0, "errors": 0, "skipped": 12}
+expected = {"tests": 176, "failures": 0, "errors": 0, "skipped": 12}
 expected_suites = {
     "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.PopulateGateContractTest": (4, 0),
@@ -115,7 +115,7 @@ expected_suites = {
     "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.GenuineDemandPromotionTest": (4, 0),
     "dev.superchunk.com.ishland.flowsched.executor.ExecutorManagerTest": (2, 0),
     "dev.superchunk.com.ishland.flowsched.scheduler.SchedStatsWiringTest": (1, 1),
-    "dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingSchedulerTest": (9, 0),
+    "dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingSchedulerTest": (10, 0),
     "dev.superchunk.com.ishland.flowsched.structs.DynamicPriorityQueueTest": (5, 0),
     "dev.superchunk.config.SuperChunkConfigTest": (21, 0),
     "dev.superchunk.gpu.K1BypassTest": (3, 0),
@@ -236,6 +236,7 @@ expected_cases = {
         ("downgradeToInitialDropsSettledHolder()", False),
         ("failureFailsTicketAndNewTicketRetries()", False),
         ("higherPriorityTicketIsDispatchedFirst()", False),
+        ("prewarmOrderAndGates()", False),
         ("workerPoolAdvancesWithoutHelping()", False),
     },
     "dev.superchunk.com.ishland.flowsched.structs.DynamicPriorityQueueTest": {
@@ -442,5 +443,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 175 tests / 0 failures / 0 errors / 12 skipped / 51 suites reproduced")
+print("[gate] PASS: 176 tests / 0 failures / 0 errors / 12 skipped / 51 suites reproduced")
 PYEOF

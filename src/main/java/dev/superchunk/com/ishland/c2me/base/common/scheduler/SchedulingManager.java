@@ -1,5 +1,6 @@
 package dev.superchunk.com.ishland.c2me.base.common.scheduler;
 
+import dev.superchunk.com.ishland.flowsched.scheduler.PrewarmProbe;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStage;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemHolder;
@@ -118,9 +119,9 @@ public final class SchedulingManager {
         return this.dependencyOnly.remove(key);
     }
 
-    /** Places a high-priority BASE prewarm ticket (outranks populate so workers finish terrain first). */
+    /** Places a BASE prewarm ticket (default 99, experimental B 49). */
     public void demandPrewarm(long key) {
-        this.scheduler.addTicket(key, ChunkStage.BASE, PRIORITY_DEMAND - 1);
+        this.scheduler.addPrewarm(key, ChunkStage.BASE, PrewarmProbe.PRIORITY);
     }
 
     /**

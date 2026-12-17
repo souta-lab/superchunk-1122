@@ -150,6 +150,14 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * the holder is cleared, i.e. a new ticket is also the retry signal.
      */
     public ItemTicket<K, V, Ctx> addTicket(K key, ItemStatus<K, V, Ctx> target, int priority) {
+        return submit(key, target, priority, false);
+    }
+
+    public void addPrewarm(K key, ItemStatus<K, V, Ctx> target, int priority) {
+        submit(key, target, priority, true);
+    }
+
+    private ItemTicket<K, V, Ctx> submit(K key, ItemStatus<K, V, Ctx> target, int priority, boolean prewarm) {
         ArrayList<Runnable> completions = allocCompletions();
         ItemTicket<K, V, Ctx> ticket;
         this.lock.lock();
@@ -157,6 +165,8 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             ItemHolder<K, V, Ctx> holder = getOrCreateHolderLocked(key);
             holder.failure = null;
             ticket = new ItemTicket<>(this.ticketIds.incrementAndGet(), holder, target, priority);
+            ticket.prewarm = prewarm;
+            if (PrewarmProbe.ON && prewarm) PrewarmProbe.issued();
             holder.tickets.put(ticket.id(), ticket);
             if (SchedStats.ENABLED && target.ordinal() <= holder.getStatus().ordinal()) {
                 SchedStats.count(SchedStats.TICKET_SAME_TARGET);
@@ -468,6 +478,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         recomputeLocked(holder, completions);
         markDirtyLocked(holder);
         for (ItemHolder<K, V, Ctx> dependent : holder.dependents) {
+            if (PrewarmProbe.ON && !dependenciesSatisfiedLocked(dependent)) pause(dependent);
             markDirtyLocked(dependent);
         }
         Set<ItemHolder<K, V, Ctx>> waiters = this.waitingOnAbsent.remove(holder.getKey());
@@ -487,9 +498,11 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             }
         }
         if (holder.queued) {
+            pause(holder);
             this.ready.remove(holder);
             holder.queued = false;
         }
+        holder.accumulated = 0;
         // Fail every outstanding ticket: the item is gone.
         for (ItemTicket<K, V, Ctx> ticket : holder.tickets.values()) {
             completions.add(() -> ticket.completeExceptionally(cause));
@@ -511,6 +524,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         holder.setStatus(this.statuses[0]);
         clearDependencyRegistrationLocked(holder);
         for (ItemHolder<K, V, Ctx> dependent : holder.dependents) {
+            if (PrewarmProbe.ON && !dependenciesSatisfiedLocked(dependent)) pause(dependent);
             markDirtyLocked(dependent);
         }
         Set<ItemHolder<K, V, Ctx>> waiters = this.waitingOnAbsent.remove(holder.getKey());
@@ -635,6 +649,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         }
         if (holder.targetStatus.ordinal() <= holder.getStatus().ordinal()) {
             if (holder.queued) {
+                pause(holder);
                 this.ready.remove(holder);
                 holder.queued = false;
             }
@@ -649,6 +664,7 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         boolean satisfied = refreshDependenciesLocked(holder, next);
         if (!satisfied) {
             if (holder.queued) {
+                pause(holder);
                 this.ready.remove(holder);
                 holder.queued = false;
             }
@@ -663,6 +679,8 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
                 SchedStats.count(SchedStats.ENQUEUE);
             }
         }
+        if (PrewarmProbe.ON && !next.requiresMainThread() && "POPULATED".equals(next.toString())
+                && populations.add(holder)) holder.readySince = System.nanoTime();
         return true;
     }
 
@@ -779,6 +797,13 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * Picks the next dispatchable holder per {@code filter} and marks it
      * advancing. Lock held.
      */
+    // Under the scheduler lock. Track the actual next step, independent of ticket target.
+    private final Set<ItemHolder<K, V, Ctx>> populations = new HashSet<>();
+
+    private void pause(ItemHolder<K, V, Ctx> h) {
+        if (populations.remove(h)) h.accumulated += System.nanoTime() - h.readySince;
+    }
+
     private ItemHolder<K, V, Ctx> pollReadyLocked(TaskFilter filter) {
         ItemHolder<K, V, Ctx> holder = this.ready.pollMatching(candidate -> {
             if (candidate.targetStatus.ordinal() <= candidate.getStatus().ordinal()) {
@@ -800,6 +825,17 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         });
         if (holder != null) {
             holder.queued = false;
+            if (PrewarmProbe.ON) {
+                if (populations.contains(holder)) {
+                    pause(holder);
+                    PrewarmProbe.executed(holder.accumulated);
+                    holder.accumulated = 0;
+                } else if (!populations.isEmpty() && "BASE".equals(holder.getStatus().getNext().toString())
+                        && !holder.tickets.isEmpty() && holder.tickets.values().stream().allMatch(t -> t.prewarm)
+                        && populations.stream().anyMatch(this::dependenciesSatisfiedLocked)) {
+                    PrewarmProbe.conflict();
+                }
+            }
             holder.advancing = true;
         }
         return holder;

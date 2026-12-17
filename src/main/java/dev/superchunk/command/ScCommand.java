@@ -1,5 +1,6 @@
 package dev.superchunk.command;
 
+import dev.superchunk.com.ishland.flowsched.scheduler.PrewarmProbe;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.pregen.PregenMemoryGate;
 import net.minecraft.command.CommandBase;
@@ -79,6 +80,8 @@ public final class ScCommand extends CommandBase {
             send(sender, describeConfig());
             send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
                     + "(pools are per-provider, mixin-owned; no global registry).");
+        } else if (PrewarmProbe.ON && "prewarm".equals(sub)) {
+            send(sender, PrewarmProbe.drain());
         } else if ("chunksystem".equals(sub)) {
             send(sender, describeChunkSystem());
         } else if ("gpu".equals(sub)) {

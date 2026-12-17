@@ -1,5 +1,6 @@
 package dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common;
 
+import dev.superchunk.com.ishland.flowsched.scheduler.PrewarmProbe;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.chunkio.AsyncAnvilIo;
 import dev.superchunk.gpu.GpuConfig;
@@ -258,6 +259,16 @@ public final class ChunkSystem {
     // ------------------------------------------------------------------
 
     public Chunk provideChunk(int x, int z) {
+        if (!PrewarmProbe.ON || Thread.currentThread() != this.ownerThread) return provideMeasured(x, z);
+        long start = System.nanoTime();
+        try {
+            return provideMeasured(x, z);
+        } finally {
+            PrewarmProbe.owner(System.nanoTime() - start);
+        }
+    }
+
+    private Chunk provideMeasured(int x, int z) {
         long key = ChunkPos.asLong(x, z);
         Chunk loaded = this.provider.getLoadedChunk(x, z);
         if (loaded != null) {

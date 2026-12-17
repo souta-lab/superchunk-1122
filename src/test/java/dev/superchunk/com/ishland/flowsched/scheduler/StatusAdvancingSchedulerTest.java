@@ -24,6 +24,11 @@ class StatusAdvancingSchedulerTest {
         S0, S1, S2, S3;
 
         @Override
+        public String toString() {
+            return this == S1 ? "BASE" : this == S3 ? "POPULATED" : name();
+        }
+
+        @Override
         @SuppressWarnings("unchecked")
         public ItemStatus<String, String, Ctx>[] getAllStatuses() {
             return (ItemStatus<String, String, Ctx>[]) (ItemStatus<?, ?, ?>[]) values();
@@ -206,6 +211,34 @@ class StatusAdvancingSchedulerTest {
         assertNotNull(sched.getHolder("x"));
         assertNull(sched.getHolder("y"));
         assertNull(sched.getHolder("z"));
+        sched.shutdown();
+    }
+
+    @Test
+    void prewarmOrderAndGates() {
+        Ctx ctx = new Ctx();
+        var sched = scheduler(ctx, 0);
+        var worker = StatusAdvancingScheduler.TaskFilter.WORKER;
+        PrewarmProbe.drain();
+        sched.adopt("b", St.S2, "b");
+        sched.addTicket("b", St.S3, 50);
+        sched.adopt("main", St.S1, "main");
+        sched.addTicket("main", St.S2, 100);
+        assertFalse(sched.executeOneReadyTask(worker));
+        sched.adopt("a", St.S1, "a");
+        sched.addPrewarm("cold", St.S1, PrewarmProbe.PRIORITY);
+        sched.addPrewarm("hot", St.S1, PrewarmProbe.PRIORITY);
+        sched.addTicket("hot", St.S2, 100);
+        for (int i = 0; i < 3; i++) assertTrue(sched.executeOneReadyTask(worker));
+        boolean a = PrewarmProbe.PRIORITY == 99;
+        assertEquals(List.of("hot:S1", a ? "cold:S1" : "b:S3", a ? "b:S3" : "cold:S1"), ctx.log);
+        assertFalse(sched.executeOneReadyTask(worker));
+        if (PrewarmProbe.ON) {
+            for (int i = 20; i > 0; i--) PrewarmProbe.owner(i);
+            String result = PrewarmProbe.drain();
+            assertTrue(result.contains("issued=2 conflicts=" + (a ? 1 : 0) + " executions=1"), result);
+            assertTrue(result.endsWith("ownerN=20 ownerP95Ns=19"), result);
+        }
         sched.shutdown();
     }
 }

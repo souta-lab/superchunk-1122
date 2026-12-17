@@ -16,6 +16,7 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class ItemTicket<K, V, Ctx> {
 
+    boolean prewarm;
     private final long id;
     private final ItemHolder<K, V, Ctx> holder;
     private final ItemStatus<K, V, Ctx> target;

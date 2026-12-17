@@ -27,6 +27,7 @@ public final class ItemHolder<K, V, Ctx> {
     /** Highest ticket target, or {@link #status} when ticketless. Volatile so {@link #getTargetStatus()} snapshots are fresh. */
     volatile ItemStatus<K, V, Ctx> targetStatus;
     /** Highest ticket priority, or {@link Integer#MIN_VALUE} when ticketless. */
+    long readySince, accumulated;
     int priority = Integer.MIN_VALUE;
     /** An advancement task for this holder is queued or running. */
     boolean advancing;
