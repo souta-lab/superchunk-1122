@@ -160,6 +160,7 @@ public final class ScCommand extends CommandBase {
                 + " popLockHelped=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_LOCK_HELPED.get()
                 + " depDemanded=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_DEMANDED.get()
                 + " depSuppressed=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_SUPPRESSED.get()
+                + " depPromoted=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEP_PROMOTED.get()
                 + " iceFired=" + dev.superchunk.worldgen.IcePass.STAT_FIRED.get()
                 + " iceStandDown=" + dev.superchunk.worldgen.IcePass.STAT_STAND_DOWN.get();
     }

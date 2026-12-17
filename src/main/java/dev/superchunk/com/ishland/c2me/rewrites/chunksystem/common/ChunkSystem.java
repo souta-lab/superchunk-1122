@@ -133,6 +133,7 @@ public final class ChunkSystem {
     /** Registrations that arrived via dependency demand only; their populate cascade is suppressed (propagation stays one ring deep). */
     public static final AtomicLong STAT_DEP_SUPPRESSED = new AtomicLong();
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
+    public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
 
 
     private final ChunkProviderServer provider;
@@ -164,6 +165,17 @@ public final class ChunkSystem {
     private final SchedulingManager scheduling;
     /** Mirror of the provider's loaded set, safe to read from workers. */
     private final ConcurrentHashMap<Long, Chunk> registeredChunks = new ConcurrentHashMap<>();
+    /**
+     * Registered chunks whose populate cascade was suppressed because
+     * they arrived via dependency demand only (q-superchunk-port-0328),
+     * and which have not since received a POPULATED ticket. Bounded by
+     * construction: entries are added only at dependency-only
+     * registration (one gate ring per genuine demand area) and removed
+     * when a populate ticket lands, when the holder is downgraded, or
+     * when {@link #promoteSuppressedNearPlayers} promotes them on
+     * genuine demand (q-superchunk-port-0331).
+     */
+    private final Set<Long> cascadeSuppressed = ConcurrentHashMap.newKeySet();
     /**
      * Positions whose BASE stage came from disk, with the data the
      * ACCESSIBLE stage still owes them: for Anvil loads the root NBT
@@ -404,6 +416,7 @@ public final class ChunkSystem {
                     continue; // already populated, or a populate ticket is already outstanding
                 }
                 this.scheduling.demandPopulate(key);
+                this.cascadeSuppressed.remove(key);
                 demandPopulateDependencies(x + dx, z + dz);
             }
         }
@@ -490,9 +503,75 @@ public final class ChunkSystem {
                 key -> {
                     this.registeredChunks.remove(key);
                     this.fromDisk.remove(key);
+                    this.cascadeSuppressed.remove(key);
                 },
                 BASE_CACHE_LIMIT,
                 holder -> holder.getStatus() == ChunkStage.BASE);
+        promoteSuppressedNearPlayers();
+    }
+
+    /**
+     * Genuine-demand promotion for dependency-only registrations
+     * (q-superchunk-port-0331). A chunk registered solely as a POPULATED
+     * gate dependency had its cascade suppressed at registration; if it
+     * is later demanded for real, the loaded-hit in
+     * {@link #provideChunk} returns it as-is (no scheduler work may live
+     * on that path — q-0328 showed tick touches through it make the
+     * frontier self-propagating), so without a discrete trigger it would
+     * stay unpopulated until unload.
+     *
+     * <p>The trigger used here is player presence, checked once per
+     * tick on the server thread against the bounded suppressed set
+     * only: a suppressed chunk within the server view distance of any
+     * player is exactly a chunk vanilla's player chunk map is providing
+     * and watching — genuine demand, distinguishable from the block /
+     * provideChunk touches that defeated the owed-cascade shape.
+     * Promotion places the same tickets a genuine registration would
+     * (a POPULATED ticket plus its gate dependency tickets) and drops
+     * the chunk from the suppressed set, so it fires exactly once.
+     * With no players online nothing is promoted, so playerless
+     * prewarm / bench shapes keep the bounded registration profile.
+     */
+    private void promoteSuppressedNearPlayers() {
+        if (this.cascadeSuppressed.isEmpty() || this.world.playerEntities.isEmpty()) {
+            return;
+        }
+        if (this.world.getMinecraftServer() == null
+                || this.world.getMinecraftServer().getPlayerList() == null) {
+            return;
+        }
+        int viewDistance = this.world.getMinecraftServer().getPlayerList().getViewDistance();
+        for (Long key : this.cascadeSuppressed) {
+            int x = (int) key.longValue();
+            int z = (int) (key.longValue() >> 32);
+            boolean demanded = false;
+            for (net.minecraft.entity.player.EntityPlayer player : this.world.playerEntities) {
+                if (withinViewDistance(player.chunkCoordX, player.chunkCoordZ, x, z, viewDistance)) {
+                    demanded = true;
+                    break;
+                }
+            }
+            if (!demanded) {
+                continue;
+            }
+            ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+            if (holder == null
+                    || holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal()
+                    || holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal()) {
+                this.cascadeSuppressed.remove(key);
+                continue;
+            }
+            if (this.cascadeSuppressed.remove(key)) {
+                this.scheduling.demandPopulate(key);
+                demandPopulateDependencies(x, z);
+                STAT_DEP_PROMOTED.incrementAndGet();
+            }
+        }
+    }
+
+    /** Chebyshev view-distance test: is chunk {@code (cx, cz)} watched from player chunk {@code (px, pz)}? */
+    static boolean withinViewDistance(int px, int pz, int cx, int cz, int viewDistance) {
+        return Math.max(Math.abs(cx - px), Math.abs(cz - pz)) <= viewDistance;
     }
 
     // ------------------------------------------------------------------
@@ -743,8 +822,12 @@ public final class ChunkSystem {
                 // release made the frontier self-propagating (bench
                 // q-superchunk-port-0328). If the position is later
                 // demanded for real it is re-registered after unload,
-                // or receives a populate ticket from a neighbour's
-                // cascade like any other loaded chunk.
+                // receives a populate ticket from a neighbour's
+                // cascade like any other loaded chunk, or is promoted
+                // by the tick-end player-presence scan
+                // (promoteSuppressedNearPlayers, q-superchunk-port-0331)
+                // when a player actually comes within view distance.
+                this.cascadeSuppressed.add(key);
                 STAT_DEP_SUPPRESSED.incrementAndGet();
             } else {
                 // The neighbourhood may have just completed: this is the

@@ -5,7 +5,9 @@
 # はデバイス不在で skip され skipped=9 になる。
 # 固定点は 2026-12-17 に q-superchunk-port-0328 で再 pin: main 0190e8b +
 # POPULATED 依存是正 (ChunkStageDependenciesTest 追加) の VM 実走
-# 171 tests / 50 suites が現行値。旧 pin (161/47) は IcePassParityTest /
+# 171 tests / 50 suites が現行値。q-superchunk-port-0331 で
+# GenuineDemandPromotionTest (+4 tests / +1 suite) を追加し
+# 175 tests / 51 suites へ再 pin (VM 実走で裏取り)。旧 pin (161/47) は IcePassParityTest /
 # StructureSpatialIndexTest を含んでおらず 0190e8b 時点で既に陳腐化して
 # いた (実走 168/49)。ブランチ fix/cand3resid-1216 上の 170/50 は
 # 未着地コミット (q-0324/0327) を含む別構成の値で、本 pin とは別物。
@@ -20,7 +22,7 @@
 #   （cleanTest を前置して test タスクの up-to-date 判定による未実行を防ぐ）
 #
 # 実行後に build/test-results/test/TEST-*.xml を集計し、固定点
-#   171 tests / 0 failures / 0 errors / 12 skipped / 50 suites
+#   175 tests / 0 failures / 0 errors / 12 skipped / 51 suites
 # と一致しなければ exit 1 で落ちる。suite 数だけでは非空のままの
 # suite 間テスト移動・suite 改名を検出できないため、suite 名集合と
 # suite 別 tests 件数も expected_suites として固定する (q-superchunk-port-0099)。
@@ -94,7 +96,7 @@ for f in files:
             sys.exit(1)
     print(f"  {r.get('name')}: tests={r.get('tests')} failures={r.get('failures')} errors={r.get('errors')} skipped={r.get('skipped')}")
 
-expected = {"tests": 171, "failures": 0, "errors": 0, "skipped": 12}
+expected = {"tests": 175, "failures": 0, "errors": 0, "skipped": 12}
 expected_suites = {
     "dev.superchunk.NoUnregisteredMixinsTest": (1, 0),
     "dev.superchunk.PopulateGateContractTest": (4, 0),
@@ -110,6 +112,7 @@ expected_suites = {
     "dev.superchunk.chunkio.PlainBufferedOutputStreamTest": (1, 0),
     "dev.superchunk.com.ishland.c2me.base.common.scheduler.SchedulingManagerTest": (1, 0),
     "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStageDependenciesTest": (3, 0),
+    "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.GenuineDemandPromotionTest": (4, 0),
     "dev.superchunk.com.ishland.flowsched.executor.ExecutorManagerTest": (2, 0),
     "dev.superchunk.com.ishland.flowsched.scheduler.SchedStatsWiringTest": (1, 1),
     "dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingSchedulerTest": (9, 0),
@@ -210,6 +213,12 @@ expected_cases = {
         ("baseAndAccessibleHaveNoDependencies()", False),
         ("populatedGateIsEastSouthSouthEastAtAccessible()", False),
         ("populatedGateNeverIncludesSelfOrWestNorthNeighbours()", False),
+    },
+    "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.GenuineDemandPromotionTest": {
+        ("chunkAtPlayerPositionIsDemanded()", False),
+        ("chunkExactlyAtViewDistanceIsDemanded()", False),
+        ("chunkBeyondViewDistanceOnEitherAxisIsNotDemanded()", False),
+        ("chebyshevNotEuclideanDiagonalCountsOnce()", False),
     },
     "dev.superchunk.com.ishland.flowsched.executor.ExecutorManagerTest": {
         ("higherPriorityRunsFirstOnSingleWorker()", False),
@@ -433,5 +442,5 @@ if tot != expected or actual_suites != expected_suites or actual_cases != expect
         if exp_c != act_c:
             print(f"[gate]   suite {name}: missing cases={sorted(exp_c - act_c)} extra cases={sorted(act_c - exp_c)}", file=sys.stderr)
     sys.exit(1)
-print("[gate] PASS: 171 tests / 0 failures / 0 errors / 12 skipped / 50 suites reproduced")
+print("[gate] PASS: 175 tests / 0 failures / 0 errors / 12 skipped / 51 suites reproduced")
 PYEOF
