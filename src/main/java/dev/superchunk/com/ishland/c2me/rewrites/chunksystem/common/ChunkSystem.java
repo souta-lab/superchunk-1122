@@ -133,9 +133,7 @@ public final class ChunkSystem {
     /** Registrations that arrived via dependency demand only; their populate cascade is suppressed (propagation stays one ring deep). */
     public static final AtomicLong STAT_DEP_SUPPRESSED = new AtomicLong();
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
-    public static final AtomicLong STAT_DEP_OWED_FIRED = new AtomicLong();
-    /** Owed-cascade releases skipped because the touch came from inside a populate cascade. */
-    public static final AtomicLong STAT_DEP_OWED_SKIPPED = new AtomicLong();
+
 
     private final ChunkProviderServer provider;
     private final WorldServer world;
@@ -176,15 +174,6 @@ public final class ChunkSystem {
     private final ConcurrentHashMap<Long, NBTTagCompound> fromDisk = new ConcurrentHashMap<>();
     /** Marker for disk loads that carry no deferred entity data. */
     private static final NBTTagCompound NO_ENTITY_DATA = new NBTTagCompound();
-    /**
-     * Positions registered through dependency demand only, whose
-     * populate cascade was suppressed at registration. A later genuine
-     * {@code provideChunk} for the position fires the owed cascade
-     * (see {@link #provideChunk}); unload reconciliation drops the
-     * marker. Bounded by construction: at most one ring of positions
-     * around the genuinely demanded area can be present.
-     */
-    private final Set<Long> cascadeOwed = ConcurrentHashMap.newKeySet();
     /** Last generated chunk coordinates (guarded by genLock) for GPU batch stride prediction. */
     private boolean hasLastGen;
     private int lastGenX;
@@ -242,10 +231,13 @@ public final class ChunkSystem {
             // neighbourhood can complete), NOT here — decoration code
             // calls back into provideChunk per block step, and any
             // scheduler work on this path amplifies combinatorially.
-            // The single exception is a cascade owed to a chunk that
-            // was registered through dependency demand only (see
-            // releaseOwedCascade).
-            releaseOwedCascade(x, z);
+            // (q-superchunk-port-0328: an earlier shape of this fix put
+            // an owed-cascade release here for dependency-only chunks;
+            // the bench showed world ticking touches frontier chunks
+            // through this path every tick, making the frontier
+            // self-propagating — registered passed 47,000 against a
+            // genuine demand of 625. Dependency-only registrations now
+            // simply never cascade; see registerChunkNow.)
             return loaded;
         }
         if (this.inlineLoads.get().contains(key)) {
@@ -357,41 +349,6 @@ public final class ChunkSystem {
         // chunk (and each neighbour) became ACCESSIBLE.
         submitRing(x, z);
         return chunk;
-    }
-
-    /**
-     * Releases the populate cascade owed to a position that was
-     * registered through dependency demand only: its register()
-     * suppressed the cascade to bound demand propagation, and a genuine
-     * {@code provideChunk} demand for the position is what releases it.
-     * Called from {@link #provideChunk} and from the provider mixin's
-     * loaded-chunk fast path (which returns loaded chunks without
-     * reaching {@link #provideChunk}). The owed set is empty in steady
-     * state, so the hot path costs one emptiness check.
-     */
-    public void releaseOwedCascade(int x, int z) {
-        // Never release from inside a populate cascade. Decoration
-        // features touch their (already gate-loaded) spill chunks
-        // through provideChunk, and releasing there makes the frontier
-        // self-propagating: each released cascade demands the next
-        // ring's gate chunks, whose own spill touches release the ring
-        // after that — an unbounded wave that vanilla never has,
-        // because vanilla decoration never loads or populates a chunk
-        // that demand did not ask for (bench q-superchunk-port-0328:
-        // registered grew past 47,000 against a genuine demand of 625).
-        // Genuine demand arrives outside populate (spawn prep, player
-        // chunk loading, explicit loads) and still releases the owed
-        // cascade there. The owed marker is left in place on a skip so
-        // a later genuine touch can release it.
-        if (dev.superchunk.worldgen.CascadingPopulatingState.get() != null) {
-            STAT_DEP_OWED_SKIPPED.incrementAndGet();
-            return;
-        }
-        long key = ChunkPos.asLong(x, z);
-        if (!this.cascadeOwed.isEmpty() && this.cascadeOwed.remove(key)) {
-            STAT_DEP_OWED_FIRED.incrementAndGet();
-            submitPopulateAround(x, z);
-        }
     }
 
     /**
@@ -533,7 +490,6 @@ public final class ChunkSystem {
                 key -> {
                     this.registeredChunks.remove(key);
                     this.fromDisk.remove(key);
-                    this.cascadeOwed.remove(key);
                 },
                 BASE_CACHE_LIMIT,
                 holder -> holder.getStatus() == ChunkStage.BASE);
@@ -779,11 +735,17 @@ public final class ChunkSystem {
                 // never demands a further ring), mirroring vanilla,
                 // where a frontier chunk outside the provided area is
                 // simply never decorated. The scheduler's dependency
-                // machinery wakes the waiting neighbour on its own. If
-                // the game later demands this position for real, the
-                // owed cascade fires from provideChunk.
+                // machinery wakes the waiting neighbour on its own.
+                // The suppression is permanent for this registration:
+                // an owed-cascade release on later provideChunk touches
+                // was tried and removed the same day — world ticking
+                // touches loaded frontier chunks constantly, so the
+                // release made the frontier self-propagating (bench
+                // q-superchunk-port-0328). If the position is later
+                // demanded for real it is re-registered after unload,
+                // or receives a populate ticket from a neighbour's
+                // cascade like any other loaded chunk.
                 STAT_DEP_SUPPRESSED.incrementAndGet();
-                this.cascadeOwed.add(key);
             } else {
                 // The neighbourhood may have just completed: this is the
                 // cascade trigger point (see submitPopulateAround).
