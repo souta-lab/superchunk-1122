@@ -113,7 +113,7 @@ public final class IcePass {
                 && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getBlockState", "func_180495_p")
                 && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class, IBlockState.class, int.class}, "setBlockState", "func_180501_a")
                 && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class, Block.class}, "updateObservingBlocksAt", "func_190522_c")
-                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getBiome", "func_177411_a");
+                && declaredIn(World.class, cls, new Class<?>[]{BlockPos.class}, "getBiome", "func_180494_b");
     }
 
     private static boolean checkProviderMethods(Class<?> cls) {
