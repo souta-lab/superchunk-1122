@@ -238,6 +238,13 @@ public abstract class ChunkProviderServerMixin {
     private void superchunk$provideChunkHead(int x, int z, CallbackInfoReturnable<Chunk> cir) {
         Chunk loaded = this.getLoadedChunk(x, z);
         if (loaded != null) {
+            // A genuine demand for an already-loaded chunk releases a
+            // populate cascade owed to a dependency-only registration
+            // (q-superchunk-port-0328); a no-op for every other chunk.
+            ChunkSystem system = superchunk$chunkSystemIfPresent();
+            if (system != null) {
+                system.releaseOwedCascade(x, z);
+            }
             cir.setReturnValue(loaded);
             return;
         }

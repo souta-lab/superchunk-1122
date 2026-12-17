@@ -7,6 +7,8 @@ import dev.superchunk.com.ishland.flowsched.scheduler.ItemTicket;
 import dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingScheduler;
 import net.minecraft.world.chunk.Chunk;
 
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.LongConsumer;
 import java.util.function.Predicate;
 
@@ -55,6 +57,21 @@ public final class SchedulingManager {
 
     private final StatusAdvancingScheduler<Long, Chunk, ChunkSystem> scheduler;
 
+    /**
+     * Keys whose advancement is currently driven solely by dependency
+     * demand ({@link #demandDependency}). The scheduler itself keeps
+     * dependencies as pure gates (see StatusAdvancingScheduler's
+     * deviation note); demand propagation lives here, in the owner, as
+     * explicit tickets — the upstream shape. A key leaves this set when
+     * a genuine synchronous demand ({@link #demand}) lands on it, and
+     * {@link ChunkSystem} consumes the marker at registration time to
+     * suppress the populate cascade for dependency-only chunks, which
+     * is what bounds propagation to a single ring (a dependency chunk
+     * never spawns populate tickets of its own, exactly like a vanilla
+     * frontier chunk that was never provided).
+     */
+    private final Set<Long> dependencyOnly = ConcurrentHashMap.newKeySet();
+
     public SchedulingManager(ChunkSystem system, int workerThreads) {
         this.scheduler = new StatusAdvancingScheduler<>(
                 ChunkStage.values(), system, Math.max(1, workerThreads), "SuperChunk-ChunkSystem");
@@ -77,7 +94,28 @@ public final class SchedulingManager {
 
     /** Places (or strengthens) a ticket at the demand priority. */
     public ItemTicket<Long, Chunk, ChunkSystem> demand(long key, ChunkStage target) {
+        this.dependencyOnly.remove(key);
         return this.scheduler.addTicket(key, target, PRIORITY_DEMAND);
+    }
+
+    /**
+     * Places a dependency ticket: demand propagated from a POPULATED
+     * ticket whose gate needs this key at {@code target}. Marked
+     * dependency-only (see {@link #dependencyOnly}) until a genuine
+     * demand lands on the same key.
+     */
+    public void demandDependency(long key, ChunkStage target) {
+        this.dependencyOnly.add(key);
+        this.scheduler.addTicket(key, target, PRIORITY_POPULATE);
+    }
+
+    /**
+     * Consumes the dependency-only marker for {@code key}: true when
+     * the key's advancement was driven solely by dependency demand.
+     * Called by the owner at registration time.
+     */
+    public boolean consumeDependencyOnly(long key) {
+        return this.dependencyOnly.remove(key);
     }
 
     /** Places a high-priority BASE prewarm ticket (outranks populate so workers finish terrain first). */
@@ -137,6 +175,7 @@ public final class SchedulingManager {
                 continue;
             }
             if (holder.getStatus().ordinal() >= ChunkStage.ACCESSIBLE.ordinal() && isGone.test(holder)) {
+                this.dependencyOnly.remove(key);
                 onDowngrade.accept(key);
                 this.scheduler.downgradeToInitial(key);
             }

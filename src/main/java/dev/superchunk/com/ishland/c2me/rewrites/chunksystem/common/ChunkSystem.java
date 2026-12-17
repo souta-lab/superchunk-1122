@@ -122,6 +122,18 @@ public final class ChunkSystem {
     public static final AtomicLong STAT_POPULATE_RUNS = new AtomicLong();
     public static final AtomicLong STAT_FALLBACKS = new AtomicLong();
     public static final AtomicLong STAT_ABORTS = new AtomicLong();
+    // Dependency demand (q-superchunk-port-0328): POPULATED tickets whose
+    // vanilla-exact gate (east / south / south-east at ACCESSIBLE) reaches
+    // outside the demanded area place explicit dependency tickets for
+    // those neighbours, restoring the demand propagation upstream has
+    // and this port originally dropped (dependencies were pure gates, so
+    // the outer ring of any bounded demand area waited forever — the
+    // 25x25 spawn grid stalled at 529/625 populated, ~46% of full_ms).
+    public static final AtomicLong STAT_DEP_DEMANDED = new AtomicLong();
+    /** Registrations that arrived via dependency demand only; their populate cascade is suppressed (propagation stays one ring deep). */
+    public static final AtomicLong STAT_DEP_SUPPRESSED = new AtomicLong();
+    /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
+    public static final AtomicLong STAT_DEP_OWED_FIRED = new AtomicLong();
 
     private final ChunkProviderServer provider;
     private final WorldServer world;
@@ -162,6 +174,15 @@ public final class ChunkSystem {
     private final ConcurrentHashMap<Long, NBTTagCompound> fromDisk = new ConcurrentHashMap<>();
     /** Marker for disk loads that carry no deferred entity data. */
     private static final NBTTagCompound NO_ENTITY_DATA = new NBTTagCompound();
+    /**
+     * Positions registered through dependency demand only, whose
+     * populate cascade was suppressed at registration. A later genuine
+     * {@code provideChunk} for the position fires the owed cascade
+     * (see {@link #provideChunk}); unload reconciliation drops the
+     * marker. Bounded by construction: at most one ring of positions
+     * around the genuinely demanded area can be present.
+     */
+    private final Set<Long> cascadeOwed = ConcurrentHashMap.newKeySet();
     /** Last generated chunk coordinates (guarded by genLock) for GPU batch stride prediction. */
     private boolean hasLastGen;
     private int lastGenX;
@@ -219,6 +240,10 @@ public final class ChunkSystem {
             // neighbourhood can complete), NOT here — decoration code
             // calls back into provideChunk per block step, and any
             // scheduler work on this path amplifies combinatorially.
+            // The single exception is a cascade owed to a chunk that
+            // was registered through dependency demand only (see
+            // releaseOwedCascade).
+            releaseOwedCascade(x, z);
             return loaded;
         }
         if (this.inlineLoads.get().contains(key)) {
@@ -333,6 +358,24 @@ public final class ChunkSystem {
     }
 
     /**
+     * Releases the populate cascade owed to a position that was
+     * registered through dependency demand only: its register()
+     * suppressed the cascade to bound demand propagation, and a genuine
+     * {@code provideChunk} demand for the position is what releases it.
+     * Called from {@link #provideChunk} and from the provider mixin's
+     * loaded-chunk fast path (which returns loaded chunks without
+     * reaching {@link #provideChunk}). The owed set is empty in steady
+     * state, so the hot path costs one emptiness check.
+     */
+    public void releaseOwedCascade(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        if (!this.cascadeOwed.isEmpty() && this.cascadeOwed.remove(key)) {
+            STAT_DEP_OWED_FIRED.incrementAndGet();
+            submitPopulateAround(x, z);
+        }
+    }
+
+    /**
      * Executes one queued scheduler task as help for a waiting demand.
      *
      * <p>Thread discipline: main-thread (ACCESSIBLE) tasks may only run
@@ -385,8 +428,44 @@ public final class ChunkSystem {
                     continue; // already populated, or a populate ticket is already outstanding
                 }
                 this.scheduling.demandPopulate(key);
+                demandPopulateDependencies(x + dx, z + dz);
             }
         }
+    }
+
+    /**
+     * Demand propagation for one freshly placed POPULATED ticket
+     * (q-superchunk-port-0328): the ticket's gate needs its east /
+     * south / south-east neighbours at ACCESSIBLE (see
+     * {@link ChunkStage}). A neighbour that is already registered, or
+     * already advancing to ACCESSIBLE under some ticket, needs nothing;
+     * any other neighbour gets an explicit dependency ticket. This is
+     * the propagation upstream FlowSched performs through dependencies,
+     * restored here as owner-placed tickets because this port's
+     * scheduler keeps dependencies as pure gates. Dependency chunks
+     * register with their cascade suppressed (see {@link #register}),
+     * so propagation cannot crawl past one ring: a dependency chunk
+     * places no populate tickets, hence no further dependency tickets.
+     */
+    private void demandPopulateDependencies(int x, int z) {
+        demandDependency(x + 1, z);
+        demandDependency(x, z + 1);
+        demandDependency(x + 1, z + 1);
+    }
+
+    private void demandDependency(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        if (this.registeredChunks.containsKey(key)) {
+            return;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        if (holder != null
+                && (holder.getStatus().ordinal() >= ChunkStage.ACCESSIBLE.ordinal()
+                || holder.getTargetStatus().ordinal() >= ChunkStage.ACCESSIBLE.ordinal())) {
+            return;
+        }
+        this.scheduling.demandDependency(key, ChunkStage.ACCESSIBLE);
+        STAT_DEP_DEMANDED.incrementAndGet();
     }
 
     /** Submits BASE (materialisation) demand for the prefetch ring around a provided chunk. */
@@ -435,6 +514,7 @@ public final class ChunkSystem {
                 key -> {
                     this.registeredChunks.remove(key);
                     this.fromDisk.remove(key);
+                    this.cascadeOwed.remove(key);
                 },
                 BASE_CACHE_LIMIT,
                 holder -> holder.getStatus() == ChunkStage.BASE);
@@ -626,12 +706,15 @@ public final class ChunkSystem {
             if (existing != null) {
                 // Vanilla code registered a chunk for this position while
                 // the scheduler was materialising its own; adopt the
-                // registered object (its onLoad already ran there).
+                // registered object (its onLoad already ran there, and
+                // the vanilla path ran its populate inline, so no
+                // cascade is owed — just drop the dependency marker).
                 if (existing != chunk) {
                     holder.getItem().set(existing);
                 }
                 this.registeredChunks.put(key, existing);
                 this.fromDisk.remove(key);
+                this.scheduling.consumeDependencyOnly(key);
                 return CompletableFuture.completedFuture(null);
             }
             // Publish BEFORE the deferred entity load: loadEntities adds
@@ -668,9 +751,25 @@ public final class ChunkSystem {
             }
             chunk.onLoad();
             STAT_REGISTERED.incrementAndGet();
-            // The neighbourhood may have just completed: this is the
-            // cascade trigger point (see submitPopulateAround).
-            submitPopulateAround(x, z);
+            if (this.scheduling.consumeDependencyOnly(key)) {
+                // Dependency-only registration: this chunk was loaded
+                // solely so a neighbour's POPULATED gate can open. Do
+                // NOT fire the populate cascade for it — that is what
+                // keeps demand propagation bounded to one ring (the
+                // chunk places no populate tickets, so its own gate
+                // never demands a further ring), mirroring vanilla,
+                // where a frontier chunk outside the provided area is
+                // simply never decorated. The scheduler's dependency
+                // machinery wakes the waiting neighbour on its own. If
+                // the game later demands this position for real, the
+                // owed cascade fires from provideChunk.
+                STAT_DEP_SUPPRESSED.incrementAndGet();
+                this.cascadeOwed.add(key);
+            } else {
+                // The neighbourhood may have just completed: this is the
+                // cascade trigger point (see submitPopulateAround).
+                submitPopulateAround(x, z);
+            }
             return CompletableFuture.completedFuture(null);
         } catch (Throwable t) {
             return CompletableFuture.failedFuture(t);

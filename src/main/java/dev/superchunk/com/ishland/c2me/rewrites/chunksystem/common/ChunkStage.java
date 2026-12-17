@@ -38,11 +38,19 @@ import java.util.concurrent.CompletableFuture;
  *       main-thread only.</li>
  *   <li>{@link #POPULATED} — the vanilla cascade
  *       ({@code Chunk.populate(provider, generator)}) has run for this
- *       chunk. Depends on the full 3&times;3 neighbourhood being at
- *       least {@link #ACCESSIBLE}, mirroring the precondition the
- *       vanilla cascade itself relies on. Runs on scheduler workers
- *       under the per-generator lock, so decoration overlaps the server
- *       thread instead of serialising inside {@code provideChunk}.</li>
+ *       chunk. Depends on the east / south / south-east neighbours
+ *       being at least {@link #ACCESSIBLE}: exactly the set vanilla's
+ *       own cascade requires loaded before it decorates a chunk
+ *       (Chunk.populate reads (x+1,z), (x,z+1) and (x+1,z+1) through
+ *       {@code getLoadedChunk}; the remaining neighbours are decorated
+ *       by their own cascades, opportunistically). An earlier shape of
+ *       this port demanded the full 3&times;3 neighbourhood here, which
+ *       is stricter than vanilla and — combined with gate-only
+ *       dependencies — deadlocked the outer ring of any bounded demand
+ *       area (the 25&times;25 spawn grid stalled at 529/625 populated).
+ *       Runs on scheduler workers under the per-generator lock, so
+ *       decoration overlaps the server thread instead of serialising
+ *       inside {@code provideChunk}.</li>
  * </ul>
  *
  * <p>Statuses above {@code ACCESSIBLE} that upstream separates
@@ -105,25 +113,28 @@ public enum ChunkStage implements ItemStatus<Long, Chunk, ChunkSystem> {
         }
 
         @Override
-        @SuppressWarnings("unchecked")
         public KeyStatusPair<Long, Chunk, ChunkSystem>[] getDependencies(ItemHolder<Long, Chunk, ChunkSystem> holder) {
-            long key = holder.getKey();
-            int x = (int) key;
-            int z = (int) (key >> 32);
-            KeyStatusPair<Long, Chunk, ChunkSystem>[] deps = new KeyStatusPair[8];
-            int i = 0;
-            for (int dx = -1; dx <= 1; dx++) {
-                for (int dz = -1; dz <= 1; dz++) {
-                    if (dx == 0 && dz == 0) {
-                        continue;
-                    }
-                    deps[i++] = new KeyStatusPair<>(
-                            net.minecraft.util.math.ChunkPos.asLong(x + dx, z + dz), ACCESSIBLE);
-                }
-            }
-            return deps;
+            return populateDependencies(holder.getKey());
         }
     };
+
+    /**
+     * The POPULATED gate for the chunk at {@code key}: vanilla-exact
+     * precondition for decorating it — the chunks its features can
+     * write into (east, south, south-east) at {@link #ACCESSIBLE}.
+     * Extracted as a static so the shape is unit-testable without a
+     * scheduler holder.
+     */
+    @SuppressWarnings("unchecked")
+    static KeyStatusPair<Long, Chunk, ChunkSystem>[] populateDependencies(long key) {
+        int x = (int) key;
+        int z = (int) (key >> 32);
+        KeyStatusPair<Long, Chunk, ChunkSystem>[] deps = new KeyStatusPair[3];
+        deps[0] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x + 1, z), ACCESSIBLE);
+        deps[1] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x, z + 1), ACCESSIBLE);
+        deps[2] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x + 1, z + 1), ACCESSIBLE);
+        return deps;
+    }
 
     @Override
     @SuppressWarnings("unchecked")
