@@ -55,6 +55,21 @@ public abstract class BlockLightHookMixin {
         if (!SuperChunkMod.config().lithiumBlockStateFlags()) {
             return;
         }
+        // Fast path: flags already resolved onto the state (the steady
+        // state for every state after its first query) are served without
+        // the per-class eligibility lookup. That lookup is a
+        // ConcurrentHashMap.computeIfAbsent on one of the hottest paths in
+        // the game (Chunk.setBlockState queries both hooks per placement);
+        // paying it per call instead of per state cost ~35% of populate
+        // worker CPU in the q-superchunk-port-0329 JFR audit.
+        int packed = StateFlagCache.packedFlags(state);
+        if (packed > 0) {
+            cir.setReturnValue((packed - 1) & 0xFF);
+            return;
+        }
+        if (packed < 0) {
+            return;
+        }
         if (!StateFlagCache.isCacheable(state.getBlock())) {
             return;
         }
@@ -67,6 +82,15 @@ public abstract class BlockLightHookMixin {
     private void superchunk$cachedLightValue(IBlockState state, IBlockAccess world, BlockPos pos,
                                              CallbackInfoReturnable<Integer> cir) {
         if (!SuperChunkMod.config().lithiumBlockStateFlags()) {
+            return;
+        }
+        // Fast path as in superchunk$cachedLightOpacity above.
+        int packed = StateFlagCache.packedFlags(state);
+        if (packed > 0) {
+            cir.setReturnValue(((packed - 1) >> 8) & 0xF);
+            return;
+        }
+        if (packed < 0) {
             return;
         }
         if (!StateFlagCache.isCacheable(state.getBlock())) {

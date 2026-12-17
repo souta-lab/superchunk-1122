@@ -18,6 +18,23 @@ public final class StateFlagCache {
     private static final int INELIGIBLE = -1;
     private static final ConcurrentHashMap<Class<?>, Boolean> ELIGIBILITY = new ConcurrentHashMap<>();
 
+    /**
+     * The light flags already resolved onto this state, without consulting
+     * the eligibility map: {@code > 0} is a packed value as produced by
+     * {@link #lookup}, {@code < 0} is the ineligible marker stored after a
+     * failed eligibility check, and {@code 0} means the state has not been
+     * resolved yet (or carries no fast cache). Callers on hot paths must
+     * check this before {@link #isCacheable}: eligibility is a per-class
+     * constant, but resolving it costs a ConcurrentHashMap lookup, so it
+     * may only be paid once per state, not once per query.
+     */
+    public static int packedFlags(IBlockState state) {
+        if (state instanceof BlockStateFastCache) {
+            return ((BlockStateFastCache) state).superchunk$getLightFlags();
+        }
+        return 0;
+    }
+
     public static int opacity(IBlockAccess world, IBlockState state, BlockPos pos) {
         int packed = lookup(state);
         if (packed > 0) {
