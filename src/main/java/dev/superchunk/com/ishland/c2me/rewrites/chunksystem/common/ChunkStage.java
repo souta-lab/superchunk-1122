@@ -108,6 +108,20 @@ public enum ChunkStage implements ItemStatus<Long, Chunk, ChunkSystem> {
 
     POPULATED {
         @Override
+        public int dependencySlotCount() { return 3; }
+
+        @Override
+        public Long dependencyKey(Long owner, int slot) {
+            // E, S, SE. Add in separate int lanes so x overflow cannot carry into z.
+            int direction = slot + 1;
+            return net.minecraft.util.math.ChunkPos.asLong(
+                    owner.intValue() + (direction & 1), (int) (owner >> 32) + (direction >> 1));
+        }
+
+        @Override
+        public int requiredOrdinal(int slot) { return ACCESSIBLE.ordinal(); }
+
+        @Override
         public CompletableFuture<Void> upgradeToThis(ChunkSystem context, ItemHolder<Long, Chunk, ChunkSystem> holder) {
             return context.runPopulate(holder);
         }
@@ -127,12 +141,10 @@ public enum ChunkStage implements ItemStatus<Long, Chunk, ChunkSystem> {
      */
     @SuppressWarnings("unchecked")
     static KeyStatusPair<Long, Chunk, ChunkSystem>[] populateDependencies(long key) {
-        int x = (int) key;
-        int z = (int) (key >> 32);
-        KeyStatusPair<Long, Chunk, ChunkSystem>[] deps = new KeyStatusPair[3];
-        deps[0] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x + 1, z), ACCESSIBLE);
-        deps[1] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x, z + 1), ACCESSIBLE);
-        deps[2] = new KeyStatusPair<>(net.minecraft.util.math.ChunkPos.asLong(x + 1, z + 1), ACCESSIBLE);
+        KeyStatusPair<Long, Chunk, ChunkSystem>[] deps = new KeyStatusPair[POPULATED.dependencySlotCount()];
+        for (int i = 0; i < deps.length; i++) {
+            deps[i] = new KeyStatusPair<>(POPULATED.dependencyKey(key, i), ACCESSIBLE);
+        }
         return deps;
     }
 

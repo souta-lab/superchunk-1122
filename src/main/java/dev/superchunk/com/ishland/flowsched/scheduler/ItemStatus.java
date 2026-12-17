@@ -28,6 +28,16 @@ public interface ItemStatus<K, V, Ctx> {
 
     int ordinal();
 
+    /**
+     * Stable relative gates shared by all holders of this stage. A slot
+     * must map owners injectively to neighbours, never to self. All
+     * slotted stages in a scheduler share the same geometry (1..31
+     * slots) and require a non-initial status. Negative selects pairs.
+     */
+    default int dependencySlotCount() { return -1; }
+    default K dependencyKey(K owner, int slot) { throw new UnsupportedOperationException(); }
+    default int requiredOrdinal(int slot) { throw new UnsupportedOperationException(); }
+
     default ItemStatus<K, V, Ctx> getPrev() {
         return this.ordinal() > 0 ? this.getAllStatuses()[this.ordinal() - 1] : null;
     }
