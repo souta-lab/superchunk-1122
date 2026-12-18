@@ -74,7 +74,15 @@ public record SuperChunkConfig(
         // q-superchunk-port-0280 (2026-12-13): Lithium sectioned entity
         // movement tracking adapted to Chunk entity lists (hopper fast
         // paths). Appended at the end like the bundles above.
-        boolean lithiumEntityTracking
+        boolean lithiumEntityTracking,
+        // q-superchunk-port-0393 (census301 Phase 1A unit B): strict form of
+        // the populated save guard for bit-exact measurement. When true, a
+        // chunk that is still unpopulated when the save-wave budget runs out
+        // is NOT saved as-is; its save is skipped and it stays dirty for the
+        // next save wave. Default false keeps the bounded normal-operation
+        // form (budget spent -> save proceeds as-is). Appended at the end
+        // like the bundles above.
+        boolean saveGuardStrict
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -122,7 +130,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true);
+                false, defaultWorkerCount(), true, true, true, true, false);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -308,7 +316,11 @@ public record SuperChunkConfig(
                 // worldgen.fastRandom default: on (bit-identical series).
                 true,
                 // q-superchunk-port-0280: lithium.entityTracking default on.
-                true
+                true,
+                // q-superchunk-port-0393: chunkio.saveGuardStrict default off
+                // (measurement-only strict form; normal operation keeps the
+                // bounded save-as-is fallback).
+                false
         );
     }
 
@@ -681,6 +693,7 @@ public record SuperChunkConfig(
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
         boolean fastRandom = parseBool(props, "worldgen.fastRandom", def.fastRandom());
         boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
+        boolean saveGuardStrict = parseBool(props, "chunkio.saveGuardStrict", def.saveGuardStrict());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -740,7 +753,7 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking);
+                fastRandom, lithiumEntityTracking, saveGuardStrict);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -786,6 +799,13 @@ public record SuperChunkConfig(
                 chunkio.async=%s
                 chunkio.existingRegionLookup=%s
                 chunkio.directEncode=%s
+                # Populated save guard strict form (q-superchunk-port-0393,
+                # default off): for bit-exact measurement only. When true, a
+                # chunk still unpopulated when the save-wave budget runs out
+                # is not saved as-is; the save is skipped and the chunk stays
+                # dirty for the next save wave. Normal operation leaves this
+                # off (bounded budget, then save proceeds as-is).
+                chunkio.saveGuardStrict=%s
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
@@ -936,6 +956,7 @@ public record SuperChunkConfig(
                 cfg.asyncChunkIo(),
                 cfg.existingRegionLookup(),
                 cfg.directChunkEncode(),
+                cfg.saveGuardStrict(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),

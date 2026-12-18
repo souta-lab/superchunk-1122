@@ -180,6 +180,23 @@ class StatusAdvancingSchedulerTest {
     }
 
     @Test
+    void equalPriorityTicketsDispatchInKeyOrder() {
+        // q-superchunk-port-0393 (census301 seat 1): equal-priority dispatch
+        // must follow the deterministic key total order, not insertion or
+        // hash order, on the help path as well as the worker path.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        sched.addTicket("c", St.S1, 10);
+        sched.addTicket("a", St.S1, 10);
+        sched.addTicket("b", St.S1, 10);
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertEquals(List.of("a:S1", "b:S1", "c:S1"), ctx.log);
+        sched.shutdown();
+    }
+
+    @Test
     void workerPoolAdvancesWithoutHelping() throws Exception {
         Ctx ctx = new Ctx();
         StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 2);

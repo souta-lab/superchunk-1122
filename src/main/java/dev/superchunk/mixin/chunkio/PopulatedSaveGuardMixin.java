@@ -38,6 +38,18 @@ import java.io.IOException;
  * opens a fresh wave with a fresh budget. Total guard delay in any save
  * is therefore bounded by the budget, never by the chunk count, and the
  * guard still never drops a chunk.
+ *
+ * <p><b>Strict form (q-superchunk-port-0393, census301 Phase 1A unit B):</b>
+ * with {@code chunkio.saveGuardStrict=true} the bounded form's fallback
+ * changes: a chunk that is still unpopulated when its wait ends (or when
+ * the wave budget is already spent) is <em>not</em> saved as-is. The save
+ * is cancelled instead, so the chunk keeps its in-memory state and stays
+ * dirty for the next save wave, which retries it with a fresh budget.
+ * The wait itself stays bounded by the same wave budget; only the
+ * exhaustion fallback differs. This is the measurement form: a TP=0
+ * chunk never reaches disk, at the price of not being persisted until a
+ * later wave saves it populated. Normal operation (default) keeps the
+ * bounded save-as-is form above.
  */
 @Mixin(AnvilChunkLoader.class)
 public abstract class PopulatedSaveGuardMixin {
@@ -52,6 +64,9 @@ public abstract class PopulatedSaveGuardMixin {
     private static final java.util.concurrent.atomic.AtomicLong TIMEOUTS =
             new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong BUDGET_SPENT =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** Strict form only: saves skipped because the chunk stayed unpopulated. */
+    private static final java.util.concurrent.atomic.AtomicLong SKIPS =
             new java.util.concurrent.atomic.AtomicLong();
     /** nanoTime deadline of the current save wave; 0 = no wave open. */
     private static final java.util.concurrent.atomic.AtomicLong WAVE_DEADLINE_NANOS =
@@ -96,19 +111,41 @@ public abstract class PopulatedSaveGuardMixin {
         if (system == null) {
             return;
         }
+        boolean strict = SuperChunkMod.config().saveGuardStrict();
         long allowanceMs = superchunk$waveAllowanceMs();
         if (allowanceMs <= 0L) {
             BUDGET_SPENT.incrementAndGet();
+            if (strict) {
+                superchunk$skipSave(chunk, ci, "save-wave budget already spent");
+            }
             return;
         }
         WAITS.incrementAndGet();
         boolean populated = system.awaitPopulated(chunk.x, chunk.z, allowanceMs);
         if (!populated) {
             TIMEOUTS.incrementAndGet();
+            if (strict) {
+                superchunk$skipSave(chunk, ci,
+                        "still unpopulated after " + allowanceMs + "ms wait");
+                return;
+            }
             SUPERCHUNK_LOGGER.warn(
                     "PopulatedSaveGuard: chunk {},{} still unpopulated after {}ms wait; saving as-is (timeouts={})",
                     chunk.x, chunk.z, allowanceMs, TIMEOUTS.get());
         }
+    }
+
+    /**
+     * Strict form: cancels this save so the unpopulated chunk is not
+     * written as-is. Nothing about the chunk is consumed, so it stays
+     * dirty and the next save wave retries it.
+     */
+    private static void superchunk$skipSave(Chunk chunk, CallbackInfo ci, String reason) {
+        SKIPS.incrementAndGet();
+        SUPERCHUNK_LOGGER.warn(
+                "PopulatedSaveGuard(strict): skipping save of unpopulated chunk {},{} ({}); chunk stays dirty (skips={})",
+                chunk.x, chunk.z, reason, SKIPS.get());
+        ci.cancel();
     }
 
     private static long guardWaits() {
@@ -121,5 +158,9 @@ public abstract class PopulatedSaveGuardMixin {
 
     private static long guardBudgetSpent() {
         return BUDGET_SPENT.get();
+    }
+
+    private static long guardSkips() {
+        return SKIPS.get();
     }
 }
