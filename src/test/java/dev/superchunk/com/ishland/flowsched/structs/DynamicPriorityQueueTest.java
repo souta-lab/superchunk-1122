@@ -24,6 +24,23 @@ class DynamicPriorityQueueTest {
     }
 
     @Test
+    void tieBreakerOrdersEqualPrioritiesDeterministically() {
+        // q-superchunk-port-0393: with a tie-break comparator, equal
+        // priorities dispatch in comparator order regardless of the
+        // insertion sequence.
+        DynamicPriorityQueue<String> queue =
+                new DynamicPriorityQueue<>(java.util.Comparator.naturalOrder());
+        queue.offer("c", 10);
+        queue.offer("a", 10);
+        queue.offer("b", 10);
+        queue.offer("z-low", 1);
+        assertEquals("a", queue.poll());
+        assertEquals("b", queue.poll());
+        assertEquals("c", queue.poll());
+        assertEquals("z-low", queue.poll());
+    }
+
+    @Test
     void updatePriorityReordersQueuedItems() {
         DynamicPriorityQueue<String> queue = new DynamicPriorityQueue<>();
         queue.offer("a", 1);

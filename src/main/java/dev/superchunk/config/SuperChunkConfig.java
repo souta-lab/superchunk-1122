@@ -74,7 +74,26 @@ public record SuperChunkConfig(
         // q-superchunk-port-0280 (2026-12-13): Lithium sectioned entity
         // movement tracking adapted to Chunk entity lists (hopper fast
         // paths). Appended at the end like the bundles above.
-        boolean lithiumEntityTracking
+        boolean lithiumEntityTracking,
+        // q-superchunk-port-0393 (census301 Phase 1A unit B): strict form of
+        // the populated save guard for bit-exact measurement. When true, a
+        // chunk that is still unpopulated when the save-wave budget runs out
+        // is NOT saved as-is; its save is skipped and it stays dirty for the
+        // next save wave. Default false keeps the bounded normal-operation
+        // form (budget spent -> save proceeds as-is). Appended at the end
+        // like the bundles above.
+        boolean saveGuardStrict,
+        // q-superchunk-port-0396 (census301 Phase 1A unit F): phase-trace
+        // instrument. When true, every save attempt records the chunk's
+        // sections hash and its cascade sources' populate-completion
+        // times vs the save time (dev.superchunk.chunkio.PhaseTrace).
+        // Measurement only; default false.
+        boolean phaseTrace,
+        // q-superchunk-port-0405 (Phase 1A PREREG-0404 §3-1B): unit E
+        // (deterministic structure start pre-registration) on/off switch.
+        // q-superchunk-port-0406: unit E rejected by the PREREG-0404 leg;
+        // default is now false (E off). true re-enables E explicitly.
+        boolean preregisterStructures
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -122,7 +141,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true);
+                false, defaultWorkerCount(), true, true, true, true, false, false, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -308,7 +327,20 @@ public record SuperChunkConfig(
                 // worldgen.fastRandom default: on (bit-identical series).
                 true,
                 // q-superchunk-port-0280: lithium.entityTracking default on.
-                true
+                true,
+                // q-superchunk-port-0393: chunkio.saveGuardStrict default off
+                // (measurement-only strict form; normal operation keeps the
+                // bounded save-as-is fallback).
+                false,
+                // q-superchunk-port-0396: chunkio.phaseTrace default off.
+                false,
+                // q-superchunk-port-0406: worldgen.preregisterStructures default OFF.
+                // Unit E was rejected by the PREREG-0404 C/T leg (q-0405):
+                // inner single-type T=102 vs C=132 (77.3%), target resolution
+                // 19.2%, all criteria 1-5 unmet. The switch stays so the code
+                // path can be re-enabled explicitly for a future re-test, but
+                // rejected behaviour must not be the default.
+                false
         );
     }
 
@@ -681,6 +713,9 @@ public record SuperChunkConfig(
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
         boolean fastRandom = parseBool(props, "worldgen.fastRandom", def.fastRandom());
         boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
+        boolean saveGuardStrict = parseBool(props, "chunkio.saveGuardStrict", def.saveGuardStrict());
+        boolean phaseTrace = parseBool(props, "chunkio.phaseTrace", def.phaseTrace());
+        boolean preregisterStructures = parseBool(props, "worldgen.preregisterStructures", def.preregisterStructures());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -740,7 +775,7 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking);
+                fastRandom, lithiumEntityTracking, saveGuardStrict, phaseTrace, preregisterStructures);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -786,6 +821,19 @@ public record SuperChunkConfig(
                 chunkio.async=%s
                 chunkio.existingRegionLookup=%s
                 chunkio.directEncode=%s
+                # Populated save guard strict form (q-superchunk-port-0393,
+                # default off): for bit-exact measurement only. When true, a
+                # chunk still unpopulated when the save-wave budget runs out
+                # is not saved as-is; the save is skipped and the chunk stays
+                # dirty for the next save wave. Normal operation leaves this
+                # off (bounded budget, then save proceeds as-is).
+                chunkio.saveGuardStrict=%s
+                # Phase-trace instrument (q-superchunk-port-0396, default off,
+                # measurement only): see chunkio.saveGuardStrict above.
+                chunkio.phaseTrace=%s
+                # Unit E structure pre-registration (q-superchunk-port-0405,
+                # default on): set false for the Phase 1A control arm.
+                worldgen.preregisterStructures=%s
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
@@ -936,6 +984,9 @@ public record SuperChunkConfig(
                 cfg.asyncChunkIo(),
                 cfg.existingRegionLookup(),
                 cfg.directChunkEncode(),
+                cfg.saveGuardStrict(),
+                cfg.phaseTrace(),
+                cfg.preregisterStructures(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),
