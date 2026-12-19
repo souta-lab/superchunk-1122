@@ -88,7 +88,12 @@ public record SuperChunkConfig(
         // sections hash and its cascade sources' populate-completion
         // times vs the save time (dev.superchunk.chunkio.PhaseTrace).
         // Measurement only; default false.
-        boolean phaseTrace
+        boolean phaseTrace,
+        // q-superchunk-port-0405 (Phase 1A PREREG-0404 §3-1B): unit E
+        // (deterministic structure start pre-registration) on/off switch.
+        // Default true = current behaviour; false removes the E code path
+        // entirely for the control arm.
+        boolean preregisterStructures
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -136,7 +141,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true, false, false);
+                false, defaultWorkerCount(), true, true, true, true, false, false, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -328,7 +333,9 @@ public record SuperChunkConfig(
                 // bounded save-as-is fallback).
                 false,
                 // q-superchunk-port-0396: chunkio.phaseTrace default off.
-                false
+                false,
+                // q-superchunk-port-0405: worldgen.preregisterStructures default on.
+                true
         );
     }
 
@@ -703,6 +710,7 @@ public record SuperChunkConfig(
         boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
         boolean saveGuardStrict = parseBool(props, "chunkio.saveGuardStrict", def.saveGuardStrict());
         boolean phaseTrace = parseBool(props, "chunkio.phaseTrace", def.phaseTrace());
+        boolean preregisterStructures = parseBool(props, "worldgen.preregisterStructures", def.preregisterStructures());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -762,7 +770,7 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking, saveGuardStrict, phaseTrace);
+                fastRandom, lithiumEntityTracking, saveGuardStrict, phaseTrace, preregisterStructures);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -818,6 +826,9 @@ public record SuperChunkConfig(
                 # Phase-trace instrument (q-superchunk-port-0396, default off,
                 # measurement only): see chunkio.saveGuardStrict above.
                 chunkio.phaseTrace=%s
+                # Unit E structure pre-registration (q-superchunk-port-0405,
+                # default on): set false for the Phase 1A control arm.
+                worldgen.preregisterStructures=%s
                 worldgen.prefetch=%s
                 # Prefetch ring radius (0-3). Default 2 since q-superchunk-port-0104.
                 # Pre-version files with the old default 1 are migrated to 2 once
@@ -970,6 +981,7 @@ public record SuperChunkConfig(
                 cfg.directChunkEncode(),
                 cfg.saveGuardStrict(),
                 cfg.phaseTrace(),
+                cfg.preregisterStructures(),
                 cfg.prefetchEnabled(),
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),

@@ -1,5 +1,6 @@
 package dev.superchunk.worldgen;
 
+import dev.superchunk.SuperChunkMod;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.Chunk;
@@ -128,6 +129,10 @@ public final class ParallelOverworldGenerator {
     }
 
     private static final int STRUCTURE_PREREGISTER_RADIUS = 8;
+
+    private static boolean preregisterEnabled() {
+        return SuperChunkMod.config() == null || SuperChunkMod.config().preregisterStructures();
+    }
 
     private void preregisterStructureStarts(int x, int z) {
         if (!StructureRegistration.AVAILABLE) {
@@ -302,7 +307,10 @@ public final class ParallelOverworldGenerator {
         // every structure start within R=8 in coordinate order before this
         // chunk's primer is built, so registration timing cannot change
         // what this chunk's own structure generation sees.
-        if (this.mapFeaturesEnabled) {
+        // q-superchunk-port-0405: worldgen.preregisterStructures=false
+        // removes the unit E code path entirely (Phase 1A control arm).
+        // The startup log line in SuperChunkMod is the config evidence.
+        if (this.mapFeaturesEnabled && preregisterEnabled()) {
             preregisterStructureStarts(x, z);
         }
         ChunkPrimer primer = new ChunkPrimer();

@@ -97,14 +97,16 @@ public final class SuperChunkMod {
         PregenMemoryGate.init();
 
         if (config.loggingVerbose()) {
-            LOGGER.info("{} {} loaded (gpu.enabled={}, gpu.desiredFp={}, worldgen.threads={}, chunkio.async={})",
+            LOGGER.info("{} {} loaded (gpu.enabled={}, gpu.desiredFp={}, worldgen.threads={}, chunkio.async={}, worldgen.preregisterStructures={})",
                     MOD_NAME, VERSION,
                     config.gpuConfig().enabled(),
                     config.gpuConfig().desiredFp().token(),
                     config.worldgenThreads(),
-                    config.asyncChunkIo());
+                    config.asyncChunkIo(),
+                    config.preregisterStructures());
         }
 
+        LOGGER.info("SuperChunk unit E structure pre-registration: worldgen.preregisterStructures={}", config.preregisterStructures());
         ThreadStateWatchdog.start();
         MinecraftForge.EVENT_BUS.register(this);
 
