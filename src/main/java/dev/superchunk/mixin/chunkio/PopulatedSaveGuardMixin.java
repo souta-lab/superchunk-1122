@@ -10,11 +10,12 @@ import net.minecraft.world.gen.ChunkProviderServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Mixin;
-import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-import java.io.IOException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 /**
  * census301 issue 1 guard (q-superchunk-port-0357), drive path redesigned
@@ -43,7 +44,7 @@ import java.io.IOException;
  * with {@code chunkio.saveGuardStrict=true} the bounded form's fallback
  * changes: a chunk that is still unpopulated when its wait ends (or when
  * the wave budget is already spent) is <em>not</em> saved as-is. The save
- * is cancelled instead, so the chunk keeps its in-memory state and stays
+ * is skipped instead, so the chunk keeps its in-memory state and stays
  * dirty for the next save wave, which retries it with a fresh budget.
  * The wait itself stays bounded by the same wave budget; only the
  * exhaustion fallback differs. This is the measurement form: a TP=0
@@ -78,6 +79,34 @@ import java.io.IOException;
  * {@code PhaseTrace} classifier widens in lockstep
  * ({@code cascadePending3x3}) so instrument and guard keep the same S,
  * as the unit F PREREG connection condition requires.
+ *
+ * <p><b>Caller-side exclusion form (q-superchunk-port-0433, PREREG-0432
+ * §2):</b> the strict skip used to be a {@code CallbackInfo.cancel()} on
+ * a non-cancellable HEAD inject into {@code AnvilChunkLoader.saveChunk},
+ * which threw {@code CancellationException} and crashed the server
+ * (q-superchunk-port-0431, H-cancel confirmed). The skip now lives on
+ * the caller side: this class only <em>decides</em>
+ * ({@link #superchunk$skipReason(World, Chunk)}), and
+ * {@code ChunkProviderServerMixin} redirects the
+ * {@code IChunkLoader.saveChunk} call inside
+ * {@code ChunkProviderServer.saveChunkData} so a skipped chunk's save
+ * call is simply never made. No cancellable inject and no
+ * {@code CallbackInfo.cancel()} remain anywhere in the guard. The
+ * census behind PREREG-0432 §2-2-3 found {@code saveChunkData} is the
+ * only caller of {@code saveChunk} in vanilla 1.12.2, so the phase
+ * trace snapshot also moved into that redirect handler (recorded
+ * before the decision, exactly once per save attempt).
+ *
+ * <p><b>Dirty preservation (PREREG-0432 §2-2-5, point V1):</b> vanilla
+ * clears the modified flag in exactly one place,
+ * {@code ChunkProviderServer.saveChunks} immediately after
+ * {@code saveChunkData} returns — not inside {@code saveChunk} and not
+ * inside {@code saveChunkData}. A skipped chunk would therefore still
+ * be marked clean by {@code saveChunks}; the redirect handler marks it
+ * modified at decision time and {@code ChunkProviderServerMixin}
+ * re-marks every drained member of {@link #SKIPPED_DIRTY} when
+ * {@code saveChunks} returns, so a skipped chunk stays dirty and the
+ * next save wave retries it.
  */
 @Mixin(AnvilChunkLoader.class)
 public abstract class PopulatedSaveGuardMixin {
@@ -102,6 +131,14 @@ public abstract class PopulatedSaveGuardMixin {
     /** nanoTime of the most recent guard wait (wave-gap detection). */
     private static final java.util.concurrent.atomic.AtomicLong LAST_WAIT_NANOS =
             new java.util.concurrent.atomic.AtomicLong();
+    /**
+     * Chunks whose save was skipped in strict form and that must stay
+     * dirty (point V1 above). Weak keys: an unloaded skipped chunk
+     * drops out on its own. Drained by the {@code saveChunks} RETURN
+     * hook in {@code ChunkProviderServerMixin}.
+     */
+    private static final Set<Chunk> SKIPPED_DIRTY =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     /**
      * Returns the populate-wait allowance (ms) for one chunk: the time
@@ -126,16 +163,18 @@ public abstract class PopulatedSaveGuardMixin {
     }
 
     /**
-     * Unit F phase trace (q-superchunk-port-0396): snapshot every save
-     * attempt at HEAD — before this guard's own wait/skip logic — so the
+     * Unit F phase trace (q-superchunk-port-0396): snapshot one save
+     * attempt — before this guard's own wait/skip decision — so the
      * recorded sections hash and neighbour populate-completion times
      * describe the exact state the save is about to serialise (or, in
      * strict form, is about to refuse to serialise). Opt-in via
-     * {@code chunkio.phaseTrace}; a no-op in normal operation.
+     * {@code chunkio.phaseTrace}; a no-op in normal operation. Called
+     * by the {@code saveChunkData} redirect handler in
+     * {@code ChunkProviderServerMixin}, the only save path in vanilla
+     * 1.12.2 (PREREG-0432 §2-2-3 census), so every attempt is recorded
+     * exactly once, including attempts the guard then skips.
      */
-    @Inject(method = "saveChunk", at = @At("HEAD"))
-    private void superchunk$phaseTraceBeforeSave(World world, Chunk chunk,
-                                                 CallbackInfo ci) {
+    public static void superchunk$recordTraceIfEnabled(World world, Chunk chunk) {
         if (chunk == null || !SuperChunkMod.config().phaseTrace()
                 || !SuperChunkMod.config().chunkSystemEnabled()
                 || !(world instanceof WorldServer)) {
@@ -146,14 +185,23 @@ public abstract class PopulatedSaveGuardMixin {
         dev.superchunk.chunkio.PhaseTrace.recordSaveAttempt(chunk, system);
     }
 
-    @Inject(method = "saveChunk", at = @At("HEAD"))
-    private void superchunk$awaitPopulatedBeforeSave(World world, Chunk chunk,
-                                                     CallbackInfo ci) throws IOException {
+    /**
+     * The guard decision, caller-side form (PREREG-0432 §2-2-1):
+     * evaluates the bounded wait for {@code chunk} exactly as the old
+     * HEAD inject did and returns the skip reason when the save must
+     * be skipped (strict form only: wave budget already spent, or a
+     * cascade source still unpopulated when the wait ends), or
+     * {@code null} when the save must proceed. Recording the skip
+     * (SKIPS counter, WARN, dirty registry) happens here, at decision
+     * time; the caller ({@code ChunkProviderServerMixin}'s redirect
+     * handler) only omits the {@code saveChunk} call.
+     */
+    public static String superchunk$skipReason(World world, Chunk chunk) {
         if (chunk == null) {
-            return;
+            return null;
         }
         if (!SuperChunkMod.config().chunkSystemEnabled() || !(world instanceof WorldServer)) {
-            return;
+            return null;
         }
         boolean strict = SuperChunkMod.config().saveGuardStrict();
         // Cascade sources that can still write into this chunk: itself,
@@ -168,7 +216,7 @@ public abstract class PopulatedSaveGuardMixin {
         ChunkProviderServer provider = ((WorldServer) world).getChunkProvider();
         ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);
         if (system == null) {
-            return;
+            return null;
         }
         boolean anyPending = false;
         for (int[] d : sources) {
@@ -178,15 +226,15 @@ public abstract class PopulatedSaveGuardMixin {
             }
         }
         if (!anyPending) {
-            return;
+            return null;
         }
         long allowanceMs = superchunk$waveAllowanceMs();
         if (allowanceMs <= 0L) {
             BUDGET_SPENT.incrementAndGet();
             if (strict) {
-                superchunk$skipSave(chunk, ci, "save-wave budget already spent");
+                return superchunk$recordSkip(chunk, "save-wave budget already spent");
             }
-            return;
+            return null;
         }
         WAITS.incrementAndGet();
         // One shared deadline for the whole source set, so the wave
@@ -207,27 +255,42 @@ public abstract class PopulatedSaveGuardMixin {
         if (!populated) {
             TIMEOUTS.incrementAndGet();
             if (strict) {
-                superchunk$skipSave(chunk, ci,
+                return superchunk$recordSkip(chunk,
                         "cascade source still unpopulated after " + allowanceMs + "ms wait");
-                return;
             }
             SUPERCHUNK_LOGGER.warn(
                     "PopulatedSaveGuard: chunk {},{} still unpopulated after {}ms wait; saving as-is (timeouts={})",
                     chunk.x, chunk.z, allowanceMs, TIMEOUTS.get());
         }
+        return null;
     }
 
     /**
-     * Strict form: cancels this save so the unpopulated chunk is not
-     * written as-is. Nothing about the chunk is consumed, so it stays
-     * dirty and the next save wave retries it.
+     * Strict form: records a skipped save. Nothing about the chunk is
+     * consumed, so it stays dirty and the next save wave retries it
+     * (the dirty flag itself is defended at the caller side, see the
+     * class javadoc point V1).
      */
-    private static void superchunk$skipSave(Chunk chunk, CallbackInfo ci, String reason) {
+    private static String superchunk$recordSkip(Chunk chunk, String reason) {
         SKIPS.incrementAndGet();
+        SKIPPED_DIRTY.add(chunk);
         SUPERCHUNK_LOGGER.warn(
                 "PopulatedSaveGuard(strict): skipping save of unpopulated chunk {},{} ({}); chunk stays dirty (skips={})",
                 chunk.x, chunk.z, reason, SKIPS.get());
-        ci.cancel();
+        return reason;
+    }
+
+    /**
+     * Returns and clears the chunks skipped since the last drain, so
+     * the {@code saveChunks} RETURN hook can re-mark them dirty after
+     * vanilla's {@code setModified(false)} has run.
+     */
+    public static List<Chunk> superchunk$drainSkippedChunks() {
+        synchronized (SKIPPED_DIRTY) {
+            List<Chunk> drained = new ArrayList<>(SKIPPED_DIRTY);
+            SKIPPED_DIRTY.clear();
+            return drained;
+        }
     }
 
     private static long guardWaits() {
