@@ -205,6 +205,23 @@ public final class ChunkSystem {
         return this.populateStartHash.get(ChunkPos.asLong(x, z));
     }
 
+    // Phase-trace unit M (q-superchunk-port-0417): per-direction
+    // boundary-band hashes of each chunk, captured at the same instant
+    // as the unit J populateStartHash snapshot (timedPopulate entry,
+    // same gating and swallowing). PhaseTrace appends them as the
+    // preSrc<Dir>Hash columns after terrainHash, decomposing preHash
+    // by direction of arrival so the next leg can count, per (nb)
+    // chunk, which direction's already-arrived boundary writes differ
+    // between runs. Element order and the null (= none) convention
+    // are defined by PhaseTrace.snapshotPreSrcHashes. Last start wins,
+    // mirroring populateStartHash.
+    private final ConcurrentHashMap<Long, Long[]> populateStartSrcHash = new ConcurrentHashMap<>();
+
+    /** Phase-trace (unit M): own-populate-start per-direction boundary-band hashes for (x, z), or null if none recorded. */
+    public Long[] populateStartSrcHash(int x, int z) {
+        return this.populateStartSrcHash.get(ChunkPos.asLong(x, z));
+    }
+
     // Phase-trace unit K (q-superchunk-port-0413): sections hash of each
     // chunk captured immediately AFTER its terrain generation completed
     // (at the end of BASE materialize / the inline generateChunk path,
@@ -1056,6 +1073,12 @@ public final class ChunkSystem {
             if (SuperChunkMod.config() != null && SuperChunkMod.config().phaseTrace()) {
                 this.populateStartHash.put(ChunkPos.asLong(chunk.x, chunk.z),
                         PhaseTrace.snapshotHashAtPopulate(chunk));
+                // Unit M phase trace (q-superchunk-port-0417): the
+                // per-direction boundary-band decomposition of the
+                // preHash snapshot, taken in the same instant and
+                // under the same gating/swallowing as unit J above.
+                this.populateStartSrcHash.put(ChunkPos.asLong(chunk.x, chunk.z),
+                        PhaseTrace.snapshotPreSrcHashes(chunk, this));
             }
         } catch (Throwable ignored) {
             // instrument only
