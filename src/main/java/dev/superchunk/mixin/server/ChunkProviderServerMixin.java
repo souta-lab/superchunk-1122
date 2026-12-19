@@ -473,8 +473,8 @@ public abstract class ChunkProviderServerMixin {
     private void superchunk$guardedSaveChunk(IChunkLoader loader, net.minecraft.world.World world,
                                              Chunk chunk) throws java.io.IOException,
             net.minecraft.world.MinecraftException {
-        dev.superchunk.mixin.chunkio.PopulatedSaveGuardMixin.superchunk$recordTraceIfEnabled(world, chunk);
-        String skipReason = dev.superchunk.mixin.chunkio.PopulatedSaveGuardMixin
+        dev.superchunk.chunkio.PopulatedSaveGuardSupport.superchunk$recordTraceIfEnabled(world, chunk);
+        String skipReason = dev.superchunk.chunkio.PopulatedSaveGuardSupport
                 .superchunk$skipReason(world, chunk);
         if (skipReason == null) {
             loader.saveChunk(world, chunk);
@@ -496,7 +496,7 @@ public abstract class ChunkProviderServerMixin {
      */
     @Inject(method = "saveChunks", at = @At("RETURN"))
     private void superchunk$restoreSkippedDirty(boolean all, CallbackInfoReturnable<Boolean> cir) {
-        for (Chunk skipped : dev.superchunk.mixin.chunkio.PopulatedSaveGuardMixin
+        for (Chunk skipped : dev.superchunk.chunkio.PopulatedSaveGuardSupport
                 .superchunk$drainSkippedChunks()) {
             skipped.setModified(true);
         }
