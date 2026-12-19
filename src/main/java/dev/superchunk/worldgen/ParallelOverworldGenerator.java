@@ -8,6 +8,7 @@ import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraft.world.gen.MapGenBase;
+import net.minecraft.world.gen.structure.MapGenStructure;
 import net.minecraft.world.gen.structure.MapGenMineshaft;
 import net.minecraft.world.gen.structure.MapGenScatteredFeature;
 import net.minecraft.world.gen.structure.MapGenStronghold;
@@ -18,6 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.Random;
 
 /**
@@ -63,6 +65,116 @@ public final class ParallelOverworldGenerator {
                 } catch (NoSuchFieldException e) {
                     return null;
                 }
+            }
+        }
+    }
+
+    /**
+     * Unit E deterministic structure registration (q-superchunk-port-0401,
+     * limited construction for the solo-type / one-band subgroup of the
+     * q-0398 residual).
+     *
+     * <p>Vanilla {@code MapGenBase.generate(world, x, z, primer)} registers
+     * structure starts for the (2*range+1)^2 neighbourhood (range=8) as a
+     * side effect of {@code recursiveGenerate}, in whatever order worker
+     * threads happen to reach each chunk. Some {@code canSpawn} /
+     * {@code getStructureStart} paths read the already-registered starts
+     * (spacing and exclusion checks), so the registered set for a chunk
+     * depended on registration timing. This pre-registration walks the
+     * R=8 neighbourhood in strict coordinate order (x outer, z inner)
+     * under the per-structure monitor and invokes
+     * {@code recursiveGenerate} once per neighbour chunk, reproducing
+     * exactly the per-chunk RNG seeding {@code MapGenBase.generate}
+     * would use for that chunk ({@code rand.setSeed(worldSeed)},
+     * two {@code nextLong}s, then
+     * {@code rand.setSeed(nx*j ^ nz*k ^ worldSeed)} — the same formula
+     * as {@code MapGenBase.setupChunkSeed}). {@code recursiveGenerate}
+     * in {@code MapGenStructure} only registers the start into
+     * {@code structureMap} (verified in the 1.12.2 decompiled source);
+     * it writes nothing into the primer, so a throwaway primer is safe
+     * and the chunk's own later {@code generate} calls find every start
+     * already present and unchanged.
+     */
+    private static final class StructureRegistration {
+        static final Method RECURSIVE_GENERATE = findRecursiveGenerate();
+        static final Field BASE_RAND = findBaseField("rand", "field_75038_b");
+        static final Field BASE_WORLD = findBaseField("world", "field_75039_c");
+        static final boolean AVAILABLE = RECURSIVE_GENERATE != null && BASE_RAND != null && BASE_WORLD != null;
+
+        private static Method findRecursiveGenerate() {
+            for (String name : new String[]{"recursiveGenerate", "func_180701_a"}) {
+                try {
+                    Method m = MapGenBase.class.getDeclaredMethod(name,
+                            World.class, int.class, int.class, int.class, int.class, ChunkPrimer.class);
+                    m.setAccessible(true);
+                    return m;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            return null;
+        }
+
+        private static Field findBaseField(String mcp, String srg) {
+            for (String name : new String[]{mcp, srg}) {
+                try {
+                    Field f = MapGenBase.class.getDeclaredField(name);
+                    f.setAccessible(true);
+                    return f;
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+            return null;
+        }
+    }
+
+    private static final int STRUCTURE_PREREGISTER_RADIUS = 8;
+
+    private void preregisterStructureStarts(int x, int z) {
+        if (!StructureRegistration.AVAILABLE) {
+            return;
+        }
+        if (this.settings.useMineShafts && this.mineshaft != null) {
+            preregisterOne(this.mineshaft, x, z);
+        }
+        if (this.settings.useVillages && this.village != null) {
+            preregisterOne(this.village, x, z);
+        }
+        if (this.settings.useStrongholds && this.stronghold != null) {
+            preregisterOne(this.stronghold, x, z);
+        }
+        if (this.settings.useTemples && this.scattered != null) {
+            preregisterOne(this.scattered, x, z);
+        }
+        if (this.settings.useMonuments && this.monument != null) {
+            preregisterOne(this.monument, x, z);
+        }
+        if (this.settings.useMansions && this.mansion != null) {
+            preregisterOne(this.mansion, x, z);
+        }
+    }
+
+    private void preregisterOne(MapGenStructure structure, int x, int z) {
+        synchronized (structure) {
+            try {
+                Random rand = (Random) StructureRegistration.BASE_RAND.get(structure);
+                StructureRegistration.BASE_WORLD.set(structure, this.world);
+                ChunkPrimer dummy = new ChunkPrimer();
+                for (int nx = x - STRUCTURE_PREREGISTER_RADIUS; nx <= x + STRUCTURE_PREREGISTER_RADIUS; nx++) {
+                    for (int nz = z - STRUCTURE_PREREGISTER_RADIUS; nz <= z + STRUCTURE_PREREGISTER_RADIUS; nz++) {
+                        // Per-chunk seeding identical to MapGenBase.generate /
+                        // setupChunkSeed for target (nx, nz).
+                        rand.setSeed(this.seed);
+                        long j = rand.nextLong();
+                        long k = rand.nextLong();
+                        rand.setSeed((long) nx * j ^ (long) nz * k ^ this.seed);
+                        StructureRegistration.RECURSIVE_GENERATE.invoke(
+                                structure, this.world, nx, nz, nx, nz, dummy);
+                    }
+                }
+            } catch (Throwable t) {
+                // Registration is an ordering aid only; on any reflection
+                // failure the vanilla generate() path below still runs.
+                LOGGER.warn("Structure pre-registration declined for {}; falling back to vanilla order", structure, t);
             }
         }
     }
@@ -186,6 +298,13 @@ public final class ParallelOverworldGenerator {
     public Chunk generateChunk(int x, int z) {
         WorkerState ws = this.workerLocal.get();
         ws.rand.setSeed((long) x * 341873128712L + (long) z * 132897987541L);
+        // Unit E (q-superchunk-port-0401): deterministically pre-register
+        // every structure start within R=8 in coordinate order before this
+        // chunk's primer is built, so registration timing cannot change
+        // what this chunk's own structure generation sees.
+        if (this.mapFeaturesEnabled) {
+            preregisterStructureStarts(x, z);
+        }
         ChunkPrimer primer = new ChunkPrimer();
         ws.gen.setBlocksInChunk(x, z, primer);
         ws.biomes = this.world.getBiomeProvider().getBiomes(ws.biomes, x * 16, z * 16, 16, 16);
