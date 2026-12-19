@@ -64,6 +64,20 @@ import java.io.IOException;
  * then overwrites in memory only. Unloaded members cannot run a
  * cascade and do not block the save. The non-strict form is unchanged:
  * it still guards only the chunk itself and still saves as-is.
+ *
+ * <p><b>3x3 widening (q-superchunk-port-0400, unit D'):</b> the unit F
+ * PREREG leg (q-superchunk-port-0398) reduced Sections differing from
+ * 193 to 154, but 26 differing chunks still had a pending cascade
+ * source at their final save, so the PREREG secondary rule classified
+ * unit D as under-scoped rather than rejected: S widens from the 2x2
+ * cascade-source set to the full 3x3 neighbourhood (self + all eight
+ * neighbours). The extra members cover second-order writes the 2x2 set
+ * cannot see — a neighbour's populate whose own decoration cascade is
+ * itself triggered/written across the shared edge, and structure or
+ * light propagation steps that cross one chunk further. The
+ * {@code PhaseTrace} classifier widens in lockstep
+ * ({@code cascadePending3x3}) so instrument and guard keep the same S,
+ * as the unit F PREREG connection condition requires.
  */
 @Mixin(AnvilChunkLoader.class)
 public abstract class PopulatedSaveGuardMixin {
@@ -143,10 +157,13 @@ public abstract class PopulatedSaveGuardMixin {
         }
         boolean strict = SuperChunkMod.config().saveGuardStrict();
         // Cascade sources that can still write into this chunk: itself,
-        // plus (strict form only) the west / north / north-west
-        // neighbours whose decoration cascades target this chunk.
+        // plus (strict form only) the full 3x3 neighbourhood since
+        // q-superchunk-port-0400 (unit D'): the original 2x2 cascade
+        // sources west / north / north-west, widened to all eight
+        // neighbours by the unit F PREREG secondary rule.
         int[][] sources = strict
-                ? new int[][]{{0, 0}, {-1, 0}, {0, -1}, {-1, -1}}
+                ? new int[][]{{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+                        {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}
                 : new int[][]{{0, 0}};
         ChunkProviderServer provider = ((WorldServer) world).getChunkProvider();
         ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);

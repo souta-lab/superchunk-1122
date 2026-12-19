@@ -40,7 +40,9 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <pre>
  * chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,
- * srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending
+ * srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending,
+ * srcEastNanos,srcSouthNanos,srcSouthEastNanos,srcSouthWestNanos,srcNorthEastNanos,
+ * cascadePending3x3
  * </pre>
  *
  * <ul>
@@ -69,6 +71,16 @@ import java.util.concurrent.atomic.AtomicLong;
  *       a differing chunk whose final save row has cascadePending=1 is
  *       cascade-race type; cascadePending=0 is solo type (own-populate
  *       content variance, unit E / structure scope).</li>
+ *   <li>{@code srcEastNanos} .. {@code srcNorthEastNanos} and
+ *       {@code cascadePending3x3} (q-superchunk-port-0400, unit D'):
+ *       the same completion times for the remaining five neighbours
+ *       (east, south, south-east, south-west, north-east), appended
+ *       after the original columns so the 2x2 prefix stays comparable
+ *       with the q-0398 leg's CSV. {@code cascadePending3x3} applies
+ *       the pending test to all eight neighbours, matching the strict
+ *       save guard's widened 3x3 source set exactly — the unit F
+ *       PREREG connection condition requires instrument and guard to
+ *       share one S definition.</li>
  * </ul>
  *
  * <p>Opt-in only: enabled by {@code chunkio.phaseTrace=true} (default
@@ -106,10 +118,20 @@ public final class PhaseTrace {
             long northWest = system == null ? -1L : system.populateCompletedNanos(x - 1, z - 1);
             boolean pending = isPending(west, saveNanos) || isPending(north, saveNanos)
                     || isPending(northWest, saveNanos);
+            long east = system == null ? -1L : system.populateCompletedNanos(x + 1, z);
+            long south = system == null ? -1L : system.populateCompletedNanos(x, z + 1);
+            long southEast = system == null ? -1L : system.populateCompletedNanos(x + 1, z + 1);
+            long southWest = system == null ? -1L : system.populateCompletedNanos(x - 1, z + 1);
+            long northEast = system == null ? -1L : system.populateCompletedNanos(x + 1, z - 1);
+            boolean pending3x3 = pending || isPending(east, saveNanos) || isPending(south, saveNanos)
+                    || isPending(southEast, saveNanos) || isPending(southWest, saveNanos)
+                    || isPending(northEast, saveNanos);
             String row = x + "," + z + "," + saveNanos + "," + Long.toHexString(hash) + ","
                     + (chunk.isTerrainPopulated() ? 1 : 0) + ","
                     + self + "," + west + "," + north + "," + northWest + ","
-                    + (pending ? 1 : 0) + "\n";
+                    + (pending ? 1 : 0) + ","
+                    + east + "," + south + "," + southEast + "," + southWest + "," + northEast + ","
+                    + (pending3x3 ? 1 : 0) + "\n";
             writeRow(row);
             ROWS.incrementAndGet();
         } catch (Throwable t) {
@@ -175,7 +197,9 @@ public final class PhaseTrace {
                 w = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
                         StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 w.write("chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,"
-                        + "srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending\n");
+                        + "srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending,"
+                        + "srcEastNanos,srcSouthNanos,srcSouthEastNanos,srcSouthWestNanos,srcNorthEastNanos,"
+                        + "cascadePending3x3\n");
                 writer = w;
             }
             w.write(row);
