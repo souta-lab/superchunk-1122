@@ -205,7 +205,8 @@ public final class PhaseTrace {
                     + (populateHash == null ? "none" : Long.toHexString(populateHash)) + ","
                     + (preHash == null ? "none" : Long.toHexString(preHash)) + ","
                     + (terrainHash == null ? "none" : Long.toHexString(terrainHash)) + ","
-                    + preSrcColumns(preSrcHash) + "\n";
+                    + preSrcColumns(preSrcHash)
+                    + nbrColumns(system, x, z) + "\n";
             writeRow(row);
             ROWS.incrementAndGet();
         } catch (Throwable t) {
@@ -217,6 +218,79 @@ public final class PhaseTrace {
 
     private static boolean isPending(long completedNanos, long saveNanos) {
         return completedNanos < 0L || completedNanos > saveNanos;
+    }
+
+    /**
+     * PREREG-0441 (q-superchunk-port-0441): neighbour state snapshot at
+     * the instant of a chunk's own populate start. Per direction d
+     * (order = SRC_DIR_* / preSrc&lt;Dir&gt;Hash order): genSeq / popSeq
+     * are the neighbour's generation / populate completion sequence
+     * numbers (-1 = none recorded); state is 0 = not generated,
+     * 1 = generated but not populated, 2 = populated, 3 = populated
+     * with a cascade still pending into it (the unit F 2x2 pending
+     * test applied to that neighbour, excluding its own completion);
+     * cascadeMask bit d is set iff direction d's neighbour counts as
+     * cascade-pending under that same test at this instant.
+     */
+    public static ChunkSystem.NbrSnapshot snapshotNeighbourState(ChunkSystem system, int x, int z) {
+        long[] gen = new long[8];
+        long[] pop = new long[8];
+        int[] state = new int[8];
+        int mask = 0;
+        long now = System.nanoTime();
+        for (int d = 0; d < 8; d++) {
+            int nx = x + SRC_DIR_DX[d];
+            int nz = z + SRC_DIR_DZ[d];
+            gen[d] = system.generationSeq(nx, nz);
+            pop[d] = system.populateSeq(nx, nz);
+            boolean cascadePending = isPending(system.populateCompletedNanos(nx - 1, nz), now)
+                    || isPending(system.populateCompletedNanos(nx, nz - 1), now)
+                    || isPending(system.populateCompletedNanos(nx - 1, nz - 1), now);
+            if (cascadePending) {
+                mask |= (1 << d);
+            }
+            if (gen[d] < 0L) {
+                state[d] = 0;
+            } else if (pop[d] < 0L) {
+                state[d] = 1;
+            } else {
+                state[d] = cascadePending ? 3 : 2;
+            }
+        }
+        return new ChunkSystem.NbrSnapshot(gen, pop, state, mask);
+    }
+
+    /** PREREG-0441 columns appended after preSrc&lt;Dir&gt;Hash, from the stored populate-start snapshot. */
+    private static String nbrColumns(ChunkSystem system, int x, int z) {
+        if (system == null) {
+            StringBuilder sb = new StringBuilder(",-1,-1");
+            for (int d = 0; d < 24; d++) {
+                sb.append(",-1");
+            }
+            sb.append(",0");
+            return sb.toString();
+        }
+        ChunkSystem.NbrSnapshot snap = system.populateStartNbrSnapshot(x, z);
+        if (snap == null) {
+            // No populate start recorded through the chunk system for
+            // this chunk (e.g. a save before its populate): fall back
+            // to the live neighbour state at save time.
+            snap = snapshotNeighbourState(system, x, z);
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(',').append(system.generationSeq(x, z));
+        sb.append(',').append(system.populateSeq(x, z));
+        for (int d = 0; d < 8; d++) {
+            sb.append(',').append(snap.genSeq[d]);
+        }
+        for (int d = 0; d < 8; d++) {
+            sb.append(',').append(snap.popSeq[d]);
+        }
+        for (int d = 0; d < 8; d++) {
+            sb.append(',').append(snap.state[d]);
+        }
+        sb.append(',').append(snap.cascadeMask);
+        return sb.toString();
     }
 
     /**
@@ -379,7 +453,15 @@ public final class PhaseTrace {
                         + "srcEastNanos,srcSouthNanos,srcSouthEastNanos,srcSouthWestNanos,srcNorthEastNanos,"
                         + "cascadePending3x3,populateHash,preHash,terrainHash,"
                         + "preSrcWestHash,preSrcNorthHash,preSrcNorthWestHash,preSrcEastHash,"
-                        + "preSrcSouthHash,preSrcSouthEastHash,preSrcSouthWestHash,preSrcNorthEastHash\n");
+                        + "preSrcSouthHash,preSrcSouthEastHash,preSrcSouthWestHash,preSrcNorthEastHash,"
+                        + "selfGenSeq,selfPopSeq,"
+                        + "nbrGenSeqWest,nbrGenSeqNorth,nbrGenSeqNorthWest,nbrGenSeqEast,"
+                        + "nbrGenSeqSouth,nbrGenSeqSouthEast,nbrGenSeqSouthWest,nbrGenSeqNorthEast,"
+                        + "nbrPopSeqWest,nbrPopSeqNorth,nbrPopSeqNorthWest,nbrPopSeqEast,"
+                        + "nbrPopSeqSouth,nbrPopSeqSouthEast,nbrPopSeqSouthWest,nbrPopSeqNorthEast,"
+                        + "nbrStateWest,nbrStateNorth,nbrStateNorthWest,nbrStateEast,"
+                        + "nbrStateSouth,nbrStateSouthEast,nbrStateSouthWest,nbrStateNorthEast,"
+                        + "preCascadeDirMask\n");
                 writer = w;
             }
             w.write(row);

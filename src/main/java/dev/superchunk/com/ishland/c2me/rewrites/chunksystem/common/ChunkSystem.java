@@ -222,6 +222,50 @@ public final class ChunkSystem {
         return this.populateStartSrcHash.get(ChunkPos.asLong(x, z));
     }
 
+    // Phase-trace PREREG-0441 (q-superchunk-port-0441): monotonic
+    // generation / populate completion sequence numbers (run-local,
+    // server-global counters) plus, per chunk, the neighbour-state
+    // snapshot taken at its own populate start (the same instant as
+    // the unit J/M snapshots). Instrument only; semantics of
+    // generation / populate / save are unchanged.
+    private static final AtomicLong GEN_SEQ_COUNTER = new AtomicLong();
+    private static final AtomicLong POP_SEQ_COUNTER = new AtomicLong();
+    private final ConcurrentHashMap<Long, Long> generationSeq = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, Long> populateSeq = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, NbrSnapshot> populateStartNbrSnapshot = new ConcurrentHashMap<>();
+
+    /** Immutable per-direction neighbour snapshot at own-populate start (PREREG-0441 section 3). */
+    public static final class NbrSnapshot {
+        public final long[] genSeq;
+        public final long[] popSeq;
+        public final int[] state;
+        public final int cascadeMask;
+
+        public NbrSnapshot(long[] genSeq, long[] popSeq, int[] state, int cascadeMask) {
+            this.genSeq = genSeq;
+            this.popSeq = popSeq;
+            this.state = state;
+            this.cascadeMask = cascadeMask;
+        }
+    }
+
+    /** PREREG-0441: generation-completion sequence for (x, z), or -1 if none recorded. */
+    public long generationSeq(int x, int z) {
+        Long v = this.generationSeq.get(ChunkPos.asLong(x, z));
+        return v == null ? -1L : v;
+    }
+
+    /** PREREG-0441: populate-completion sequence for (x, z), or -1 if none recorded. */
+    public long populateSeq(int x, int z) {
+        Long v = this.populateSeq.get(ChunkPos.asLong(x, z));
+        return v == null ? -1L : v;
+    }
+
+    /** PREREG-0441: neighbour snapshot taken at this chunk's own populate start, or null. */
+    public NbrSnapshot populateStartNbrSnapshot(int x, int z) {
+        return this.populateStartNbrSnapshot.get(ChunkPos.asLong(x, z));
+    }
+
     // Phase-trace unit K (q-superchunk-port-0413): sections hash of each
     // chunk captured immediately AFTER its terrain generation completed
     // (at the end of BASE materialize / the inline generateChunk path,
@@ -244,6 +288,9 @@ public final class ChunkSystem {
             if (SuperChunkMod.config() != null && SuperChunkMod.config().phaseTrace()) {
                 this.terrainCompletedHash.put(ChunkPos.asLong(chunk.x, chunk.z),
                         PhaseTrace.snapshotHashAtPopulate(chunk));
+                // PREREG-0441: generation-completion sequence (last generation wins).
+                this.generationSeq.put(ChunkPos.asLong(chunk.x, chunk.z),
+                        GEN_SEQ_COUNTER.incrementAndGet());
             }
         } catch (Throwable ignored) {
             // instrument only
@@ -1079,6 +1126,11 @@ public final class ChunkSystem {
                 // under the same gating/swallowing as unit J above.
                 this.populateStartSrcHash.put(ChunkPos.asLong(chunk.x, chunk.z),
                         PhaseTrace.snapshotPreSrcHashes(chunk, this));
+                // PREREG-0441: neighbour generation/populate state at
+                // this same instant (own-populate start), for the
+                // occurrence-side separation of the (nb) divergence.
+                this.populateStartNbrSnapshot.put(ChunkPos.asLong(chunk.x, chunk.z),
+                        PhaseTrace.snapshotNeighbourState(this, chunk.x, chunk.z));
             }
         } catch (Throwable ignored) {
             // instrument only
@@ -1096,6 +1148,8 @@ public final class ChunkSystem {
             }
             // Unit F phase trace: completion instant of this cascade.
             this.populateCompletedNanos.put(ChunkPos.asLong(chunk.x, chunk.z), endNs);
+            // PREREG-0441: populate-completion sequence (monotonic, run-local).
+            this.populateSeq.put(ChunkPos.asLong(chunk.x, chunk.z), POP_SEQ_COUNTER.incrementAndGet());
             // Unit H phase trace (q-superchunk-port-0408): snapshot the
             // chunk's own sections at this completion instant. Gated on
             // the phaseTrace opt-in; failures are swallowed so the
