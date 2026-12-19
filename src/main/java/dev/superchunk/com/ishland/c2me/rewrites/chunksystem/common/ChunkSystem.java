@@ -155,6 +155,22 @@ public final class ChunkSystem {
             new java.util.concurrent.atomic.AtomicInteger();
     /** nanoTime of the first outstanding populate ticket per key (consumed at stage start). */
     private final ConcurrentHashMap<Long, Long> populateTicketNanos = new ConcurrentHashMap<>();
+    // Phase-trace instrument (q-superchunk-port-0396, Phase 1A unit F):
+    // nanoTime at which each chunk's populate cascade last completed
+    // (recorded in timedPopulate, the single funnel both the parallel
+    // and the serial populate paths pass through). Read by the save-side
+    // PhaseTrace recorder to classify, per save attempt, whether every
+    // cascade source that can write into the saved chunk had already
+    // completed. Entries are never removed (bounded by the loaded-chunk
+    // working set of a measurement run); -1/absent = never populated
+    // through this system.
+    private final ConcurrentHashMap<Long, Long> populateCompletedNanos = new ConcurrentHashMap<>();
+
+    /** Phase-trace (unit F): last populate-completion nanoTime for (x, z), or -1 if none recorded. */
+    public long populateCompletedNanos(int x, int z) {
+        Long v = this.populateCompletedNanos.get(ChunkPos.asLong(x, z));
+        return v == null ? -1L : v;
+    }
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
 
@@ -980,6 +996,8 @@ public final class ChunkSystem {
             if (Thread.currentThread() == this.ownerThread) {
                 STAT_POP_EXEC_OWNER.incrementAndGet();
             }
+            // Unit F phase trace: completion instant of this cascade.
+            this.populateCompletedNanos.put(ChunkPos.asLong(chunk.x, chunk.z), endNs);
             STAT_POP_LAST_END_NS.accumulateAndGet(endNs, Math::max);
         }
     }
@@ -1235,6 +1253,25 @@ public final class ChunkSystem {
                 }
             }
         }
+    }
+
+    /**
+     * Neighbourhood populated query for the strict save guard
+     * (q-superchunk-port-0397, census301 Phase 1A unit D): true iff no
+     * POPULATED cascade from (x, z) can still write into its 2x2 target
+     * area. A chunk that is not loaded cannot run its cascade, so it
+     * counts as populated here; a loaded chunk counts once it reports
+     * terrain-populated or its holder has reached the POPULATED stage.
+     */
+    public boolean isPopulated(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        Chunk chunk = this.loadedChunks.get(key);
+        if (chunk == null || chunk.isTerrainPopulated()) {
+            return true;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        return holder != null
+                && holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal();
     }
 
     public int pendingCount() {

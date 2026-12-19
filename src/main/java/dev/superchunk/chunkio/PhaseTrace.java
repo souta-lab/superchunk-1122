@@ -1,0 +1,193 @@
+package dev.superchunk.chunkio;
+
+import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
+import net.minecraft.block.Block;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.chunk.Chunk;
+import net.minecraft.world.chunk.storage.ExtendedBlockStorage;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardOpenOption;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Phase-separation instrument for census301 Phase 1A unit F
+ * (q-superchunk-port-0396).
+ *
+ * <p>Purpose: census394 left 193 chunks whose Sections differ between
+ * the off/off2 arms even after unit A (deterministic populate order)
+ * and unit B (strict save guard on the chunk's own TerrainPopulated
+ * flag). The surviving hypothesis (unit F's predecessor analysis,
+ * sc-phase1a395-1219) is a populate-cascade x save-timing race: vanilla
+ * decoration for a chunk writes into a 2x2 area, so a chunk can be
+ * saved after its own populate completed but before a neighbouring
+ * populate that would still write into it has run — the write is then
+ * missing on disk. The desk analysis could not separate that from
+ * "the chunk's own populate content itself varies", because no
+ * snapshot at save time existed. This instrument is that snapshot.
+ *
+ * <p>For every save attempt (recorded at {@code AnvilChunkLoader.saveChunk}
+ * HEAD by {@code PopulatedSaveGuardMixin}, regardless of the chunk's own
+ * TP flag and regardless of whether the strict guard later cancels the
+ * save) it appends one CSV row:
+ *
+ * <pre>
+ * chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,
+ * srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending
+ * </pre>
+ *
+ * <ul>
+ *   <li>{@code sectionsHash}: FNV-1a 64-bit over every section's block
+ *       state ids (via {@link Block#getStateId}) plus the raw
+ *       BlockLight and SkyLight nibble arrays, in section order
+ *       Y0..Y15, with an explicit marker for absent sections. Two saves
+ *       of the same chunk content hash identically; any Blocks / Data /
+ *       BlockLight / SkyLight difference (the subfields seen in
+ *       census394) changes the hash.</li>
+ *   <li>Cascade source set S(x,z) = {(x,z), (x-1,z), (x,z-1),
+ *       (x-1,z-1)}: in vanilla 1.12.2, {@code Chunk.populate} decorates
+ *       the 2x2 block of chunks anchored at the populating chunk (its
+ *       gate is exactly the east/south/south-east ACCESSIBLE deps in
+ *       {@code ChunkStage.populateDependencies}), so the populates that
+ *       can write INTO (x,z) are its own and those anchored one chunk
+ *       west, north, and north-west. {@code src*Nanos} is each source's
+ *       last populate-completion nanoTime from
+ *       {@link ChunkSystem#populateCompletedNanos} (-1 = never
+ *       recorded).</li>
+ *   <li>{@code cascadePending}: 1 iff any source other than self has
+ *       completion -1 or &gt; saveNanos at save time — i.e. a cascade
+ *       that could still write into this chunk had not finished when
+ *       the chunk was saved. This is the mechanical classifier the
+ *       unit F PREREG (sc-phase1a396-1219 RESULT) fixes in advance:
+ *       a differing chunk whose final save row has cascadePending=1 is
+ *       cascade-race type; cascadePending=0 is solo type (own-populate
+ *       content variance, unit E / structure scope).</li>
+ * </ul>
+ *
+ * <p>Opt-in only: enabled by {@code chunkio.phaseTrace=true} (default
+ * false). Output path: system property {@code superchunk.phaseTrace.file},
+ * default {@code phase-trace.csv} in the working directory. All
+ * failures are swallowed into {@link #ERRORS}; the instrument must
+ * never break or block the save path beyond its hashing cost (one
+ * pass over the chunk's sections per save attempt, measurement runs
+ * only).
+ */
+public final class PhaseTrace {
+
+    private static final Logger LOGGER = LogManager.getLogger("SuperChunk-PhaseTrace");
+    private static final AtomicLong ROWS = new AtomicLong();
+    private static final AtomicLong ERRORS = new AtomicLong();
+    private static final Object WRITE_LOCK = new Object();
+    private static volatile BufferedWriter writer;
+
+    private PhaseTrace() {
+    }
+
+    /** Records one save attempt. Never throws. */
+    public static void recordSaveAttempt(Chunk chunk, ChunkSystem system) {
+        if (chunk == null) {
+            return;
+        }
+        try {
+            long saveNanos = System.nanoTime();
+            long hash = sectionsHash(chunk);
+            int x = chunk.x;
+            int z = chunk.z;
+            long self = system == null ? -1L : system.populateCompletedNanos(x, z);
+            long west = system == null ? -1L : system.populateCompletedNanos(x - 1, z);
+            long north = system == null ? -1L : system.populateCompletedNanos(x, z - 1);
+            long northWest = system == null ? -1L : system.populateCompletedNanos(x - 1, z - 1);
+            boolean pending = isPending(west, saveNanos) || isPending(north, saveNanos)
+                    || isPending(northWest, saveNanos);
+            String row = x + "," + z + "," + saveNanos + "," + Long.toHexString(hash) + ","
+                    + (chunk.isTerrainPopulated() ? 1 : 0) + ","
+                    + self + "," + west + "," + north + "," + northWest + ","
+                    + (pending ? 1 : 0) + "\n";
+            writeRow(row);
+            ROWS.incrementAndGet();
+        } catch (Throwable t) {
+            if (ERRORS.incrementAndGet() == 1L) {
+                LOGGER.warn("PhaseTrace: recording failed (instrument only, save unaffected)", t);
+            }
+        }
+    }
+
+    private static boolean isPending(long completedNanos, long saveNanos) {
+        return completedNanos < 0L || completedNanos > saveNanos;
+    }
+
+    /** FNV-1a 64 over all sections: block state ids + light nibble arrays. */
+    static long sectionsHash(Chunk chunk) {
+        long h = 0xcbf29ce484222325L;
+        ExtendedBlockStorage[] sections = chunk.getBlockStorageArray();
+        for (int y = 0; y < sections.length; y++) {
+            ExtendedBlockStorage section = sections[y];
+            if (section == null) {
+                h = mix(h, -1L);
+                continue;
+            }
+            h = mix(h, y);
+            for (int dy = 0; dy < 16; dy++) {
+                for (int dz = 0; dz < 16; dz++) {
+                    for (int dx = 0; dx < 16; dx++) {
+                        IBlockState state = section.get(dx, dy, dz);
+                        h = mix(h, Block.getStateId(state));
+                    }
+                }
+            }
+            h = mixBytes(h, section.getBlocklightArray().getData());
+            h = mixBytes(h, section.getSkylightArray().getData());
+        }
+        return h;
+    }
+
+    private static long mix(long h, long v) {
+        for (int i = 0; i < 8; i++) {
+            h ^= (v >>> (i * 8)) & 0xffL;
+            h *= 0x100000001b3L;
+        }
+        return h;
+    }
+
+    private static long mixBytes(long h, byte[] data) {
+        if (data == null) {
+            return mix(h, -2L);
+        }
+        for (byte b : data) {
+            h ^= b & 0xffL;
+            h *= 0x100000001b3L;
+        }
+        return h;
+    }
+
+    private static void writeRow(String row) throws IOException {
+        synchronized (WRITE_LOCK) {
+            BufferedWriter w = writer;
+            if (w == null) {
+                Path path = Paths.get(System.getProperty("superchunk.phaseTrace.file", "phase-trace.csv"));
+                w = Files.newBufferedWriter(path, StandardCharsets.UTF_8,
+                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                w.write("chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,"
+                        + "srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending\n");
+                writer = w;
+            }
+            w.write(row);
+            w.flush();
+        }
+    }
+
+    private static long traceRows() {
+        return ROWS.get();
+    }
+
+    private static long traceErrors() {
+        return ERRORS.get();
+    }
+}

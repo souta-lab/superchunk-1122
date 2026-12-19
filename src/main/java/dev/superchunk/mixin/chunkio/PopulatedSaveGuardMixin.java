@@ -50,6 +50,20 @@ import java.io.IOException;
  * chunk never reaches disk, at the price of not being persisted until a
  * later wave saves it populated. Normal operation (default) keeps the
  * bounded save-as-is form above.
+ *
+ * <p><b>Neighbourhood extension (q-superchunk-port-0397, census301
+ * Phase 1A unit D):</b> in strict form the guard's condition widens from
+ * the chunk's own TP to the full cascade-source set. Vanilla decoration
+ * for a chunk writes into its east / south / south-east neighbours, so
+ * the populates that can still write into this chunk are its own and
+ * those of the west, north and north-west neighbours:
+ * {@code S = {(x,z), (x-1,z), (x,z-1), (x-1,z-1)}}. If any loaded member
+ * of S has not reached POPULATED when the (shared, still bounded) wait
+ * ends, the strict save is skipped the same way, because saving now
+ * would persist a pre-cascade state that the pending neighbour populate
+ * then overwrites in memory only. Unloaded members cannot run a
+ * cascade and do not block the save. The non-strict form is unchanged:
+ * it still guards only the chunk itself and still saves as-is.
  */
 @Mixin(AnvilChunkLoader.class)
 public abstract class PopulatedSaveGuardMixin {
@@ -95,6 +109,27 @@ public abstract class PopulatedSaveGuardMixin {
         }
         long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
         return Math.max(0L, remainingMs);
+    }
+
+    /**
+     * Unit F phase trace (q-superchunk-port-0396): snapshot every save
+     * attempt at HEAD — before this guard's own wait/skip logic — so the
+     * recorded sections hash and neighbour populate-completion times
+     * describe the exact state the save is about to serialise (or, in
+     * strict form, is about to refuse to serialise). Opt-in via
+     * {@code chunkio.phaseTrace}; a no-op in normal operation.
+     */
+    @Inject(method = "saveChunk", at = @At("HEAD"))
+    private void superchunk$phaseTraceBeforeSave(World world, Chunk chunk,
+                                                 CallbackInfo ci) {
+        if (chunk == null || !SuperChunkMod.config().phaseTrace()
+                || !SuperChunkMod.config().chunkSystemEnabled()
+                || !(world instanceof WorldServer)) {
+            return;
+        }
+        ChunkProviderServer provider = ((WorldServer) world).getChunkProvider();
+        ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);
+        dev.superchunk.chunkio.PhaseTrace.recordSaveAttempt(chunk, system);
     }
 
     @Inject(method = "saveChunk", at = @At("HEAD"))
