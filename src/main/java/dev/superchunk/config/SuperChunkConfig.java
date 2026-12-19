@@ -136,7 +136,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true, false);
+                false, defaultWorkerCount(), true, true, true, true, false, false);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 

@@ -142,8 +142,8 @@ public final class PhaseTrace {
                     }
                 }
             }
-            h = mixBytes(h, section.getBlocklightArray().getData());
-            h = mixBytes(h, section.getSkylightArray().getData());
+            h = mixBytes(h, section.getBlockLightArray().getData());
+            h = mixBytes(h, section.getSkyLightArray().getData());
         }
         return h;
     }
