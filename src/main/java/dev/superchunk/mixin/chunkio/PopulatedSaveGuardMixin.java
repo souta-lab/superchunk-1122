@@ -135,18 +135,34 @@ public abstract class PopulatedSaveGuardMixin {
     @Inject(method = "saveChunk", at = @At("HEAD"))
     private void superchunk$awaitPopulatedBeforeSave(World world, Chunk chunk,
                                                      CallbackInfo ci) throws IOException {
-        if (chunk == null || chunk.isTerrainPopulated()) {
+        if (chunk == null) {
             return;
         }
         if (!SuperChunkMod.config().chunkSystemEnabled() || !(world instanceof WorldServer)) {
             return;
         }
+        boolean strict = SuperChunkMod.config().saveGuardStrict();
+        // Cascade sources that can still write into this chunk: itself,
+        // plus (strict form only) the west / north / north-west
+        // neighbours whose decoration cascades target this chunk.
+        int[][] sources = strict
+                ? new int[][]{{0, 0}, {-1, 0}, {0, -1}, {-1, -1}}
+                : new int[][]{{0, 0}};
         ChunkProviderServer provider = ((WorldServer) world).getChunkProvider();
         ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);
         if (system == null) {
             return;
         }
-        boolean strict = SuperChunkMod.config().saveGuardStrict();
+        boolean anyPending = false;
+        for (int[] d : sources) {
+            if (!system.isPopulated(chunk.x + d[0], chunk.z + d[1])) {
+                anyPending = true;
+                break;
+            }
+        }
+        if (!anyPending) {
+            return;
+        }
         long allowanceMs = superchunk$waveAllowanceMs();
         if (allowanceMs <= 0L) {
             BUDGET_SPENT.incrementAndGet();
@@ -156,12 +172,26 @@ public abstract class PopulatedSaveGuardMixin {
             return;
         }
         WAITS.incrementAndGet();
-        boolean populated = system.awaitPopulated(chunk.x, chunk.z, allowanceMs);
+        // One shared deadline for the whole source set, so the wave
+        // budget bounds the total wait, never wait-per-source.
+        long deadlineNanos = System.nanoTime() + allowanceMs * 1_000_000L;
+        boolean populated = true;
+        for (int[] d : sources) {
+            int sx = chunk.x + d[0];
+            int sz = chunk.z + d[1];
+            if (system.isPopulated(sx, sz)) {
+                continue;
+            }
+            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+            if (remainingMs <= 0L || !system.awaitPopulated(sx, sz, remainingMs)) {
+                populated = false;
+            }
+        }
         if (!populated) {
             TIMEOUTS.incrementAndGet();
             if (strict) {
                 superchunk$skipSave(chunk, ci,
-                        "still unpopulated after " + allowanceMs + "ms wait");
+                        "cascade source still unpopulated after " + allowanceMs + "ms wait");
                 return;
             }
             SUPERCHUNK_LOGGER.warn(
