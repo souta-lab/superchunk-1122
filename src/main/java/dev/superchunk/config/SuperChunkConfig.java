@@ -91,8 +91,8 @@ public record SuperChunkConfig(
         boolean phaseTrace,
         // q-superchunk-port-0405 (Phase 1A PREREG-0404 §3-1B): unit E
         // (deterministic structure start pre-registration) on/off switch.
-        // Default true = current behaviour; false removes the E code path
-        // entirely for the control arm.
+        // q-superchunk-port-0406: unit E rejected by the PREREG-0404 leg;
+        // default is now false (E off). true re-enables E explicitly.
         boolean preregisterStructures
 ) {
     /**
@@ -334,8 +334,13 @@ public record SuperChunkConfig(
                 false,
                 // q-superchunk-port-0396: chunkio.phaseTrace default off.
                 false,
-                // q-superchunk-port-0405: worldgen.preregisterStructures default on.
-                true
+                // q-superchunk-port-0406: worldgen.preregisterStructures default OFF.
+                // Unit E was rejected by the PREREG-0404 C/T leg (q-0405):
+                // inner single-type T=102 vs C=132 (77.3%), target resolution
+                // 19.2%, all criteria 1-5 unmet. The switch stays so the code
+                // path can be re-enabled explicitly for a future re-test, but
+                // rejected behaviour must not be the default.
+                false
         );
     }
 

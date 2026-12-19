@@ -131,7 +131,9 @@ public final class ParallelOverworldGenerator {
     private static final int STRUCTURE_PREREGISTER_RADIUS = 8;
 
     private static boolean preregisterEnabled() {
-        return SuperChunkMod.config() == null || SuperChunkMod.config().preregisterStructures();
+        // q-superchunk-port-0406: unit E rejected (PREREG-0404 leg, q-0405).
+        // No-config fallback is OFF as well, matching the config default.
+        return SuperChunkMod.config() != null && SuperChunkMod.config().preregisterStructures();
     }
 
     private void preregisterStructureStarts(int x, int z) {
