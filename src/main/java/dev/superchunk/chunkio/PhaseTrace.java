@@ -71,6 +71,21 @@ import java.util.concurrent.atomic.AtomicLong;
  *       a differing chunk whose final save row has cascadePending=1 is
  *       cascade-race type; cascadePending=0 is solo type (own-populate
  *       content variance, unit E / structure scope).</li>
+ *   <li>{@code populateHash} (q-superchunk-port-0408, unit H, G1 branch):
+ *       appended after {@code cascadePending3x3} so the prefix stays
+ *       comparable with earlier legs. It is the {@code sectionsHash} of
+ *       this chunk captured at the moment its OWN populate cascade
+ *       completed (recorded by {@code ChunkSystem.timedPopulate} into
+ *       {@code ChunkSystem#populateCompletedHash}), or the literal
+ *       {@code none} when no own-populate completion was recorded for
+ *       this chunk. Comparing it with the save-time {@code sectionsHash}
+ *       separates the two G1 sub-seats fixed in advance by the unit H
+ *       PREREG (sc-phase1a408leg-1219 RESULT): if two runs' populateHash
+ *       values already differ, the chunk's content had diverged by
+ *       own-populate completion (populate-internal randomness / read
+ *       order); if populateHash matches but the save-time sectionsHash
+ *       differs, the divergence arrived after own-populate completion
+ *       (a later neighbour cascade writing into this chunk).</li>
  *   <li>{@code srcEastNanos} .. {@code srcNorthEastNanos} and
  *       {@code cascadePending3x3} (q-superchunk-port-0400, unit D'):
  *       the same completion times for the remaining five neighbours
@@ -126,12 +141,14 @@ public final class PhaseTrace {
             boolean pending3x3 = pending || isPending(east, saveNanos) || isPending(south, saveNanos)
                     || isPending(southEast, saveNanos) || isPending(southWest, saveNanos)
                     || isPending(northEast, saveNanos);
+            Long populateHash = system == null ? null : system.populateCompletedHash(x, z);
             String row = x + "," + z + "," + saveNanos + "," + Long.toHexString(hash) + ","
                     + (chunk.isTerrainPopulated() ? 1 : 0) + ","
                     + self + "," + west + "," + north + "," + northWest + ","
                     + (pending ? 1 : 0) + ","
                     + east + "," + south + "," + southEast + "," + southWest + "," + northEast + ","
-                    + (pending3x3 ? 1 : 0) + "\n";
+                    + (pending3x3 ? 1 : 0) + ","
+                    + (populateHash == null ? "none" : Long.toHexString(populateHash)) + "\n";
             writeRow(row);
             ROWS.incrementAndGet();
         } catch (Throwable t) {
@@ -143,6 +160,16 @@ public final class PhaseTrace {
 
     private static boolean isPending(long completedNanos, long saveNanos) {
         return completedNanos < 0L || completedNanos > saveNanos;
+    }
+
+    /**
+     * Unit H (q-superchunk-port-0408): sections hash of {@code chunk} at
+     * its own populate completion, for {@code ChunkSystem} to store.
+     * Same hash function as the save-time {@code sectionsHash} column so
+     * the two are directly comparable.
+     */
+    public static long snapshotHashAtPopulate(Chunk chunk) {
+        return sectionsHash(chunk);
     }
 
     /** FNV-1a 64 over all sections: block state ids + light nibble arrays. */
@@ -199,7 +226,7 @@ public final class PhaseTrace {
                 w.write("chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,"
                         + "srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending,"
                         + "srcEastNanos,srcSouthNanos,srcSouthEastNanos,srcSouthWestNanos,srcNorthEastNanos,"
-                        + "cascadePending3x3\n");
+                        + "cascadePending3x3,populateHash\n");
                 writer = w;
             }
             w.write(row);

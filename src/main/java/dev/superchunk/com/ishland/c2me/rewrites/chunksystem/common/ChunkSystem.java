@@ -2,6 +2,7 @@ package dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common;
 
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.chunkio.AsyncAnvilIo;
+import dev.superchunk.chunkio.PhaseTrace;
 import dev.superchunk.gpu.GpuConfig;
 import dev.superchunk.gpu.GpuTerrainBatcher;
 import dev.superchunk.gpu.OverworldGpuTerrain;
@@ -170,6 +171,21 @@ public final class ChunkSystem {
     public long populateCompletedNanos(int x, int z) {
         Long v = this.populateCompletedNanos.get(ChunkPos.asLong(x, z));
         return v == null ? -1L : v;
+    }
+
+    // Phase-trace unit H (q-superchunk-port-0408, G1 branch of PREREG-G):
+    // sections hash of each chunk captured at its own populate
+    // completion (in timedPopulate, gated on chunkio.phaseTrace so
+    // normal runs pay nothing). PhaseTrace appends it to every save
+    // row as the populateHash column; comparing it across two runs and
+    // against the save-time sectionsHash separates populate-internal
+    // divergence from post-populate neighbour writes. Entries are
+    // never removed, like populateCompletedNanos.
+    private final ConcurrentHashMap<Long, Long> populateCompletedHash = new ConcurrentHashMap<>();
+
+    /** Phase-trace (unit H): own-populate-completion sections hash for (x, z), or null if none recorded. */
+    public Long populateCompletedHash(int x, int z) {
+        return this.populateCompletedHash.get(ChunkPos.asLong(x, z));
     }
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
@@ -998,6 +1014,18 @@ public final class ChunkSystem {
             }
             // Unit F phase trace: completion instant of this cascade.
             this.populateCompletedNanos.put(ChunkPos.asLong(chunk.x, chunk.z), endNs);
+            // Unit H phase trace (q-superchunk-port-0408): snapshot the
+            // chunk's own sections at this completion instant. Gated on
+            // the phaseTrace opt-in; failures are swallowed so the
+            // instrument can never break the populate path.
+            try {
+                if (SuperChunkMod.config() != null && SuperChunkMod.config().phaseTrace()) {
+                    this.populateCompletedHash.put(ChunkPos.asLong(chunk.x, chunk.z),
+                            PhaseTrace.snapshotHashAtPopulate(chunk));
+                }
+            } catch (Throwable ignored) {
+                // instrument only
+            }
             STAT_POP_LAST_END_NS.accumulateAndGet(endNs, Math::max);
         }
     }
