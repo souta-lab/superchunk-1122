@@ -187,6 +187,23 @@ public final class ChunkSystem {
     public Long populateCompletedHash(int x, int z) {
         return this.populateCompletedHash.get(ChunkPos.asLong(x, z));
     }
+
+    // Phase-trace unit J (q-superchunk-port-0412): sections hash of each
+    // chunk captured immediately BEFORE its own populate cascade starts
+    // (at timedPopulate entry, same gating and swallowing as unit H).
+    // PhaseTrace appends it as the preHash column after populateHash;
+    // comparing preHash across two runs separates divergence that
+    // already existed at populate start (neighbour writes / terrain
+    // input side) from divergence arising inside the populate run
+    // itself (decoration read order / randomness). Last start wins,
+    // mirroring populateCompletedHash, so preHash and populateHash
+    // bracket the same final cascade.
+    private final ConcurrentHashMap<Long, Long> populateStartHash = new ConcurrentHashMap<>();
+
+    /** Phase-trace (unit J): own-populate-start sections hash for (x, z), or null if none recorded. */
+    public Long populateStartHash(int x, int z) {
+        return this.populateStartHash.get(ChunkPos.asLong(x, z));
+    }
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
 
@@ -1001,6 +1018,17 @@ public final class ChunkSystem {
         int inflight = POP_EXEC_INFLIGHT.incrementAndGet();
         STAT_POP_EXEC_CONC_MAX.accumulateAndGet(inflight, Math::max);
         long execStartNs = System.nanoTime();
+        // Unit J phase trace (q-superchunk-port-0412): snapshot the
+        // chunk's own sections immediately before this populate cascade
+        // runs. Same gating/swallowing as the unit H completion hash.
+        try {
+            if (SuperChunkMod.config() != null && SuperChunkMod.config().phaseTrace()) {
+                this.populateStartHash.put(ChunkPos.asLong(chunk.x, chunk.z),
+                        PhaseTrace.snapshotHashAtPopulate(chunk));
+            }
+        } catch (Throwable ignored) {
+            // instrument only
+        }
         try {
             chunk.populate(this.provider, generator);
         } finally {
