@@ -99,6 +99,20 @@ import java.util.concurrent.atomic.AtomicLong;
  *       if preHash matches but populateHash differs, the divergence
  *       arose inside the own populate run (decoration read order /
  *       randomness).</li>
+ *   <li>{@code terrainHash} (q-superchunk-port-0413, unit K): appended
+ *       after {@code preHash} so the prefix stays comparable with
+ *       earlier legs. It is the {@code sectionsHash} of this chunk
+ *       captured immediately AFTER its terrain generation completed
+ *       (recorded by {@code ChunkSystem} at the end of BASE
+ *       materialize into {@code ChunkSystem#terrainCompletedHash}),
+ *       or the literal {@code none} when no terrain generation was
+ *       recorded for the chunk. The unit K separation fixed in
+ *       advance by q-superchunk-port-0413: if two runs' terrainHash
+ *       values already differ, the divergence was present in the
+ *       terrain-generation output itself (terrain input side); if
+ *       terrainHash matches but preHash differs, the divergence came
+ *       from neighbour writes between terrain completion and the
+ *       start of own populate.</li>
  *   <li>{@code srcEastNanos} .. {@code srcNorthEastNanos} and
  *       {@code cascadePending3x3} (q-superchunk-port-0400, unit D'):
  *       the same completion times for the remaining five neighbours
@@ -156,6 +170,7 @@ public final class PhaseTrace {
                     || isPending(northEast, saveNanos);
             Long populateHash = system == null ? null : system.populateCompletedHash(x, z);
             Long preHash = system == null ? null : system.populateStartHash(x, z);
+            Long terrainHash = system == null ? null : system.terrainCompletedHash(x, z);
             String row = x + "," + z + "," + saveNanos + "," + Long.toHexString(hash) + ","
                     + (chunk.isTerrainPopulated() ? 1 : 0) + ","
                     + self + "," + west + "," + north + "," + northWest + ","
@@ -163,7 +178,8 @@ public final class PhaseTrace {
                     + east + "," + south + "," + southEast + "," + southWest + "," + northEast + ","
                     + (pending3x3 ? 1 : 0) + ","
                     + (populateHash == null ? "none" : Long.toHexString(populateHash)) + ","
-                    + (preHash == null ? "none" : Long.toHexString(preHash)) + "\n";
+                    + (preHash == null ? "none" : Long.toHexString(preHash)) + ","
+                    + (terrainHash == null ? "none" : Long.toHexString(terrainHash)) + "\n";
             writeRow(row);
             ROWS.incrementAndGet();
         } catch (Throwable t) {
@@ -241,7 +257,7 @@ public final class PhaseTrace {
                 w.write("chunkX,chunkZ,saveNanos,sectionsHash,selfPopulated,"
                         + "srcSelfNanos,srcWestNanos,srcNorthNanos,srcNorthWestNanos,cascadePending,"
                         + "srcEastNanos,srcSouthNanos,srcSouthEastNanos,srcSouthWestNanos,srcNorthEastNanos,"
-                        + "cascadePending3x3,populateHash,preHash\n");
+                        + "cascadePending3x3,populateHash,preHash,terrainHash\n");
                 writer = w;
             }
             w.write(row);

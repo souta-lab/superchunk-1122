@@ -204,6 +204,34 @@ public final class ChunkSystem {
     public Long populateStartHash(int x, int z) {
         return this.populateStartHash.get(ChunkPos.asLong(x, z));
     }
+
+    // Phase-trace unit K (q-superchunk-port-0413): sections hash of each
+    // chunk captured immediately AFTER its terrain generation completed
+    // (at the end of BASE materialize / the inline generateChunk path,
+    // same gating and swallowing as units H/J). PhaseTrace appends it
+    // as the terrainHash column after preHash; comparing terrainHash
+    // across two runs separates divergence already present in the
+    // terrain-generation output (terrain input side) from neighbour
+    // writes landing between terrain completion and own populate start
+    // (terrainHash equal but preHash different).
+    private final ConcurrentHashMap<Long, Long> terrainCompletedHash = new ConcurrentHashMap<>();
+
+    /** Phase-trace (unit K): terrain-generation-completion sections hash for (x, z), or null if none recorded. */
+    public Long terrainCompletedHash(int x, int z) {
+        return this.terrainCompletedHash.get(ChunkPos.asLong(x, z));
+    }
+
+    /** Unit K instrument hook: snapshot sections right after terrain generation produced this chunk. */
+    private void recordTerrainHash(Chunk chunk) {
+        try {
+            if (SuperChunkMod.config() != null && SuperChunkMod.config().phaseTrace()) {
+                this.terrainCompletedHash.put(ChunkPos.asLong(chunk.x, chunk.z),
+                        PhaseTrace.snapshotHashAtPopulate(chunk));
+            }
+        } catch (Throwable ignored) {
+            // instrument only
+        }
+    }
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
 
@@ -376,6 +404,7 @@ public final class ChunkSystem {
                     if (materialized == null) {
                         throw new IllegalStateException("Chunk generator returned null for (" + x + ", " + z + ")");
                     }
+                    recordTerrainHash(materialized);
                     STAT_GENERATED.incrementAndGet();
                 } else {
                     STAT_FROM_DISK.incrementAndGet();
@@ -786,6 +815,7 @@ public final class ChunkSystem {
                         "Chunk generator returned null for (" + x + ", " + z + ")"));
             }
             holder.getItem().set(chunk);
+            recordTerrainHash(chunk);
             STAT_GENERATED.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         }
@@ -815,6 +845,7 @@ public final class ChunkSystem {
                         "Chunk generator returned null for (" + x + ", " + z + ")"));
             }
             holder.getItem().set(chunk);
+            recordTerrainHash(chunk);
             STAT_GENERATED.incrementAndGet();
             return CompletableFuture.completedFuture(null);
         } finally {
