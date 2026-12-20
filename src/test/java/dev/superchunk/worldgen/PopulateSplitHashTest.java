@@ -174,7 +174,9 @@ class PopulateSplitHashTest {
         final World[] worldRef = new World[1];
         World world = new World((ISaveHandler) null, info, provider, new Profiler(), false) {
             private final MapStorage stubStorage = new MapStorage(null);
-            private final IChunkProvider stubProvider = new IChunkProvider() {
+            @Override
+            protected IChunkProvider createChunkProvider() {
+                return new IChunkProvider() {
                 @Nullable
                 @Override
                 public Chunk getLoadedChunk(int x, int z) {
@@ -206,6 +208,8 @@ class PopulateSplitHashTest {
                     return chunks.containsKey(key(x, z));
                 }
             };
+            }
+
             {
                 this.mapStorage = this.stubStorage;
             }
@@ -218,11 +222,6 @@ class PopulateSplitHashTest {
             @Override
             public MapStorage getPerWorldStorage() {
                 return this.stubStorage;
-            }
-
-            @Override
-            protected IChunkProvider createChunkProvider() {
-                return this.stubProvider;
             }
 
             @Override
