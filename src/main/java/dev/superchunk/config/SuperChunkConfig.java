@@ -93,7 +93,14 @@ public record SuperChunkConfig(
         // (deterministic structure start pre-registration) on/off switch.
         // q-superchunk-port-0406: unit E rejected by the PREREG-0404 leg;
         // default is now false (E off). true re-enables E explicitly.
-        boolean preregisterStructures
+        boolean preregisterStructures,
+        // q-superchunk-port-0473: EntityTracker race structural fix
+        // (worldgen.deferEntitySpawns). When true, off-server-thread
+        // WorldServer.spawnEntity calls are queued and drained on the
+        // server thread (EntitySpawnDeferMixin + PendingEntitySpawns).
+        // Default true; false restores the pre-fix behaviour exactly
+        // (A/B leg switch).
+        boolean deferEntitySpawns
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -340,7 +347,9 @@ public record SuperChunkConfig(
                 // 19.2%, all criteria 1-5 unmet. The switch stays so the code
                 // path can be re-enabled explicitly for a future re-test, but
                 // rejected behaviour must not be the default.
-                false
+                false,
+                // q-superchunk-port-0473: worldgen.deferEntitySpawns default on.
+                true
         );
     }
 
@@ -716,6 +725,7 @@ public record SuperChunkConfig(
         boolean saveGuardStrict = parseBool(props, "chunkio.saveGuardStrict", def.saveGuardStrict());
         boolean phaseTrace = parseBool(props, "chunkio.phaseTrace", def.phaseTrace());
         boolean preregisterStructures = parseBool(props, "worldgen.preregisterStructures", def.preregisterStructures());
+        boolean deferEntitySpawns = parseBool(props, "worldgen.deferEntitySpawns", def.deferEntitySpawns());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -775,7 +785,8 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking, saveGuardStrict, phaseTrace, preregisterStructures);
+                fastRandom, lithiumEntityTracking, saveGuardStrict, phaseTrace, preregisterStructures,
+                deferEntitySpawns);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -847,6 +858,12 @@ public record SuperChunkConfig(
                 # number pins it (clamped to 1-64).
                 worldgen.populateParallel=%s
                 worldgen.populateThreads=%s
+                # Entity spawn deferral (q-0473, default on): entity spawns
+                # requested off the server thread (parallel populate workers)
+                # are queued and executed on the server thread, keeping
+                # EntityTracker server-thread-confined. Set to false to
+                # restore the pre-fix behaviour exactly (A/B legs).
+                worldgen.deferEntitySpawns=%s
                 # C2ME chunk system (2026-12-13, default on): provideChunk is
                 # served by the status-scheduled chunk pipeline (disk load /
                 # generation ahead on workers, registration on the server
@@ -991,6 +1008,7 @@ public record SuperChunkConfig(
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),
                 populateThreadsToken,
+                cfg.deferEntitySpawns(),
                 cfg.chunkSystemEnabled(),
                 cfg.fastRandom(),
                 cfg.lithiumBlockStateFlags(),
