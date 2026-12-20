@@ -243,9 +243,13 @@ class PopulateSplitHashTest {
      * world access. Inject the stub provider into the field via reflection.
      */
     private static void injectChunkProviderField(World world) {
-        IChunkProvider stub = world.getChunkProvider();
-        assertNotNull(stub, "stub chunk provider must exist");
         try {
+            // World.getChunkProvider() is a plain field getter in 1.12.2 (no lazy
+            // creation), so obtain the stub by invoking createChunkProvider().
+            java.lang.reflect.Method m = World.class.getDeclaredMethod("createChunkProvider");
+            m.setAccessible(true);
+            IChunkProvider stub = (IChunkProvider) m.invoke(world);
+            assertNotNull(stub, "stub chunk provider must exist");
             java.lang.reflect.Field f = World.class.getDeclaredField("chunkProvider");
             f.setAccessible(true);
             if (f.get(world) == null) {
