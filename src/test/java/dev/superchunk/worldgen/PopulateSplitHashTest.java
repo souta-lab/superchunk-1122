@@ -232,6 +232,27 @@ class PopulateSplitHashTest {
         worldRef[0] = world;
         provider.setWorld(world);
         world.setSeaLevel(63);
+        injectChunkProviderField(world);
         return world;
+    }
+
+    /**
+     * q-superchunk-port-0459: plain (non-server) World never assigns its
+     * chunkProvider field (WorldServer does), but World.getChunk() reads the
+     * field directly, so ChunkGeneratorOverworld.populate() NPEs on the first
+     * world access. Inject the stub provider into the field via reflection.
+     */
+    private static void injectChunkProviderField(World world) {
+        IChunkProvider stub = world.getChunkProvider();
+        assertNotNull(stub, "stub chunk provider must exist");
+        try {
+            java.lang.reflect.Field f = World.class.getDeclaredField("chunkProvider");
+            f.setAccessible(true);
+            if (f.get(world) == null) {
+                f.set(world, stub);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError("failed to inject World.chunkProvider stub", e);
+        }
     }
 }
