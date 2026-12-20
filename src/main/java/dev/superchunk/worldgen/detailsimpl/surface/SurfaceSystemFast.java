@@ -1,9 +1,14 @@
 package dev.superchunk.worldgen.detailsimpl.surface;
 
 import dev.superchunk.worldgen.FastChunkBuilder;
+import net.minecraft.block.state.IBlockState;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
+import net.minecraft.world.biome.BiomeHills;
+import net.minecraft.world.biome.BiomeMesa;
+import net.minecraft.world.biome.BiomeSavannaMutated;
+import net.minecraft.world.biome.BiomeTaiga;
 import net.minecraft.world.chunk.ChunkPrimer;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraft.world.gen.NoiseGeneratorPerlin;
@@ -11,6 +16,7 @@ import net.minecraftforge.event.ForgeEventFactory;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -50,6 +56,17 @@ public final class SurfaceSystemFast {
     private static final Class<?>[] GEN_TERRAIN_PARAMS = {
             World.class, Random.class, ChunkPrimer.class, int.class, int.class, double.class
     };
+
+    private static final Field HILLS_TYPE_FIELD = findField(BiomeHills.class, "type", "field_150638_aH");
+    private static final Field TAIGA_TYPE_FIELD = findField(BiomeTaiga.class, "type", "field_150644_aH");
+    private static final Field MESA_CLAY_BANDS_FIELD = findField(BiomeMesa.class, "clayBands", "field_150621_aC");
+    private static final Field MESA_WORLD_SEED_FIELD = findField(BiomeMesa.class, "worldSeed", "field_150622_aD");
+    private static final Field MESA_PILLAR_NOISE_FIELD = findField(BiomeMesa.class, "pillarNoise", "field_150623_aE");
+    private static final Field MESA_PILLAR_ROOF_NOISE_FIELD = findField(BiomeMesa.class, "pillarRoofNoise", "field_150624_aF");
+
+    private static final Object MESA_INIT_LOCK = new Object();
+    private static volatile boolean mesaInitialized;
+    private static volatile long lastMesaSeed;
 
     private static final ClassValue<Boolean> USES_DEFAULT_GEN_TERRAIN = new ClassValue<Boolean>() {
         @Override
@@ -167,14 +184,136 @@ public final class SurfaceSystemFast {
                 int idx = j + rowOffset;
                 Biome biome = biomesIn[idx];
                 double noiseVal = depthBuffer[idx];
-                if (USES_DEFAULT_GEN_TERRAIN.get(biome.getClass())) {
+                Class<?> biomeClass = biome.getClass();
+                if (USES_DEFAULT_GEN_TERRAIN.get(biomeClass)) {
                     SurfaceGradientFast.generateBiomeTerrainDirect(
                             biome, world, rand, data, worldX, baseZ + j, noiseVal, seaLevel, sharedPos, ids);
+                } else if (biomeClass == BiomeSavannaMutated.class) {
+                    IBlockState top = ids.grassState;
+                    IBlockState filler = ids.dirtState;
+                    if (noiseVal > 1.75D) {
+                        top = ids.stoneState;
+                        filler = ids.stoneState;
+                    } else if (noiseVal > -0.5D) {
+                        top = ids.coarseDirtState;
+                    }
+                    SurfaceGradientFast.generateBiomeTerrainDirectWithBlocks(
+                            biome, top, filler, world, rand, data, worldX, baseZ + j, noiseVal, seaLevel, sharedPos, ids);
+                } else if (biomeClass == BiomeHills.class && HILLS_TYPE_FIELD != null) {
+                    BiomeHills.Type hillsType = readHillsType((BiomeHills) biome);
+                    IBlockState top = ids.grassState;
+                    IBlockState filler = ids.dirtState;
+                    if ((noiseVal < -1.0D || noiseVal > 2.0D) && hillsType == BiomeHills.Type.MUTATED) {
+                        top = ids.gravelState;
+                        filler = ids.gravelState;
+                    } else if (noiseVal > 1.0D && hillsType != BiomeHills.Type.EXTRA_TREES) {
+                        top = ids.stoneState;
+                        filler = ids.stoneState;
+                    }
+                    SurfaceGradientFast.generateBiomeTerrainDirectWithBlocks(
+                            biome, top, filler, world, rand, data, worldX, baseZ + j, noiseVal, seaLevel, sharedPos, ids);
+                } else if (biomeClass == BiomeTaiga.class && TAIGA_TYPE_FIELD != null) {
+                    BiomeTaiga.Type taigaType = readTaigaType((BiomeTaiga) biome);
+                    IBlockState top;
+                    IBlockState filler;
+                    if (taigaType == BiomeTaiga.Type.MEGA || taigaType == BiomeTaiga.Type.MEGA_SPRUCE) {
+                        top = ids.grassState;
+                        filler = ids.dirtState;
+                        if (noiseVal > 1.75D) {
+                            top = ids.coarseDirtState;
+                        } else if (noiseVal > -0.95D) {
+                            top = ids.podzolState;
+                        }
+                    } else {
+                        top = biome.topBlock;
+                        filler = biome.fillerBlock;
+                    }
+                    SurfaceGradientFast.generateBiomeTerrainDirectWithBlocks(
+                            biome, top, filler, world, rand, data, worldX, baseZ + j, noiseVal, seaLevel, sharedPos, ids);
                 } else {
+                    if (biome instanceof BiomeMesa) {
+                        ensureMesaBiomesInitialized(world.getSeed());
+                    }
                     biome.genTerrainBlocks(world, rand, primer, worldX, baseZ + j, noiseVal);
                 }
             }
         }
+    }
+
+    /**
+     * Thread-safely initializes lazy per-seed state ({@code clayBands}, {@code pillarNoise},
+     * {@code pillarRoofNoise}, {@code clayBandsOffsetNoise}, {@code worldSeed}) on all registered
+     * {@link BiomeMesa} singletons once per world seed, establishing a happens-before edge so
+     * parallel worker threads subsequently read them completely lock-free.
+     */
+    public static void ensureMesaBiomesInitialized(long seed) {
+        if (mesaInitialized && lastMesaSeed == seed) {
+            return;
+        }
+        if (MESA_CLAY_BANDS_FIELD == null || MESA_WORLD_SEED_FIELD == null
+                || MESA_PILLAR_NOISE_FIELD == null || MESA_PILLAR_ROOF_NOISE_FIELD == null) {
+            return;
+        }
+        synchronized (MESA_INIT_LOCK) {
+            if (mesaInitialized && lastMesaSeed == seed) {
+                return;
+            }
+            for (Biome b : Biome.REGISTRY) {
+                if (b instanceof BiomeMesa) {
+                    initSingleMesa((BiomeMesa) b, seed);
+                }
+            }
+            lastMesaSeed = seed;
+            mesaInitialized = true;
+        }
+    }
+
+    private static void initSingleMesa(BiomeMesa mesa, long seed) {
+        try {
+            Object clayBands = MESA_CLAY_BANDS_FIELD.get(mesa);
+            long oldSeed = MESA_WORLD_SEED_FIELD.getLong(mesa);
+            if (clayBands == null || oldSeed != seed) {
+                mesa.generateBands(seed);
+            }
+            Object pillarNoise = MESA_PILLAR_NOISE_FIELD.get(mesa);
+            Object pillarRoofNoise = MESA_PILLAR_ROOF_NOISE_FIELD.get(mesa);
+            if (pillarNoise == null || pillarRoofNoise == null || oldSeed != seed) {
+                Random random = new Random(oldSeed);
+                MESA_PILLAR_NOISE_FIELD.set(mesa, new NoiseGeneratorPerlin(random, 4));
+                MESA_PILLAR_ROOF_NOISE_FIELD.set(mesa, new NoiseGeneratorPerlin(random, 1));
+            }
+            MESA_WORLD_SEED_FIELD.setLong(mesa, seed);
+        } catch (IllegalAccessException e) {
+            LOGGER.warn("Failed to pre-initialize BiomeMesa {}", mesa, e);
+        }
+    }
+
+    private static BiomeHills.Type readHillsType(BiomeHills biome) {
+        try {
+            return (BiomeHills.Type) HILLS_TYPE_FIELD.get(biome);
+        } catch (IllegalAccessException e) {
+            return BiomeHills.Type.NORMAL;
+        }
+    }
+
+    private static BiomeTaiga.Type readTaigaType(BiomeTaiga biome) {
+        try {
+            return (BiomeTaiga.Type) TAIGA_TYPE_FIELD.get(biome);
+        } catch (IllegalAccessException e) {
+            return BiomeTaiga.Type.NORMAL;
+        }
+    }
+
+    private static Field findField(Class<?> owner, String mcp, String srg) {
+        for (String name : new String[]{mcp, srg}) {
+            try {
+                Field f = owner.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        return null;
     }
 
     private static Method findGenTerrainMethod(Class<?> type) {

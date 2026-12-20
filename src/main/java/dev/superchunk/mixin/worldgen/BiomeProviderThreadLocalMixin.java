@@ -1,5 +1,6 @@
 package dev.superchunk.mixin.worldgen;
 
+import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeProvider;
 import net.minecraft.world.storage.WorldInfo;
@@ -9,6 +10,9 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+import java.util.List;
+import java.util.Random;
 
 /**
  * Gives off-thread worldgen workers their own {@link BiomeProvider} instance
@@ -78,6 +82,35 @@ public abstract class BiomeProviderThreadLocalMixin {
         BiomeProvider local = superchunk$localIfOffThread();
         if (local != null) {
             cir.setReturnValue(local.getBiomes(listToReuse, x, z, width, length, cacheFlag));
+        }
+    }
+
+    @Inject(method = "getBiome(Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/world/biome/Biome;)Lnet/minecraft/world/biome/Biome;",
+            at = @At("HEAD"), cancellable = true)
+    private void superchunk$localGetBiome(BlockPos pos, Biome defaultBiome, CallbackInfoReturnable<Biome> cir) {
+        BiomeProvider local = superchunk$localIfOffThread();
+        if (local != null) {
+            cir.setReturnValue(local.getBiome(pos, defaultBiome));
+        }
+    }
+
+    @Inject(method = "areBiomesViable(IIILjava/util/List;)Z",
+            at = @At("HEAD"), cancellable = true)
+    private void superchunk$localAreBiomesViable(int x, int z, int radius, List<Biome> allowed,
+                                                 CallbackInfoReturnable<Boolean> cir) {
+        BiomeProvider local = superchunk$localIfOffThread();
+        if (local != null) {
+            cir.setReturnValue(local.areBiomesViable(x, z, radius, allowed));
+        }
+    }
+
+    @Inject(method = "findBiomePosition(IIILjava/util/List;Ljava/util/Random;)Lnet/minecraft/util/math/BlockPos;",
+            at = @At("HEAD"), cancellable = true)
+    private void superchunk$localFindBiomePosition(int x, int z, int range, List<Biome> biomes, Random random,
+                                                   CallbackInfoReturnable<BlockPos> cir) {
+        BiomeProvider local = superchunk$localIfOffThread();
+        if (local != null) {
+            cir.setReturnValue(local.findBiomePosition(x, z, range, biomes, random));
         }
     }
 }
