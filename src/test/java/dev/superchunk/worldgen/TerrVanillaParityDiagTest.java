@@ -26,12 +26,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * q-superchunk-port-0460 regression gate: terr-only
- * (pre-populate) vanilla vs ParallelOverworldGenerator comparison over the
- * neighbourhood of the 5 populate-gate failing chunks, with a block-level
- * diff dump for the first differing chunk.
+ * DIAGNOSTIC ONLY — not a registered gate. Registered terr parity is owned
+ * by TerrBaseSplitHashTest (PREREG-FIXED, window x=6..38, z=-4..28,
+ * INTCACHE_SAFE_TL arm). The 81/81 figure historically quoted for this test
+ * dates from the 7088c6d TerrSeatDiagTest diagnostic and was never measured
+ * on the current test. See q-superchunk-port-0462 RESULT.
+ *
+ * <p>Originally added as the q-superchunk-port-0460 regression gate:
+ * terr-only (pre-populate) vanilla vs ParallelOverworldGenerator comparison
+ * over the neighbourhood of the 5 populate-gate failing chunks, with a
+ * block-level diff dump for the first differing chunk. Demoted to
+ * diagnostic-only and renamed by q-superchunk-port-0463 (2026-12-21)
+ * following the q-superchunk-port-0462 disposition.
  */
-class TerrVanillaParityTest {
+class TerrVanillaParityDiagTest {
 
     private static final long SEED = 2121213L;
     private static final int X_MIN = 30;
