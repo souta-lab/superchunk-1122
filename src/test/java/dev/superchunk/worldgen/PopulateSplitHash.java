@@ -71,8 +71,8 @@ public final class PopulateSplitHash {
             h = mix(h, pos.getX());
             h = mix(h, pos.getY());
             h = mix(h, pos.getZ());
-            String id = TileEntity.getKey(te.getClass());
-            h = mixBytes(h, (id == null ? te.getClass().getName() : id)
+            Object id = TileEntity.getKey(te.getClass());
+            h = mixBytes(h, (id == null ? te.getClass().getName() : id.toString())
                     .getBytes(StandardCharsets.UTF_8));
             NBTTagCompound nbt = te.writeToNBT(new NBTTagCompound());
             h = mixBytes(h, nbt.toString().getBytes(StandardCharsets.UTF_8));

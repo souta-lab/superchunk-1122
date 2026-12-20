@@ -202,8 +202,8 @@ class PopulateSplitHashTest {
                 }
 
                 @Override
-                public boolean canSave() {
-                    return false;
+                public boolean isChunkGeneratedAt(int x, int z) {
+                    return chunks.containsKey(key(x, z));
                 }
             };
             {
