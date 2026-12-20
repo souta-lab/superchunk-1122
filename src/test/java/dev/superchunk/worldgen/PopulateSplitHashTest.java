@@ -90,6 +90,70 @@ class PopulateSplitHashTest {
         assertEquals(0, gate.tileEntities, "POP gate: PARGEN vs ST1 tileEntities must be 0");
     }
 
+    /**
+     * q-superchunk-port-0460 re-gate arm: same fixed conditions (seed, window,
+     * 0 bar) as the registered gate, but the parallel generation runs on a
+     * 4-thread pool (Condition C equivalent). The registered single-thread
+     * gate method above is unchanged.
+     */
+    @Test
+    void populateGateParallelGenerate4Threads() throws Exception {
+        PopHashes[] st1 = runPipeline(false);
+        PopHashes[] par4 = runPipelineParallel4();
+        Summary gate = compare("POP_PARGEN4_vs_ST1", par4, st1);
+        assertEquals(0, gate.sections, "POP re-gate (4-thread): PARGEN4 vs ST1 sections must be 0");
+        assertEquals(0, gate.blocks, "POP re-gate (4-thread): PARGEN4 vs ST1 blocksOnly must be 0");
+        assertEquals(0, gate.blockLight, "POP re-gate (4-thread): PARGEN4 vs ST1 blockLight must be 0");
+        assertEquals(0, gate.skyLight, "POP re-gate (4-thread): PARGEN4 vs ST1 skyLight must be 0");
+        assertEquals(0, gate.tileEntities, "POP re-gate (4-thread): PARGEN4 vs ST1 tileEntities must be 0");
+    }
+
+    private static PopHashes[] runPipelineParallel4() throws Exception {
+        Map<Long, Chunk> chunks = new java.util.concurrent.ConcurrentHashMap<>();
+        World world = createPopulateWorld(chunks);
+        ChunkGeneratorOverworld vanilla = new ChunkGeneratorOverworld(
+                world, SEED, true, world.getWorldInfo().getGeneratorOptions());
+        ParallelOverworldGenerator par = ParallelOverworldGenerator.tryCreate(vanilla);
+        assertNotNull(par, "ParallelOverworldGenerator.tryCreate returned null");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+        try {
+            java.util.List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
+            for (int cx = X_MIN - 1; cx <= X_MAX + 1; cx++) {
+                for (int cz = Z_MIN - 1; cz <= Z_MAX + 1; cz++) {
+                    final int fx = cx, fz = cz;
+                    futures.add(pool.submit(() -> {
+                        Chunk c = par.generateChunk(fx, fz);
+                        chunks.put(key(fx, fz), c);
+                    }));
+                }
+            }
+            for (java.util.concurrent.Future<?> f : futures) {
+                f.get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+        for (int cx = X_MIN; cx <= X_MAX; cx++) {
+            for (int cz = Z_MIN; cz <= Z_MAX; cz++) {
+                vanilla.populate(cx, cz);
+            }
+        }
+        PopHashes[] out = new PopHashes[TOTAL];
+        for (int cx = X_MIN; cx <= X_MAX; cx++) {
+            for (int cz = Z_MIN; cz <= Z_MAX; cz++) {
+                Chunk c = chunks.get(key(cx, cz));
+                int idx = (cx - X_MIN) * SIDE + (cz - Z_MIN);
+                out[idx] = new PopHashes(cx, cz,
+                        PopulateSplitHash.sectionsHash(c),
+                        PopulateSplitHash.blocksOnlyHash(c),
+                        PopulateSplitHash.blockLightHash(c),
+                        PopulateSplitHash.skyLightHash(c),
+                        PopulateSplitHash.tileEntityHash(c));
+            }
+        }
+        return out;
+    }
+
     /** Generate (window+border) then populate (window, canonical order), then hash window. */
     private static PopHashes[] runPipeline(boolean parallelGenerate) {
         Map<Long, Chunk> chunks = new HashMap<>();
