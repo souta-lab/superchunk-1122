@@ -81,6 +81,34 @@ public final class ColorWaveScheduler {
     }
 
     /**
+     * The single-anchor write block of chunk {@code (x, z)}: the 2x2 chunk
+     * area {@code [x, x+1] x [z, z+1]} that an anchor-confined populate may
+     * write into (see {@link PopulateAnchor}). Returned as keys in
+     * ascending order. Two chunks of the same {@link Mode#FOUR} colour
+     * have disjoint anchor blocks — the property that unlocks FOUR once
+     * populate runs under anchor confinement.
+     */
+    public static List<Long> anchorBlockKeys(int x, int z) {
+        List<Long> keys = new ArrayList<>(4);
+        for (int dx = 0; dx <= 1; dx++) {
+            for (int dz = 0; dz <= 1; dz++) {
+                keys.add(((long) (z + dz) << 32) | ((x + dx) & 0xffffffffL));
+            }
+        }
+        keys.sort(Comparator.naturalOrder());
+        return keys;
+    }
+
+    /**
+     * True when chunk {@code (wx, wz)} lies inside the single-anchor
+     * write block of chunk {@code (x, z)} (offsets (0..1, 0..1) only —
+     * writes in the -x/-z direction are never confined).
+     */
+    public static boolean withinAnchor(int x, int z, int wx, int wz) {
+        return wx >= x && wx <= x + 1 && wz >= z && wz <= z + 1;
+    }
+
+    /**
      * Groups {@code keys} into waves: a map from colour (ascending) to the
      * keys of that colour sorted ascending. Empty colours are omitted.
      */

@@ -4,6 +4,8 @@ import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
 import dev.superchunk.gpu.OverworldGpuTerrain;
+import dev.superchunk.scheduler.ColorWaveScheduler;
+import dev.superchunk.scheduler.PopulateAnchor;
 import dev.superchunk.scheduler.PopulatePool;
 import dev.superchunk.worldgen.CascadingPopulatingState;
 import dev.superchunk.worldgen.ChunkRegionLock;
@@ -35,10 +37,10 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import net.minecraft.util.math.ChunkPos;
 import org.spongepowered.asm.mixin.Unique;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -335,7 +337,17 @@ public abstract class ChunkProviderServerMixin {
                 // need that same lock to run.
                 PopulatePool populatePool = superchunk$populatePoolIfPresent();
                 if (populatePool != null) {
-                    populatePool.join(TerrainPrefetchPool.key(x, z));
+                    // Wave-ordered consumption (q-superchunk-port-0449):
+                    // even the single HEAD-consumed chunk goes through
+                    // runWaveOrderedHeld (a one-key wave) so every
+                    // populateParallel consumption point shares the same
+                    // deterministic colour-wave path. The held entry the
+                    // submit above created is coalesced onto, not
+                    // re-executed.
+                    Map<Long, PopulatePool.PopulateTask> headWave = new LinkedHashMap<>();
+                    headWave.put(TerrainPrefetchPool.key(x, z), () -> superchunk$runPopulate(chunk));
+                    populatePool.runWaveOrderedHeld(headWave, ColorWaveScheduler.Mode.NINE,
+                            key -> () -> chunk.isPopulated() || this.getLoadedChunk(x, z) != chunk);
                 }
             }
             cir.setReturnValue(chunk);
@@ -409,26 +421,54 @@ public abstract class ChunkProviderServerMixin {
                 && !superchunk$genLock().isHeldByCurrentThread()) {
             PopulatePool populatePool = superchunk$populatePoolIfPresent();
             if (populatePool != null) {
-                List<Long> neighbourhood = new ArrayList<>(9);
+                // Wave-ordered consumption (q-superchunk-port-0449): the
+                // centre chunk plus its 3x3 populate neighbourhood are
+                // offered as one task map and consumed through
+                // runWaveOrderedHeld(NINE) — same-colour chunks (whose
+                // legacy 3x3 write sets are disjoint) run in parallel,
+                // colours run as sequential waves in ascending order, so
+                // overlapping writes interleave deterministically
+                // regardless of which provideChunk offered them first.
+                // This replaces the previous free-running shape (joinAll
+                // over whatever entries existed + per-neighbour held
+                // pre-submits whose execution order was scheduler luck).
+                // The held form keeps the frontier re-scan protection:
+                // a key that stays unpopulated after its run keeps its
+                // held entry, and later RETURN scans coalesce onto it
+                // instead of re-executing a no-op populate. Entries the
+                // HEAD consumption path already submitted are coalesced
+                // onto in the same way. Mode is NINE: FOUR additionally
+                // requires single-anchor confinement
+                // (PopulateAnchor, installed by superchunk$runPopulate)
+                // plus its own bit-exact gate, and stays unused until
+                // that gate passes.
+                Map<Long, PopulatePool.PopulateTask> waveTasks = new LinkedHashMap<>();
+                Map<Long, Chunk> waveChunks = new HashMap<>();
+                Map<Long, int[]> wavePositions = new HashMap<>();
                 for (int dx = -1; dx <= 1; dx++) {
                     for (int dz = -1; dz <= 1; dz++) {
-                        neighbourhood.add(TerrainPrefetchPool.key(x + dx, z + dz));
+                        int px = x + dx;
+                        int pz = z + dz;
+                        Chunk target = (dx == 0 && dz == 0) ? chunk : this.getLoadedChunk(px, pz);
+                        if (target != null && !target.isPopulated()) {
+                            long key = TerrainPrefetchPool.key(px, pz);
+                            waveTasks.put(key, () -> superchunk$runPopulate(target));
+                            waveChunks.put(key, target);
+                            wavePositions.put(key, new int[]{px, pz});
+                        }
                     }
                 }
-                try {
-                    populatePool.joinAll(neighbourhood);
-                } catch (Throwable t) {
-                    populateFailure = t;
-                }
-                for (int dx = -1; dx <= 1; dx++) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        if (dx == 0 && dz == 0) {
-                            continue;
-                        }
-                        Chunk neighbour = this.getLoadedChunk(x + dx, z + dz);
-                        if (neighbour != null && !neighbour.isPopulated()) {
-                            superchunk$submitPopulate(populatePool, neighbour, x + dx, z + dz);
-                        }
+                if (!waveTasks.isEmpty()) {
+                    try {
+                        populatePool.runWaveOrderedHeld(waveTasks, ColorWaveScheduler.Mode.NINE,
+                                key -> {
+                                    Chunk target = waveChunks.get(key);
+                                    int[] pos = wavePositions.get(key);
+                                    return () -> target.isPopulated()
+                                            || this.getLoadedChunk(pos[0], pos[1]) != target;
+                                });
+                    } catch (Throwable t) {
+                        populateFailure = t;
                     }
                 }
             }
@@ -695,6 +735,23 @@ public abstract class ChunkProviderServerMixin {
         if (chunk.isPopulated()) {
             return;
         }
+        // Single-anchor confinement (q-superchunk-port-0449): every
+        // populate run through this wiring carries its chunk as the
+        // thread's PopulateAnchor for the whole run (restored in the
+        // finally blocks below, including the throwing paths), so the
+        // write-confinement contract that FOUR requires is installed at
+        // the one funnel all parallel populates pass through. The anchor
+        // is discipline/context only under NINE — it does not change
+        // which writes vanilla populate performs.
+        int[] prevAnchor = PopulateAnchor.push(chunk.x, chunk.z);
+        try {
+            superchunk$runPopulateAnchored(chunk);
+        } finally {
+            PopulateAnchor.pop(prevAnchor);
+        }
+    }
+
+    private void superchunk$runPopulateAnchored(Chunk chunk) {
         ParallelOverworldGenerator parallel = superchunk$parallelPopulate();
         if (parallel != null) {
             // Split-lock path: no genLock. The worker clone's private rand is

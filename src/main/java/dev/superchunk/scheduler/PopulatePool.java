@@ -301,11 +301,38 @@ public final class PopulatePool implements AutoCloseable {
      * after all waves have run (mirroring {@link #joinAll}).
      */
     public void runWaveOrdered(Map<Long, PopulateTask> tasks, ColorWaveScheduler.Mode mode) {
+        runWaveOrdered(tasks, mode, null);
+    }
+
+    /**
+     * Held form of {@link #runWaveOrdered(Map, ColorWaveScheduler.Mode)}
+     * (q-superchunk-port-0449): each key is submitted through
+     * {@link #submitHeld} with the hold-release supplier produced by
+     * {@code holdReleaseFactory} for that key, so the frontier re-scan
+     * protection of the legacy consumption path (see {@link #submitHeld})
+     * survives the switch to wave-ordered consumption — a later wave run
+     * that re-offers an unsettled key coalesces onto the held entry
+     * instead of re-executing a no-op populate. Keys whose entry is
+     * already tracked (e.g. submitted held by an earlier call) keep their
+     * original entry and hold; the factory is only consulted for keys
+     * this call actually schedules.
+     */
+    public void runWaveOrderedHeld(Map<Long, PopulateTask> tasks, ColorWaveScheduler.Mode mode,
+                                   java.util.function.Function<Long, java.util.function.BooleanSupplier> holdReleaseFactory) {
+        runWaveOrdered(tasks, mode, holdReleaseFactory);
+    }
+
+    private void runWaveOrdered(Map<Long, PopulateTask> tasks, ColorWaveScheduler.Mode mode,
+                                java.util.function.Function<Long, java.util.function.BooleanSupplier> holdReleaseFactory) {
         Throwable firstFailure = null;
         for (List<Long> wave : ColorWaveScheduler.waves(tasks.keySet(), mode).values()) {
             List<Long> submittedKeys = new ArrayList<>(wave.size());
             for (Long key : wave) {
-                submit(key, tasks.get(key));
+                if (holdReleaseFactory != null) {
+                    submitHeld(key, tasks.get(key), holdReleaseFactory.apply(key));
+                } else {
+                    submit(key, tasks.get(key));
+                }
                 submittedKeys.add(key);
             }
             try {
