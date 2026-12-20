@@ -26,12 +26,12 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
- * q-superchunk-port-0460 seat diagnostic (not a gate): terr-only
+ * q-superchunk-port-0460 regression gate: terr-only
  * (pre-populate) vanilla vs ParallelOverworldGenerator comparison over the
  * neighbourhood of the 5 populate-gate failing chunks, with a block-level
  * diff dump for the first differing chunk.
  */
-class TerrSeatDiagTest {
+class TerrVanillaParityTest {
 
     private static final long SEED = 2121213L;
     private static final int X_MIN = 30;
@@ -69,6 +69,8 @@ class TerrSeatDiagTest {
             }
         }
         System.out.printf("DIAG_SUMMARY diffChunks=%d of %d%n", diffChunks, (X_MAX - X_MIN + 1) * (Z_MAX - Z_MIN + 1));
+        org.junit.jupiter.api.Assertions.assertEquals(0, diffChunks,
+                "terr-only vanilla vs ParallelOverworldGenerator must be bit-exact in the gate neighbourhood");
     }
 
     private static void dumpBlockDiff(int cx, int cz, Chunk v, Chunk p) {

@@ -136,8 +136,12 @@ class SurfaceFastParityTest {
                     ChunkPrimer primerFast = new ChunkPrimer();
                     int x = 32 + bIdx;
                     int z = -16 + nIdx;
-                    int px = z & 15;
-                    int pz = x & 15;
+                    // q-superchunk-port-0460: fill the column generateBiomeTerrain
+                    // actually reads, i.e. primer (x & 15, z & 15). This test used
+                    // to fill the transposed column, matching a transposed
+                    // colBase bug in SurfaceGradientFast and masking it.
+                    int px = x & 15;
+                    int pz = z & 15;
 
                     // Populate a varied column: solid stone, cave pocket, granite, water above stone
                     int surfaceY = 48 + ((bIdx * 7 + nIdx * 5) % 35);
