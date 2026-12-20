@@ -14,6 +14,7 @@ import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.storage.ISaveHandler;
 import net.minecraft.world.storage.MapStorage;
 import net.minecraft.world.storage.WorldInfo;
+import net.minecraft.world.gen.structure.template.TemplateManager;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -164,6 +165,34 @@ class PopulateSplitHashTest {
     private static World createPopulateWorld(Map<Long, Chunk> chunks) {
         WorldSettings settings = new WorldSettings(SEED, GameType.SURVIVAL, true, false, WorldType.DEFAULT);
         WorldInfo info = new WorldInfo(settings, "sc-0458-populate-gate");
+        // q-superchunk-port-0459 (follow-on seat found during the gate run):
+        // populate reaches WorldGenFossils, which needs a save handler for the
+        // structure template manager. The previous null handler NPEd there,
+        // after the chunkProvider seat was fixed. Stub it in-memory.
+        ISaveHandler saveHandler = new ISaveHandler() {
+            private final java.io.File dir =
+                    new java.io.File(System.getProperty("java.io.tmpdir"), "sc-populate-gate");
+            private final TemplateManager templates = new TemplateManager(
+                    new java.io.File(dir, "structures").toString(),
+                    net.minecraft.util.datafix.DataFixesManager.createFixer());
+
+            @Override public WorldInfo loadWorldInfo() { return info; }
+            @Override public void checkSessionLock() { }
+            @Override public net.minecraft.world.chunk.storage.IChunkLoader getChunkLoader(
+                    net.minecraft.world.WorldProvider provider) { return null; }
+            @Override public void saveWorldInfoWithPlayer(WorldInfo w,
+                    net.minecraft.nbt.NBTTagCompound nbt) { }
+            @Override public void saveWorldInfo(WorldInfo w) { }
+            @Override public net.minecraft.world.storage.IPlayerFileData getPlayerNBTManager() {
+                return null;
+            }
+            @Override public void flush() { }
+            @Override public java.io.File getWorldDirectory() { return dir; }
+            @Override public java.io.File getMapFileFromName(String name) {
+                return new java.io.File(dir, name + ".dat");
+            }
+            @Override public TemplateManager getStructureTemplateManager() { return templates; }
+        };
         WorldProviderSurface provider = new WorldProviderSurface() {
             @Override
             protected void init() {
@@ -172,7 +201,7 @@ class PopulateSplitHashTest {
             }
         };
         final World[] worldRef = new World[1];
-        World world = new World((ISaveHandler) null, info, provider, new Profiler(), false) {
+        World world = new World(saveHandler, info, provider, new Profiler(), false) {
             private final MapStorage stubStorage = new MapStorage(null);
             @Override
             protected IChunkProvider createChunkProvider() {
