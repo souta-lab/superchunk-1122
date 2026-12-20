@@ -84,6 +84,26 @@ class PopulateSplitHashTest {
         }
     }
 
+    /*
+     * q-superchunk-port-0475 topBlock ruling (production semantics layer):
+     * the only non-biome readers of Biome.topBlock are the vanilla
+     * MapGenCaves, MapGenRavine and WorldGenLakes (q-0463 section 3.1,
+     * javap-verified), and SuperChunk reuses those vanilla classes as-is.
+     * In vanilla they observe whatever the singleton holds at carve /
+     * populate time, i.e. a side effect of the last replaceBiomeBlocks
+     * column processed (BiomeSavannaMutated can read back as coarse_dirt
+     * or stone) -- an order-dependent vanilla quirk, not a per-position
+     * surface value. RULING: the parallel surface pass intentionally does
+     * NOT reproduce that singleton side effect (writing it from parallel
+     * workers would be a data race and would break the TerrBase invariant
+     * that the fast path never mutates the singletons); carvers and lakes
+     * on the par path therefore observe the constructor defaults. Any
+     * future gate divergence attributable solely to this quirk is a known
+     * specification difference, not a regression. This gate is measured
+     * in the clean condition defined here: every arm starts from the
+     * constructor defaults, exactly as a clean single production run.
+     */
+
     /** Restore all Biome singleton topBlock/fillerBlock fields to constructor defaults. */
     private static void restoreBiomeSingletons() {
         for (Map.Entry<Biome, IBlockState[]> e : BIOME_SINGLETON_DEFAULTS.entrySet()) {
