@@ -7,6 +7,8 @@ import net.minecraft.world.World;
 import net.minecraft.world.WorldProviderSurface;
 import net.minecraft.world.WorldSettings;
 import net.minecraft.world.WorldType;
+import net.minecraft.block.state.IBlockState;
+import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeProvider;
 import net.minecraft.world.chunk.Chunk;
 import net.minecraft.world.chunk.IChunkProvider;
@@ -57,9 +59,37 @@ class PopulateSplitHashTest {
     private record PopHashes(int cx, int cz, long sections, long blocks,
                              long blockLight, long skyLight, long tileEntities) {}
 
+    /**
+     * q-superchunk-port-0475 (follow-on of the q-0465 diagnosis): constructor
+     * defaults of every registered Biome singleton's stateful
+     * topBlock/fillerBlock fields, captured once after Bootstrap. Vanilla
+     * replaceBiomeBlocks mutates these singletons (e.g. BiomeSavannaMutated
+     * topBlock ends a vanilla arm as coarse_dirt), while the parallel
+     * SurfaceSystemFast never writes them; without an inter-arm restore the
+     * residue of the st arms leaks into the par arm and fabricates gate
+     * differences (q-0465: 5/1089 polluted vs 0/1089 clean). Every arm of
+     * this gate therefore restores the snapshot before it starts, matching
+     * the clean single-run production condition.
+     */
+    private static final Map<Biome, IBlockState[]> BIOME_SINGLETON_DEFAULTS = new java.util.IdentityHashMap<>();
+
     @BeforeAll
     static void bootstrap() {
         Bootstrap.register();
+        BIOME_SINGLETON_DEFAULTS.clear();
+        for (Biome b : net.minecraftforge.fml.common.registry.ForgeRegistries.BIOMES.getValuesCollection()) {
+            if (b != null) {
+                BIOME_SINGLETON_DEFAULTS.put(b, new IBlockState[]{b.topBlock, b.fillerBlock});
+            }
+        }
+    }
+
+    /** Restore all Biome singleton topBlock/fillerBlock fields to constructor defaults. */
+    private static void restoreBiomeSingletons() {
+        for (Map.Entry<Biome, IBlockState[]> e : BIOME_SINGLETON_DEFAULTS.entrySet()) {
+            e.getKey().topBlock = e.getValue()[0];
+            e.getKey().fillerBlock = e.getValue()[1];
+        }
     }
 
     @Test
@@ -109,6 +139,7 @@ class PopulateSplitHashTest {
     }
 
     private static PopHashes[] runPipelineParallel4() throws Exception {
+        restoreBiomeSingletons();
         Map<Long, Chunk> chunks = new java.util.concurrent.ConcurrentHashMap<>();
         World world = createPopulateWorld(chunks);
         ChunkGeneratorOverworld vanilla = new ChunkGeneratorOverworld(
@@ -156,6 +187,7 @@ class PopulateSplitHashTest {
 
     /** Generate (window+border) then populate (window, canonical order), then hash window. */
     private static PopHashes[] runPipeline(boolean parallelGenerate) {
+        restoreBiomeSingletons();
         Map<Long, Chunk> chunks = new HashMap<>();
         World world = createPopulateWorld(chunks);
         ChunkGeneratorOverworld vanilla = new ChunkGeneratorOverworld(
