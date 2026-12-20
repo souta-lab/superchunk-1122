@@ -3,18 +3,24 @@ package dev.superchunk.mixin.server;
 import dev.superchunk.server.SynchronizedIntHashMap;
 import net.minecraft.entity.EntityTracker;
 import net.minecraft.entity.EntityTrackerEntry;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.IntHashMap;
 import net.minecraft.world.WorldServer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Prevents {@link java.util.ConcurrentModificationException} in
@@ -35,6 +41,20 @@ import java.util.concurrent.ConcurrentHashMap;
  * a {@link SynchronizedIntHashMap}: vanilla {@code IntHashMap} is not
  * thread-safe, and {@code track()} / {@code untrack()} reach it from
  * ChunkSystem populate workers concurrently with the server thread.
+ *
+ * <p>Defence in depth for the EntityTracker populate race
+ * (q-superchunk-port-0468/0473, design sc-fixdesign0470-1221 \u00a73.2):
+ * the primary fix is confinement: {@code EntitySpawnDeferMixin} queues
+ * off-thread {@code WorldServer.spawnEntity} calls into
+ * {@code PendingEntitySpawns} and drains them on the server thread, so the
+ * tracker is only touched from the server thread. This mixin is NOT the
+ * primary fix and must not be read as one. B-lite: {@code tick()} holds
+ * {@code superchunk$trackLock} for its whole scan, and a {@code track(Entity)}
+ * call that still arrives off the server thread (a path that bypasses
+ * {@code spawnEntity}, e.g. another mod calling the tracker directly) takes
+ * the same lock and is counted / logged, so even that residual path cannot
+ * structurally mutate the tracked set concurrently with the scan. The lock
+ * is reentrant and only ever taken around tracker operations.
  */
 @Mixin(value = EntityTracker.class, priority = 2000)
 public abstract class EntityTrackerSyncMixin {
@@ -49,6 +69,19 @@ public abstract class EntityTrackerSyncMixin {
     @Final
     private IntHashMap<EntityTrackerEntry> trackedEntityHashTable;
 
+    @Unique
+    private static final Logger SUPERCHUNK$LOGGER = LogManager.getLogger("SuperChunk");
+
+    @Unique
+    private final ReentrantLock superchunk$trackLock = new ReentrantLock();
+
+    @Unique
+    private final AtomicLong superchunk$offThreadTrackCount = new AtomicLong();
+
+    @Unique
+    private final ThreadLocal<Boolean> superchunk$trackLockHeld =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
+
     @Inject(method = "<init>(Lnet/minecraft/world/WorldServer;)V", at = @At("RETURN"))
     private void superchunk$concurrentEntries(WorldServer worldIn, CallbackInfo ci) {
         Set<EntityTrackerEntry> concurrent = ConcurrentHashMap.newKeySet();
@@ -61,5 +94,47 @@ public abstract class EntityTrackerSyncMixin {
         // lossless; the synchronized subclass protects every later access
         // path, including vanilla-internal lookups.
         this.trackedEntityHashTable = new SynchronizedIntHashMap<EntityTrackerEntry>();
+    }
+
+    @Unique
+    private boolean superchunk$isServerThread(Entity entity) {
+        if (entity == null || !(entity.world instanceof WorldServer)) {
+            return true;
+        }
+        MinecraftServer srv = ((WorldServer) entity.world).getMinecraftServer();
+        return srv == null || srv.isCallingFromMinecraftThread();
+    }
+
+    @Inject(method = "tick", at = @At("HEAD"))
+    private void superchunk$lockTickScan(CallbackInfo ci) {
+        this.superchunk$trackLock.lock();
+    }
+
+    @Inject(method = "tick", at = @At("RETURN"))
+    private void superchunk$unlockTickScan(CallbackInfo ci) {
+        this.superchunk$trackLock.unlock();
+    }
+
+    @Inject(method = "track(Lnet/minecraft/entity/Entity;)V", at = @At("HEAD"))
+    private void superchunk$guardOffThreadTrack(Entity entity, CallbackInfo ci) {
+        if (!this.superchunk$isServerThread(entity)) {
+            long n = this.superchunk$offThreadTrackCount.incrementAndGet();
+            if (n == 1L || n % 100L == 0L) {
+                SUPERCHUNK$LOGGER.warn(
+                        "SuperChunk: EntityTracker.track called off the server thread (count={}); "
+                                + "serializing against tick scan. Off-thread spawns should go through "
+                                + "WorldServer.spawnEntity so EntitySpawnDeferMixin can defer them.", n);
+            }
+            this.superchunk$trackLock.lock();
+            this.superchunk$trackLockHeld.set(Boolean.TRUE);
+        }
+    }
+
+    @Inject(method = "track(Lnet/minecraft/entity/Entity;)V", at = @At("RETURN"))
+    private void superchunk$releaseOffThreadTrack(Entity entity, CallbackInfo ci) {
+        if (Boolean.TRUE.equals(this.superchunk$trackLockHeld.get())) {
+            this.superchunk$trackLockHeld.set(Boolean.FALSE);
+            this.superchunk$trackLock.unlock();
+        }
     }
 }
