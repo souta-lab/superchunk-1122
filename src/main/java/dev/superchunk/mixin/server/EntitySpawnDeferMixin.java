@@ -87,7 +87,12 @@ public abstract class EntitySpawnDeferMixin {
                 Entity entity = entry.entity;
                 int chunkX = (int) Math.floor(entity.posX) >> 4;
                 int chunkZ = (int) Math.floor(entity.posZ) >> 4;
-                if (!self.isChunkLoaded(chunkX, chunkZ, false)) {
+                // World#isChunkLoaded(x, z, false) equivalent, in the form
+                // this codebase uses elsewhere (LithiumEntityCollisions):
+                // isChunkLoaded is protected on World, so a mixin cannot call
+                // it on the world reference directly (compile error caught
+                // by branch CI in q-0480); getLoadedChunk is public.
+                if (self.getChunkProvider().getLoadedChunk(chunkX, chunkZ) == null) {
                     this.superchunk$pendingSpawns.recordDroppedUnloaded();
                     continue;
                 }

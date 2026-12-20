@@ -140,7 +140,10 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true, true, false);
+                false, defaultWorkerCount(), true, true, true, true, true, false,
+                // q-superchunk-port-0473 (fix in q-0480): deferEntitySpawns
+                // default on, matching defaults().
+                true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
