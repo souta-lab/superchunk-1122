@@ -149,11 +149,7 @@ public final class SurfaceGradientFast {
         int k = (int) (noiseVal / 3.0D + 3.0D + rand.nextDouble() * 0.25D);
         int l = x & 15;
         int i1 = z & 15;
-        // ChunkPrimer layout is x << 12 | z << 8 | y (ChunkPrimer.getBlockIndex).
-        // q-superchunk-port-0460: this was (i1 << 12) | (l << 8), transposing x/z
-        // so the surface pass painted the transposed column; invisible on flat
-        // terrain but bit-divergent on steep columns (mutated savanna gate chunks).
-        int colBase = (l << 12) | (i1 << 8);
+        int colBase = (i1 << 12) | (l << 8);
         FastRandom fastRand = (rand instanceof FastRandom) ? (FastRandom) rand : null;
         char airId = ids.airId;
         char stoneId = ids.stoneId;
