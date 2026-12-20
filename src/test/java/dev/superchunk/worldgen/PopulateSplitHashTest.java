@@ -161,7 +161,10 @@ class PopulateSplitHashTest {
     private static PopHashes[] runPipelineParallel4() throws Exception {
         restoreBiomeSingletons();
         Map<Long, Chunk> chunks = new java.util.concurrent.ConcurrentHashMap<>();
-        World world = createPopulateWorld(chunks);
+        // q-superchunk-port-0482: emulate IntCacheMixin + BiomeProviderThreadLocalMixin
+        // (TerrBaseSplitHashTest Condition C / INTCACHE_SAFE_TL) in plain JUnit where
+        // MixinBooter is absent.
+        World world = createPopulateWorld(chunks, true);
         ChunkGeneratorOverworld vanilla = new ChunkGeneratorOverworld(
                 world, SEED, true, world.getWorldInfo().getGeneratorOptions());
         ParallelOverworldGenerator par = ParallelOverworldGenerator.tryCreate(vanilla);
@@ -209,7 +212,7 @@ class PopulateSplitHashTest {
     private static PopHashes[] runPipeline(boolean parallelGenerate) {
         restoreBiomeSingletons();
         Map<Long, Chunk> chunks = new HashMap<>();
-        World world = createPopulateWorld(chunks);
+        World world = createPopulateWorld(chunks, false);
         ChunkGeneratorOverworld vanilla = new ChunkGeneratorOverworld(
                 world, SEED, true, world.getWorldInfo().getGeneratorOptions());
         ParallelOverworldGenerator par = null;
@@ -278,7 +281,81 @@ class PopulateSplitHashTest {
         return s;
     }
 
-    private static World createPopulateWorld(Map<Long, Chunk> chunks) {
+    /**
+     * q-superchunk-port-0482: Emulates {@code IntCacheMixin} +
+     * {@code BiomeProviderThreadLocalMixin} safety in plain JUnit (where
+     * MixinBooter is absent, so vanilla {@code BiomeProvider} shares
+     * {@code GenLayer.chunkSeed}/{@code BiomeCache} and static
+     * {@code IntCache.resetIntCache()} aliases arrays across concurrent
+     * worker threads), matching {@code TerrBaseSplitHashTest} Condition C
+     * ({@code INTCACHE_SAFE_TL}).
+     */
+    private static final class SyncIntCacheBiomeProvider extends BiomeProvider {
+        private static final Object INT_CACHE_LOCK = new Object();
+
+        SyncIntCacheBiomeProvider(WorldInfo info) {
+            super(info);
+        }
+
+        @Override
+        public Biome[] getBiomesForGeneration(Biome[] biomes, int x, int z, int width, int height) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.getBiomesForGeneration(biomes, x, z, width, height);
+            }
+        }
+
+        @Override
+        public Biome[] getBiomes(Biome[] listToReuse, int x, int z, int width, int length) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.getBiomes(listToReuse, x, z, width, length);
+            }
+        }
+
+        @Override
+        public Biome[] getBiomes(Biome[] listToReuse, int x, int z, int width, int length, boolean cacheFlag) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.getBiomes(listToReuse, x, z, width, length, cacheFlag);
+            }
+        }
+
+        @Override
+        public boolean areBiomesViable(int x, int z, int radius, List<Biome> allowed) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.areBiomesViable(x, z, radius, allowed);
+            }
+        }
+
+        @Override
+        public net.minecraft.util.math.BlockPos findBiomePosition(
+                int x, int z, int range, List<Biome> biomes, java.util.Random random) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.findBiomePosition(x, z, range, biomes, random);
+            }
+        }
+
+        @Override
+        public Biome getBiome(net.minecraft.util.math.BlockPos pos) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.getBiome(pos);
+            }
+        }
+
+        @Override
+        public Biome getBiome(net.minecraft.util.math.BlockPos pos, Biome defaultBiome) {
+            synchronized (INT_CACHE_LOCK) {
+                return super.getBiome(pos, defaultBiome);
+            }
+        }
+
+        @Override
+        public void cleanupCache() {
+            synchronized (INT_CACHE_LOCK) {
+                super.cleanupCache();
+            }
+        }
+    }
+
+    private static World createPopulateWorld(Map<Long, Chunk> chunks, boolean syncIntCache) {
         WorldSettings settings = new WorldSettings(SEED, GameType.SURVIVAL, true, false, WorldType.DEFAULT);
         WorldInfo info = new WorldInfo(settings, "sc-0458-populate-gate");
         // q-superchunk-port-0459 (follow-on seat found during the gate run):
@@ -313,7 +390,9 @@ class PopulateSplitHashTest {
             @Override
             protected void init() {
                 this.hasSkyLight = true;
-                this.biomeProvider = new BiomeProvider(this.world.getWorldInfo());
+                this.biomeProvider = syncIntCache
+                        ? new SyncIntCacheBiomeProvider(this.world.getWorldInfo())
+                        : new BiomeProvider(this.world.getWorldInfo());
             }
         };
         final World[] worldRef = new World[1];

@@ -165,27 +165,29 @@ public final class ParallelOverworldGenerator {
     }
 
     private void preregisterOne(MapGenStructure structure, int x, int z) {
-        synchronized (structure) {
-            try {
-                Random rand = (Random) StructureRegistration.BASE_RAND.get(structure);
-                StructureRegistration.BASE_WORLD.set(structure, this.world);
-                ChunkPrimer dummy = new ChunkPrimer();
-                for (int nx = x - STRUCTURE_PREREGISTER_RADIUS; nx <= x + STRUCTURE_PREREGISTER_RADIUS; nx++) {
-                    for (int nz = z - STRUCTURE_PREREGISTER_RADIUS; nz <= z + STRUCTURE_PREREGISTER_RADIUS; nz++) {
-                        // Per-chunk seeding identical to MapGenBase.generate /
-                        // setupChunkSeed for target (nx, nz).
-                        rand.setSeed(this.seed);
-                        long j = rand.nextLong();
-                        long k = rand.nextLong();
-                        rand.setSeed((long) nx * j ^ (long) nz * k ^ this.seed);
-                        StructureRegistration.RECURSIVE_GENERATE.invoke(
-                                structure, this.world, nx, nz, nx, nz, dummy);
+        synchronized (this.structureLock) {
+            synchronized (structure) {
+                try {
+                    Random rand = (Random) StructureRegistration.BASE_RAND.get(structure);
+                    StructureRegistration.BASE_WORLD.set(structure, this.world);
+                    ChunkPrimer dummy = new ChunkPrimer();
+                    for (int nx = x - STRUCTURE_PREREGISTER_RADIUS; nx <= x + STRUCTURE_PREREGISTER_RADIUS; nx++) {
+                        for (int nz = z - STRUCTURE_PREREGISTER_RADIUS; nz <= z + STRUCTURE_PREREGISTER_RADIUS; nz++) {
+                            // Per-chunk seeding identical to MapGenBase.generate /
+                            // setupChunkSeed for target (nx, nz).
+                            rand.setSeed(this.seed);
+                            long j = rand.nextLong();
+                            long k = rand.nextLong();
+                            rand.setSeed((long) nx * j ^ (long) nz * k ^ this.seed);
+                            StructureRegistration.RECURSIVE_GENERATE.invoke(
+                                    structure, this.world, nx, nz, nx, nz, dummy);
+                        }
                     }
+                } catch (Throwable t) {
+                    // Registration is an ordering aid only; on any reflection
+                    // failure the vanilla generate() path below still runs.
+                    LOGGER.warn("Structure pre-registration declined for {}; falling back to vanilla order", structure, t);
                 }
-            } catch (Throwable t) {
-                // Registration is an ordering aid only; on any reflection
-                // failure the vanilla generate() path below still runs.
-                LOGGER.warn("Structure pre-registration declined for {}; falling back to vanilla order", structure, t);
             }
         }
     }
@@ -222,6 +224,20 @@ public final class ParallelOverworldGenerator {
     private final MapGenScatteredFeature scattered;
     private final StructureOceanMonument monument;
     private final WoodlandMansion mansion;
+    /**
+     * Guards structure-start generation across all six {@link MapGenStructure}
+     * instances (q-superchunk-port-0482). Four vanilla structure generators
+     * ({@code MapGenVillage}, {@code MapGenScatteredFeature},
+     * {@code StructureOceanMonument}, {@code WoodlandMansion}) call
+     * {@link World#setRandomSeed(int, int, int)} inside
+     * {@code canSpawnStructureAtCoords}, which mutates and returns the single
+     * shared {@code World.rand} field. Locking only per-structure allowed
+     * concurrent workers in different structures (e.g. village vs scattered
+     * feature) to corrupt {@code World.rand} mid-check and register spurious
+     * structure starts. Lock hierarchy is strictly
+     * {@code structureLock -> per-structure monitor}.
+     */
+    private final Object structureLock = new Object();
     private final ThreadLocal<WorkerState> workerLocal;
 
     private ParallelOverworldGenerator(ChunkGeneratorOverworld canonicalGenerator, World world,
@@ -348,34 +364,36 @@ public final class ParallelOverworldGenerator {
         }
 
         if (this.mapFeaturesEnabled) {
-            if (this.settings.useMineShafts && this.mineshaft != null) {
-                synchronized (this.mineshaft) {
-                    this.mineshaft.generate(this.world, x, z, primer);
+            synchronized (this.structureLock) {
+                if (this.settings.useMineShafts && this.mineshaft != null) {
+                    synchronized (this.mineshaft) {
+                        this.mineshaft.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useVillages && this.village != null) {
-                synchronized (this.village) {
-                    this.village.generate(this.world, x, z, primer);
+                if (this.settings.useVillages && this.village != null) {
+                    synchronized (this.village) {
+                        this.village.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useStrongholds && this.stronghold != null) {
-                synchronized (this.stronghold) {
-                    this.stronghold.generate(this.world, x, z, primer);
+                if (this.settings.useStrongholds && this.stronghold != null) {
+                    synchronized (this.stronghold) {
+                        this.stronghold.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useTemples && this.scattered != null) {
-                synchronized (this.scattered) {
-                    this.scattered.generate(this.world, x, z, primer);
+                if (this.settings.useTemples && this.scattered != null) {
+                    synchronized (this.scattered) {
+                        this.scattered.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMonuments && this.monument != null) {
-                synchronized (this.monument) {
-                    this.monument.generate(this.world, x, z, primer);
+                if (this.settings.useMonuments && this.monument != null) {
+                    synchronized (this.monument) {
+                        this.monument.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMansions && this.mansion != null) {
-                synchronized (this.mansion) {
-                    this.mansion.generate(this.world, x, z, primer);
+                if (this.settings.useMansions && this.mansion != null) {
+                    synchronized (this.mansion) {
+                        this.mansion.generate(this.world, x, z, primer);
+                    }
                 }
             }
         }
