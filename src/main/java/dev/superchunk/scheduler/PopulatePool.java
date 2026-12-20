@@ -287,6 +287,40 @@ public final class PopulatePool implements AutoCloseable {
         }
     }
 
+    /**
+     * Runs {@code tasks} in deterministic colour waves
+     * (q-superchunk-port-0447): tasks are grouped by
+     * {@link ColorWaveScheduler} colour for {@code mode}; each wave is
+     * submitted through the normal {@link #submit} path (so de-duplication
+     * and failure recording apply unchanged) and fully joined before the
+     * next wave starts. Same-colour chunks have disjoint populate write
+     * sets, so intra-wave parallelism cannot race, and the fixed wave
+     * order makes the result independent of submission order — the
+     * property the free-running submit path does not have. A failure in
+     * one wave does not skip later waves; the first failure is rethrown
+     * after all waves have run (mirroring {@link #joinAll}).
+     */
+    public void runWaveOrdered(Map<Long, PopulateTask> tasks, ColorWaveScheduler.Mode mode) {
+        Throwable firstFailure = null;
+        for (List<Long> wave : ColorWaveScheduler.waves(tasks.keySet(), mode).values()) {
+            List<Long> submittedKeys = new ArrayList<>(wave.size());
+            for (Long key : wave) {
+                submit(key, tasks.get(key));
+                submittedKeys.add(key);
+            }
+            try {
+                joinAll(submittedKeys);
+            } catch (Throwable t) {
+                if (firstFailure == null) {
+                    firstFailure = t;
+                }
+            }
+        }
+        if (firstFailure != null) {
+            rethrow(firstFailure);
+        }
+    }
+
     private void await(Entry entry) {
         if (isWorkerThread()) {
             helpUntilDone(entry);
