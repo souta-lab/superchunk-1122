@@ -141,6 +141,7 @@ public final class SuperChunkMod {
 
     @Mod.EventHandler
     public void onServerAboutToStart(FMLServerAboutToStartEvent event) {
+        dev.superchunk.chunkio.PopulatedSaveGuardSupport.superchunk$markServerStopping(false);
         if (config.gpuConfig().enabled()) {
             VkComputeBackend.init(config.gpuConfig());
             if (VkComputeBackend.isAvailable()) {
@@ -191,6 +192,10 @@ public final class SuperChunkMod {
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
+        // q-superchunk-port-0583: signal strict save guard before
+        // MinecraftServer.stopServer() calls saveAllWorlds(false) so
+        // skipped chunks are drained instead of left unsaved on exit.
+        dev.superchunk.chunkio.PopulatedSaveGuardSupport.superchunk$markServerStopping(true);
         // q-superchunk-port-0521: final K2 capture summary (all four
         // counters, incl. the total that per-event lines cannot reconstruct).
         SuperChunkDiag.logK2Summary();

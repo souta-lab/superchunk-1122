@@ -127,6 +127,12 @@ public final class PopulatedSaveGuardSupport {
     private static final long SAVE_WAVE_BUDGET_MS = 20_000L;
     /** Quiet gap after which the next guard wait opens a new save wave. */
     private static final long SAVE_WAVE_GAP_MS = 10_000L;
+    /**
+     * Maximum total time (ms) spent retrying guard-skipped chunks during
+     * server shutdown before falling back to force-save as-is so no chunk
+     * is ever lost on shutdown (q-superchunk-port-0583).
+     */
+    static final long SHUTDOWN_DRAIN_BUDGET_MS = 120_000L;
     private static final java.util.concurrent.atomic.AtomicLong WAITS =
             new java.util.concurrent.atomic.AtomicLong();
     private static final java.util.concurrent.atomic.AtomicLong TIMEOUTS =
@@ -136,6 +142,18 @@ public final class PopulatedSaveGuardSupport {
     /** Strict form only: saves skipped because the chunk stayed unpopulated. */
     private static final java.util.concurrent.atomic.AtomicLong SKIPS =
             new java.util.concurrent.atomic.AtomicLong();
+    /** Strict shutdown drain: retry passes executed after initial saveChunks pass. */
+    private static final java.util.concurrent.atomic.AtomicLong SHUTDOWN_RETRIES =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** Strict shutdown drain: chunks force-saved as-is after drain budget exhaustion. */
+    private static final java.util.concurrent.atomic.AtomicLong SHUTDOWN_FORCE_SAVES =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** Set true on FMLServerStoppingEvent, reset false on FMLServerAboutToStartEvent. */
+    private static final java.util.concurrent.atomic.AtomicBoolean SERVER_STOPPING =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    /** Thread-local bypass used only by the shutdown last-resort force-save fallback. */
+    private static final ThreadLocal<Boolean> FORCE_SAVE_BYPASS =
+            ThreadLocal.withInitial(() -> Boolean.FALSE);
     /** nanoTime deadline of the current save wave; 0 = no wave open. */
     private static final java.util.concurrent.atomic.AtomicLong WAVE_DEADLINE_NANOS =
             new java.util.concurrent.atomic.AtomicLong();
@@ -209,6 +227,9 @@ public final class PopulatedSaveGuardSupport {
      */
     public static String superchunk$skipReason(World world, Chunk chunk) {
         if (chunk == null) {
+            return null;
+        }
+        if (Boolean.TRUE.equals(FORCE_SAVE_BYPASS.get())) {
             return null;
         }
         if (!SuperChunkMod.config().chunkSystemEnabled() || !(world instanceof WorldServer)) {
@@ -292,6 +313,140 @@ public final class PopulatedSaveGuardSupport {
     }
 
     /**
+     * Marks whether the server is in its stopping lifecycle
+     * (q-superchunk-port-0583). Set {@code true} from
+     * {@code FMLServerStoppingEvent} (which runs before
+     * {@code MinecraftServer.stopServer()} saves worlds) and reset
+     * {@code false} from {@code FMLServerAboutToStartEvent}.
+     */
+    public static void superchunk$markServerStopping(boolean stopping) {
+        SERVER_STOPPING.set(stopping);
+    }
+
+    /**
+     * Returns {@code true} when the server is shutting down and no
+     * subsequent autosave wave will retry dirty chunks.
+     */
+    public static boolean superchunk$isShuttingDown(World world) {
+        if (SERVER_STOPPING.get()) {
+            return true;
+        }
+        if (world instanceof WorldServer) {
+            net.minecraft.server.MinecraftServer server = ((WorldServer) world).getMinecraftServer();
+            if (server != null && !server.isServerRunning()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Resets the shared save-wave deadline so the next retry pass opens
+     * a fresh {@link #SAVE_WAVE_BUDGET_MS} allowance instead of
+     * immediately hitting {@code save-wave budget already spent}.
+     */
+    public static void superchunk$resetWaveBudget() {
+        WAVE_DEADLINE_NANOS.set(0L);
+        LAST_WAIT_NANOS.set(0L);
+    }
+
+    /**
+     * Shutdown drain for strict-mode skipped chunks (q-superchunk-port-0583):
+     * during server shutdown, {@code ChunkProviderServer.saveChunks(true)}
+     * is the final save pass — leaving skipped chunks dirty with no future
+     * save wave silently drops them from disk (observed in q-0576 G1:
+     * 598/625 and 621/625 saved, exact 1:1 match with strict skip coords).
+     *
+     * <p>This method retries the skipped chunks with fresh save-wave
+     * budgets until all of them populate and save cleanly, bounded by
+     * {@link #SHUTDOWN_DRAIN_BUDGET_MS}. If any chunk is still unpopulated
+     * when the shutdown drain budget expires, it is force-saved as-is
+     * under {@link #FORCE_SAVE_BYPASS} with a WARN so no chunk is ever
+     * dropped on shutdown.
+     */
+    public static void superchunk$drainSkippedOnShutdown(
+            List<Chunk> initialSkipped,
+            java.util.function.Consumer<Chunk> saveChunkData) {
+        drainSkippedLoop(
+                initialSkipped,
+                PopulatedSaveGuardSupport::superchunk$drainSkippedChunks,
+                saveChunkData,
+                Chunk::setModified,
+                PopulatedSaveGuardSupport::superchunk$resetWaveBudget,
+                System::nanoTime,
+                SHUTDOWN_DRAIN_BUDGET_MS);
+    }
+
+    /**
+     * Package-private testable core of {@link #superchunk$drainSkippedOnShutdown}:
+     * drives bounded retry passes with fresh wave budgets and falls back
+     * to force-saving remaining items under {@link #FORCE_SAVE_BYPASS} if
+     * the shutdown drain budget is exhausted.
+     *
+     * @return number of chunks that had to be force-saved (0 means all
+     *         chunks drained cleanly through the strict guard)
+     */
+    static <T> int drainSkippedLoop(
+            List<T> initialSkipped,
+            java.util.function.Supplier<List<T>> drainNextSkipped,
+            java.util.function.Consumer<T> saveChunk,
+            java.util.function.BiConsumer<T, Boolean> setModified,
+            Runnable resetWaveBudget,
+            java.util.function.LongSupplier nanoClock,
+            long maxDrainBudgetMs) {
+        if (initialSkipped == null || initialSkipped.isEmpty()) {
+            return 0;
+        }
+        List<T> pending = new ArrayList<>(initialSkipped);
+        long drainDeadlineNanos = nanoClock.getAsLong() + Math.max(0L, maxDrainBudgetMs) * 1_000_000L;
+        int passes = 0;
+        while (!pending.isEmpty() && nanoClock.getAsLong() < drainDeadlineNanos) {
+            passes++;
+            SHUTDOWN_RETRIES.incrementAndGet();
+            resetWaveBudget.run();
+            SUPERCHUNK_LOGGER.info(
+                    "PopulatedSaveGuard(strict): shutdown save retrying {} skipped chunk(s) with fresh wave budget (pass={})",
+                    pending.size(), passes);
+            for (T chunk : pending) {
+                saveChunk.accept(chunk);
+                setModified.accept(chunk, Boolean.FALSE);
+            }
+            pending = drainNextSkipped.get();
+            for (T stillSkipped : pending) {
+                setModified.accept(stillSkipped, Boolean.TRUE);
+            }
+        }
+        if (pending.isEmpty()) {
+            SUPERCHUNK_LOGGER.info(
+                    "PopulatedSaveGuard(strict): shutdown save drained all skipped chunks cleanly (passes={}, shutdownForceSaves=0)",
+                    passes);
+            return 0;
+        }
+        int forceCount = pending.size();
+        long totalForce = SHUTDOWN_FORCE_SAVES.addAndGet(forceCount);
+        SUPERCHUNK_LOGGER.warn(
+                "PopulatedSaveGuard(strict): shutdown drain budget ({}ms) exhausted with {} unpopulated chunk(s) remaining; force-saving as-is to prevent data loss (shutdownForceSaves={})",
+                maxDrainBudgetMs, forceCount, totalForce);
+        FORCE_SAVE_BYPASS.set(Boolean.TRUE);
+        try {
+            for (T chunk : pending) {
+                saveChunk.accept(chunk);
+                setModified.accept(chunk, Boolean.FALSE);
+            }
+        } finally {
+            FORCE_SAVE_BYPASS.set(Boolean.FALSE);
+            // Clear any stray entries so nothing leaks past shutdown.
+            drainNextSkipped.get();
+        }
+        return forceCount;
+    }
+
+    /** Package-private read for unit tests verifying force-save bypass state. */
+    static boolean isForceSaveBypassActive() {
+        return Boolean.TRUE.equals(FORCE_SAVE_BYPASS.get());
+    }
+
+    /**
      * Returns and clears the chunks skipped since the last drain, so
      * the {@code saveChunks} RETURN hook can re-mark them dirty after
      * vanilla's {@code setModified(false)} has run.
@@ -318,5 +473,13 @@ public final class PopulatedSaveGuardSupport {
 
     private static long guardSkips() {
         return SKIPS.get();
+    }
+
+    private static long guardShutdownRetries() {
+        return SHUTDOWN_RETRIES.get();
+    }
+
+    private static long guardShutdownForceSaves() {
+        return SHUTDOWN_FORCE_SAVES.get();
     }
 }

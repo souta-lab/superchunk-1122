@@ -152,6 +152,11 @@ public abstract class ChunkProviderServerMixin {
     @Shadow
     public abstract Chunk getLoadedChunk(int x, int z);
 
+    @Shadow
+    private void saveChunkData(Chunk chunkIn) {
+        throw new AssertionError();
+    }
+
     /**
      * pop254 §6 #1 (loadedChunks race): with {@code worldgen.populateParallel}
      * on, populate workers call vanilla {@code Chunk.populate}, whose
@@ -513,12 +518,27 @@ public abstract class ChunkProviderServerMixin {
      * {@code saveChunkData} return, including guard-skipped chunks.
      * Re-mark every chunk the guard skipped during this wave so it
      * stays dirty and the next save wave retries it.
+     *
+     * <p>Shutdown drain (q-superchunk-port-0583): when {@code all} is
+     * {@code true} and the server is stopping, there is no subsequent
+     * save wave; drain the skipped chunks with fresh wave budgets (and
+     * a bounded last-resort force-save fallback) so no dirty chunk is
+     * lost on shutdown.
      */
     @Inject(method = "saveChunks", at = @At("RETURN"))
     private void superchunk$restoreSkippedDirty(boolean all, CallbackInfoReturnable<Boolean> cir) {
-        for (Chunk skipped : dev.superchunk.chunkio.PopulatedSaveGuardSupport
-                .superchunk$drainSkippedChunks()) {
-            skipped.setModified(true);
+        List<Chunk> skipped = dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                .superchunk$drainSkippedChunks();
+        if (skipped.isEmpty()) {
+            return;
+        }
+        for (Chunk chunk : skipped) {
+            chunk.setModified(true);
+        }
+        if (all && dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                .superchunk$isShuttingDown(this.world)) {
+            dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                    .superchunk$drainSkippedOnShutdown(skipped, this::saveChunkData);
         }
     }
 
