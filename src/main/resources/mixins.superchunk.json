@@ -26,6 +26,7 @@
     "server.EntityTrackerSyncMixin",
     "server.WorldServerTickSyncMixin",
     "server.EntityLoadDeferMixin",
+    "server.ChunkActivationDeferMixin",
     "server.K2CaptureDiagMixin",
     "server.EnhancedAutosaveServerMixin",
     "server.EnhancedAutosaveChunkLoaderMixin",

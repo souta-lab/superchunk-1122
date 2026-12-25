@@ -309,13 +309,31 @@ public abstract class ChunkProviderServerMixin {
             boolean populateSubmitted = !reentrantProvide
                     && SuperChunkMod.config().populateParallel()
                     && !chunk.isPopulated();
+            // K2 fix Layer 1, Site C (q-superchunk-port-0512; design
+            // qp-sc0510-1032 section 3.1): provideChunk is re-entered by
+            // populate workers, and an off-thread consumption here would
+            // run Chunk.onLoad (and its loadEntities duplicate-UUID
+            // branch) off the server thread. When off the server thread
+            // (and the defer flag is on), publish the chunk and defer
+            // the whole activation — onLoad then populate, in vanilla
+            // order — to the server thread's next tick head via
+            // PendingChunkActivations; the populate-pool submit/inline
+            // decision is likewise deferred to drain time. The
+            // server-thread path below is unchanged.
+            boolean deferActivation = Thread.currentThread() != this.superchunk$serverThread
+                    && SuperChunkMod.config().deferEntityLoads();
             try {
                 this.loadedChunks.put(TerrainPrefetchPool.key(x, z), chunk);
-                chunk.onLoad();
-                if (populateSubmitted) {
-                    superchunk$submitPopulate(superchunk$populatePool(), chunk, x, z);
+                if (deferActivation) {
+                    dev.superchunk.server.PendingChunkActivations.forWorld(this.world)
+                            .offer(chunk, true, (ChunkProviderServer) (Object) this, this.chunkGenerator, null);
                 } else {
-                    chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+                    chunk.onLoad();
+                    if (populateSubmitted) {
+                        superchunk$submitPopulate(superchunk$populatePool(), chunk, x, z);
+                    } else {
+                        chunk.populate((ChunkProviderServer) (Object) this, this.chunkGenerator);
+                    }
                 }
             } finally {
                 SUPERCHUNK_PROVIDE_STAMPS.remove();

@@ -230,6 +230,17 @@ public final class ChunkSystem {
         BY_PROVIDER.put(provider, this);
     }
 
+    /**
+     * POPULATED adopt for a deferred activation drained by
+     * {@code PendingChunkActivations} (K2 fix Layer 1, Site A): the
+     * drain runs on the server thread after populate actually ran, so
+     * this is the deferred counterpart of the inline dormant branch's
+     * post-populate adopt.
+     */
+    public void adoptPopulatedFromActivation(long key, Chunk chunk) {
+        this.scheduling.adopt(key, ChunkStage.POPULATED, chunk);
+    }
+
     /** Looks up (creating via one spawn-center provideChunk if needed) the ChunkSystem for {@code provider}. */
     public static ChunkSystem getOrCreateForSpawn(ChunkProviderServer provider) {
         return BY_PROVIDER.get(provider);
@@ -285,11 +296,28 @@ public final class ChunkSystem {
             return new Chunk(this.world, x, z);
         }
         // Dormant chunks keep the exact vanilla loadChunk treatment:
-        // register, onLoad, cascade — inline, on this thread.
+        // register, onLoad, cascade — inline, on this thread when this
+        // IS the owner (server) thread. Off-thread, Chunk.onLoad would
+        // run WorldServer.loadEntities (and its duplicate-UUID
+        // removeEntityDangerously branch) concurrently with the server
+        // thread — the K2 race — so the activation is deferred instead:
+        // the chunk is published and adopted ACCESSIBLE now, and
+        // onLoad + populate run on the server thread at the next tick
+        // head via PendingChunkActivations (K2 fix Layer 1, Site A;
+        // q-superchunk-port-0512, design qp-sc0510-1032 section 3.1).
+        // Gated by the same worldgen.deferEntityLoads flag as Layer 2.
         Chunk dormant = ForgeChunkManager.fetchDormantChunk(key, this.world);
         if (dormant != null) {
             this.loadedChunks.put(key, dormant);
             this.registeredChunks.put(key, dormant);
+            if (Thread.currentThread() != this.ownerThread
+                    && SuperChunkMod.config().deferEntityLoads()) {
+                this.scheduling.adopt(key, ChunkStage.ACCESSIBLE, dormant);
+                dev.superchunk.server.PendingChunkActivations.forWorld(this.world)
+                        .offer(dormant, true, this.provider, this.generator, this);
+                submitRing(x, z);
+                return dormant;
+            }
             dormant.onLoad();
             this.scheduling.adopt(key, ChunkStage.ACCESSIBLE, dormant);
             dormant.populate(this.provider, this.generator);
