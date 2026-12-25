@@ -1,5 +1,6 @@
 package dev.superchunk.server;
 
+import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
 import net.minecraft.util.math.ChunkPos;
 import net.minecraft.world.WorldServer;
@@ -122,6 +123,13 @@ public final class PendingChunkActivations {
                     this.droppedUnloaded.incrementAndGet();
                     continue;
                 }
+                // Positive control (q-superchunk-port-0553): a deferred
+                // activation's onLoad is counted here, under its origin
+                // route — Site A entries carry their ChunkSystem, Site C
+                // entries carry null (see offer()).
+                SuperChunkDiag.recordK2OnLoad(
+                        entry.system() != null ? SuperChunkDiag.ONLOAD_DORMANT : SuperChunkDiag.ONLOAD_SITEC,
+                        SuperChunkDiag.onServerThread(world));
                 entry.chunk().onLoad();
                 if (entry.runPopulate() && !entry.chunk().isTerrainPopulated()) {
                     entry.chunk().populate(entry.provider(), entry.generator());

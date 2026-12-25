@@ -1,5 +1,7 @@
 package dev.superchunk;
 
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.WorldServer;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -48,6 +50,29 @@ public final class SuperChunkDiag {
     // chunk-load path. Counters are the evidence; lines are the locator.
     /** WorldServer.loadEntities invoked off the server thread. */
     public static final AtomicLong K2_LOADENT_OFFTHREAD = new AtomicLong();
+    /**
+     * Positive-control counter (q-superchunk-port-0553): every
+     * WorldServer.loadEntities invocation, any thread, including the
+     * Layer 2 drain re-entry. Before this counter existed, "loadEntities
+     * was exercised at all during a leg" could only be inferred
+     * indirectly from dupRemoveTotal &gt; 0; now a leg can show
+     * {@code loadEntTotal > 0} with {@code loadEntOffThread == 0}
+     * directly from the summary line.
+     */
+    public static final AtomicLong K2_LOADENT_TOTAL = new AtomicLong();
+    /** loadEntities invocations that arrived on the server thread. */
+    public static final AtomicLong K2_LOADENT_ONTHREAD = new AtomicLong();
+    // onLoad route counters (q-superchunk-port-0553): Chunk.onLoad is the
+    // only caller of loadEntities, so counting its executions per call
+    // route is the second half of the positive control. Sites:
+    public static final int ONLOAD_REGISTER = 0;
+    public static final int ONLOAD_DORMANT = 1;
+    public static final int ONLOAD_SITEC = 2;
+    public static final int ONLOAD_FALLBACK = 3;
+    private static final String[] ONLOAD_SITE_KEYS =
+            {"onLoadRegister", "onLoadDormant", "onLoadSiteC", "onLoadFallback"};
+    private static final AtomicLongArray K2_ONLOAD_TOTAL = new AtomicLongArray(4);
+    private static final AtomicLongArray K2_ONLOAD_OFFTHREAD = new AtomicLongArray(4);
     /** World.removeEntityDangerously invocations, any thread. */
     public static final AtomicLong K2_DUPREMOVE_TOTAL = new AtomicLong();
     /** removeEntityDangerously invoked off the server thread. */
@@ -80,17 +105,74 @@ public final class SuperChunkDiag {
         }
     }
 
+    /** Server-thread test shared by the K2 probes (null server counts as on-thread). */
+    public static boolean onServerThread(WorldServer world) {
+        MinecraftServer srv = world == null ? null : world.getMinecraftServer();
+        return srv == null || srv.isCallingFromMinecraftThread();
+    }
+
     /**
-     * All four K2 counters as one strict {@code key=value} line
-     * (q-superchunk-port-0521). {@code K2_DUPREMOVE_TOTAL} includes
+     * Positive control (q-superchunk-port-0553): count every
+     * {@code WorldServer.loadEntities} invocation, before any defer or
+     * thread decision. Called from the HEAD inject of
+     * {@code EntityLoadDeferMixin} on every entry, including the Layer 2
+     * drain re-entry (which arrives on the server thread).
+     */
+    public static void recordK2LoadEntitiesCall(boolean onServerThread) {
+        K2_LOADENT_TOTAL.incrementAndGet();
+        if (onServerThread) {
+            K2_LOADENT_ONTHREAD.incrementAndGet();
+        }
+    }
+
+    /**
+     * Positive control (q-superchunk-port-0553): count one
+     * {@code Chunk.onLoad()} execution by call route. Deferred
+     * activations drained by {@code PendingChunkActivations} are counted
+     * at drain time under their origin route (dormant / siteC), so the
+     * four route totals together cover every onLoad execution the
+     * SuperChunk call sites perform.
+     */
+    public static void recordK2OnLoad(int site, boolean onServerThread) {
+        K2_ONLOAD_TOTAL.incrementAndGet(site);
+        if (!onServerThread) {
+            K2_ONLOAD_OFFTHREAD.incrementAndGet(site);
+        }
+    }
+
+    /** Total onLoad executions recorded for one route (test/summary accessor). */
+    public static long onLoadTotal(int site) {
+        return K2_ONLOAD_TOTAL.get(site);
+    }
+
+    /** Off-thread onLoad executions recorded for one route (test/summary accessor). */
+    public static long onLoadOffThread(int site) {
+        return K2_ONLOAD_OFFTHREAD.get(site);
+    }
+
+    /**
+     * All K2 counters as one strict {@code key=value} line
+     * (q-superchunk-port-0521; positive-control counters added by
+     * q-superchunk-port-0553). {@code K2_DUPREMOVE_TOTAL} includes
      * server-thread removals and cannot be reconstructed from the capped
      * per-event lines, so this summary is the only exact source for it.
+     * The {@code loadEntTotal}/{@code onLoad*} keys let a leg prove the
+     * instruments were exercised (totals &gt; 0) while the off-thread
+     * counters stayed at zero.
      */
     public static String k2capSummary() {
-        return "k2capsummary loadEntOffThread=" + K2_LOADENT_OFFTHREAD.get()
-                + " dupRemoveTotal=" + K2_DUPREMOVE_TOTAL.get()
-                + " dupRemoveOffThread=" + K2_DUPREMOVE_OFFTHREAD.get()
-                + " dupRemoveViaLoadEntOffThread=" + K2_DUPREMOVE_VIA_LOADENT_OFFTHREAD.get();
+        StringBuilder line = new StringBuilder()
+                .append("k2capsummary loadEntOffThread=").append(K2_LOADENT_OFFTHREAD.get())
+                .append(" dupRemoveTotal=").append(K2_DUPREMOVE_TOTAL.get())
+                .append(" dupRemoveOffThread=").append(K2_DUPREMOVE_OFFTHREAD.get())
+                .append(" dupRemoveViaLoadEntOffThread=").append(K2_DUPREMOVE_VIA_LOADENT_OFFTHREAD.get())
+                .append(" loadEntTotal=").append(K2_LOADENT_TOTAL.get())
+                .append(" loadEntOnThread=").append(K2_LOADENT_ONTHREAD.get());
+        for (int site = 0; site < ONLOAD_SITE_KEYS.length; site++) {
+            line.append(' ').append(ONLOAD_SITE_KEYS[site]).append('=').append(K2_ONLOAD_TOTAL.get(site))
+                    .append(' ').append(ONLOAD_SITE_KEYS[site]).append("Off=").append(K2_ONLOAD_OFFTHREAD.get(site));
+        }
+        return line.toString();
     }
 
     /** Log {@link #k2capSummary()} (diag-gated); returns the line either way. */
