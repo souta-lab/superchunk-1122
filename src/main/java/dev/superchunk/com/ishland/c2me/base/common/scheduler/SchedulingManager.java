@@ -2,6 +2,7 @@ package dev.superchunk.com.ishland.c2me.base.common.scheduler;
 
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkStage;
 import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem;
+import dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.PopulateOrder;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemHolder;
 import dev.superchunk.com.ishland.flowsched.scheduler.ItemTicket;
 import dev.superchunk.com.ishland.flowsched.scheduler.StatusAdvancingScheduler;
@@ -73,8 +74,14 @@ public final class SchedulingManager {
     private final Set<Long> dependencyOnly = ConcurrentHashMap.newKeySet();
 
     public SchedulingManager(ChunkSystem system, int workerThreads) {
+        // The scheduler's deterministic key order is the populate start
+        // order itself (PopulateOrder: z ascending, then x ascending),
+        // so batch evaluation and equal-priority dispatch walk chunk
+        // positions in the same sequence the populate start gate
+        // enforces (q-superchunk-port-0567).
         this.scheduler = new StatusAdvancingScheduler<>(
-                ChunkStage.values(), system, Math.max(1, workerThreads), "SuperChunk-ChunkSystem");
+                ChunkStage.values(), system, Math.max(1, workerThreads), "SuperChunk-ChunkSystem",
+                PopulateOrder.KEY_ORDER);
     }
 
     /** The owned scheduler (diagnostics and stage-hook access). */

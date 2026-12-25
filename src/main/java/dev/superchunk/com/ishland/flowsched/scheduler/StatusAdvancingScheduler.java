@@ -6,6 +6,7 @@ import dev.superchunk.diag.SchedStats;
 import dev.superchunk.com.ishland.flowsched.structs.SimpleObjectPool;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -48,6 +49,12 @@ import java.util.concurrent.locks.ReentrantLock;
  * steps execute outside the lock. Ticket futures are completed outside
  * the lock so callbacks can freely re-enter the scheduler.
  *
+ * <p>Determinism: dirty-batch evaluation and equal-priority dispatch
+ * follow the key order given at construction (unit A,
+ * q-superchunk-port-0393 / 0567), so for a fixed demand history the
+ * advancement sequence is reproducible; it does not depend on hash
+ * iteration or on the order tickets happened to be placed in.
+ *
  * <p>Diagnostics: when {@link SchedStats#ENABLED} is set, scheduler
  * events feed the {@code SchedStats} counters (q-0279). The mapping is:
  * ENQUEUE = holder offered to the ready queue; TICK = one dirty-batch
@@ -79,10 +86,19 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
 
     private final ItemStatus<K, V, Ctx>[] statuses;
     private final Ctx context;
+    /**
+     * Deterministic total order over keys (unit A of the 447 lineage,
+     * q-superchunk-port-0393, re-landed on main by
+     * q-superchunk-port-0567): dirty batches are evaluated in key order
+     * and equal-priority ready-queue dispatch tie-breaks by key, so
+     * advancement order no longer depends on hash iteration or
+     * insertion history.
+     */
+    private final Comparator<? super K> keyOrder;
     private final ReentrantLock lock = new ReentrantLock();
     private final Condition workAvailable = this.lock.newCondition();
     private final Map<K, ItemHolder<K, V, Ctx>> holders = new java.util.LinkedHashMap<>();
-    private final DynamicPriorityQueue<ItemHolder<K, V, Ctx>> ready = new DynamicPriorityQueue<>();
+    private final DynamicPriorityQueue<ItemHolder<K, V, Ctx>> ready;
     private final Set<ItemHolder<K, V, Ctx>> dirty = new HashSet<>();
     /** Holders waiting for a dependency key that has no holder yet: dep key -> waiters. */
     private final Map<K, Set<ItemHolder<K, V, Ctx>>> waitingOnAbsent = new HashMap<>();
@@ -108,11 +124,25 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
      * @param threadNamePrefix worker thread name prefix
      */
     public StatusAdvancingScheduler(ItemStatus<K, V, Ctx>[] statuses, Ctx context, int workerCount, String threadNamePrefix) {
+        this(statuses, context, workerCount, threadNamePrefix, null);
+    }
+
+    /**
+     * @param keyOrder total order over keys used for deterministic batch
+     *                 evaluation and equal-priority dispatch; null selects
+     *                 the natural ordering of {@link Comparable} keys
+     *                 (non-comparable keys compare equal and keep the
+     *                 previous insertion-order behaviour)
+     */
+    public StatusAdvancingScheduler(ItemStatus<K, V, Ctx>[] statuses, Ctx context, int workerCount, String threadNamePrefix,
+                                    Comparator<? super K> keyOrder) {
         if (statuses == null || statuses.length == 0) {
             throw new IllegalArgumentException("statuses must not be empty");
         }
         this.statuses = statuses;
         this.context = context;
+        this.keyOrder = keyOrder != null ? keyOrder : naturalKeyOrder();
+        this.ready = new DynamicPriorityQueue<>(Comparator.comparing(holder -> holder.getKey(), this.keyOrder));
         if (workerCount > 0) {
             // Worker capacity is owned by the FlowSched ExecutorManager
             // (upstream shape); the loops occupy their workers for the
@@ -124,6 +154,30 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         } else {
             this.executorManager = null;
         }
+    }
+
+    /** Natural ordering for {@link Comparable} keys; anything else compares equal. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static <T> Comparator<T> naturalKeyOrder() {
+        return (a, b) -> {
+            if (a == b) {
+                return 0;
+            }
+            if (a == null) {
+                return -1;
+            }
+            if (b == null) {
+                return 1;
+            }
+            if (a instanceof Comparable comparable) {
+                try {
+                    return comparable.compareTo(b);
+                } catch (ClassCastException ignored) {
+                    return 0;
+                }
+            }
+            return 0;
+        };
     }
 
     /** The manager owning this scheduler's worker threads, or null when the pool is disabled. */
@@ -655,6 +709,12 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         }
         List<ItemHolder<K, V, Ctx>> batch = new ArrayList<>(this.dirty);
         this.dirty.clear();
+        // Deterministic total order (unit A, q-superchunk-port-0393 /
+        // 0567): the dirty set is a HashSet, so without this sort the
+        // evaluation order — and with it which advancement is offered
+        // to the ready queue first — would follow hash iteration.
+        // Sorting by key makes every pass reproducible.
+        batch.sort(Comparator.comparing(holder -> holder.getKey(), this.keyOrder));
         boolean enqueued = false;
         for (ItemHolder<K, V, Ctx> holder : batch) {
             if (SchedStats.ENABLED) {

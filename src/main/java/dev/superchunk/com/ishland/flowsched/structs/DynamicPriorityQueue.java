@@ -1,6 +1,7 @@
 package dev.superchunk.com.ishland.flowsched.structs;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.IdentityHashMap;
 import java.util.function.Predicate;
 
@@ -9,7 +10,11 @@ import java.util.function.Predicate;
  * (upstream {@code com.ishland.flowsched.structs.DynamicPriorityQueue},
  * ported 2026-12-13 as part of the FlowSched scheduler core).
  *
- * <p>Ordering: higher priority first; ties break by insertion sequence
+ * <p>Ordering: higher priority first; ties break by the optional
+ * tie-break comparator supplied at construction (q-superchunk-port-0393,
+ * re-landed on main by q-superchunk-port-0567: the scheduler passes a
+ * holder-key order so equal-priority dispatch is a deterministic total
+ * order, independent of insertion history), then by insertion sequence
  * (FIFO). Each item may be present at most once. {@link #updatePriority}
  * re-reads the priority from the caller and restores the heap invariant,
  * which is what makes the queue "dynamic": a holder whose ticket set
@@ -36,7 +41,17 @@ public final class DynamicPriorityQueue<T> {
 
     private final ArrayList<Node<T>> heap = new ArrayList<>();
     private final IdentityHashMap<T, Node<T>> nodes = new IdentityHashMap<>();
+    /** Equal-priority tie-break; null keeps pure FIFO ties. */
+    private final Comparator<? super T> tieBreaker;
     private long nextSeq;
+
+    public DynamicPriorityQueue() {
+        this(null);
+    }
+
+    public DynamicPriorityQueue(Comparator<? super T> tieBreaker) {
+        this.tieBreaker = tieBreaker;
+    }
 
     public boolean offer(T item, int priority) {
         if (nodes.containsKey(item)) {
@@ -192,9 +207,15 @@ public final class DynamicPriorityQueue<T> {
     }
 
     /** Negative when {@code a} should be served before {@code b}. */
-    private static int compare(Node<?> a, Node<?> b) {
+    private int compare(Node<T> a, Node<T> b) {
         if (a.priority != b.priority) {
             return Integer.compare(b.priority, a.priority);
+        }
+        if (this.tieBreaker != null && a.item != b.item) {
+            int byTieBreak = this.tieBreaker.compare(a.item, b.item);
+            if (byTieBreak != 0) {
+                return byTieBreak;
+            }
         }
         return Long.compare(a.seq, b.seq);
     }
