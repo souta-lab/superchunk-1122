@@ -36,7 +36,10 @@ import java.util.List;
  *       upstream surfaces only through the mixin; on 1.12.2 the gate reads the
  *       heap directly, so no Chunky/task state is involved).</li>
  *   <li>{@code /sc diag} — state summary receiver: gate status plus the loaded
- *       SuperChunk config summary. Per-pool TerrainPrefetchPool counters are
+ *       SuperChunk config summary, the K2 capture summary, and the chunksystem
+ *       state line (q-superchunk-port-0540; the summary lines are also written
+ *       to the SuperChunk-Diag logger so a leg can recover them from the
+ *       server log). Per-pool TerrainPrefetchPool counters are
  *       not reachable from here (pools are per-ChunkProviderServer instances
  *       held in a mixin-side map with no global accessor); that limitation is
  *       reported rather than hidden.</li>
@@ -80,10 +83,16 @@ public final class ScCommand extends CommandBase {
             // q-superchunk-port-0521: K2 capture summary with all four
             // counters; also logged so a leg can grep it from the server log.
             send(sender, dev.superchunk.SuperChunkDiag.logK2Summary());
+            // q-superchunk-port-0540: chunksystem state line (carries the
+            // populate deferral counters deferrals=/deferPending=/
+            // deferRecovered=); also logged so a leg can grep it from the
+            // server log. Before this it existed only as /sc chunksystem
+            // sender feedback and never reached any log file.
+            send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeChunkSystem()));
             send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
                     + "(pools are per-provider, mixin-owned; no global registry).");
         } else if ("chunksystem".equals(sub)) {
-            send(sender, describeChunkSystem());
+            send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeChunkSystem()));
         } else if ("gpu".equals(sub)) {
             runGpu(sender, server, args);
         } else {
