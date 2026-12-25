@@ -57,6 +57,50 @@ public final class SuperChunkDiag {
     private static final AtomicLong K2_LOADENT_LINES = new AtomicLong();
     private static final AtomicLong K2_DUPREMOVE_LINES = new AtomicLong();
     private static final long K2_LINE_CAP = 64L;
+    private static final java.util.concurrent.atomic.AtomicBoolean K2_CONFIG_LOGGED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /**
+     * Probe 3 (design section 4), unconditional form (q-superchunk-port-0521):
+     * emit the {@code k2cap config} context line once per JVM, independent of
+     * any probe hit. Called at world load (from {@code SuperChunkMod}) and
+     * still reachable from the first off-thread loadEntities hit, so a leg
+     * with zero K2 events still records the exact configuration the counters
+     * were measured under. Gated by ENABLED like the other k2cap lines.
+     */
+    public static void logK2Config() {
+        if (!ENABLED) {
+            return;
+        }
+        if (K2_CONFIG_LOGGED.compareAndSet(false, true)) {
+            LOGGER.info("k2cap config chunkSystem={} prefetch={} deferLoads={}",
+                    SuperChunkMod.config().chunkSystemEnabled(),
+                    SuperChunkMod.config().prefetchEnabled(),
+                    SuperChunkMod.config().deferEntityLoads());
+        }
+    }
+
+    /**
+     * All four K2 counters as one strict {@code key=value} line
+     * (q-superchunk-port-0521). {@code K2_DUPREMOVE_TOTAL} includes
+     * server-thread removals and cannot be reconstructed from the capped
+     * per-event lines, so this summary is the only exact source for it.
+     */
+    public static String k2capSummary() {
+        return "k2capsummary loadEntOffThread=" + K2_LOADENT_OFFTHREAD.get()
+                + " dupRemoveTotal=" + K2_DUPREMOVE_TOTAL.get()
+                + " dupRemoveOffThread=" + K2_DUPREMOVE_OFFTHREAD.get()
+                + " dupRemoveViaLoadEntOffThread=" + K2_DUPREMOVE_VIA_LOADENT_OFFTHREAD.get();
+    }
+
+    /** Log {@link #k2capSummary()} (diag-gated); returns the line either way. */
+    public static String logK2Summary() {
+        String line = k2capSummary();
+        if (ENABLED) {
+            LOGGER.info(line);
+        }
+        return line;
+    }
 
     /** Probe 1 (design section 4): off-thread loadEntities, with caller stack. */
     public static void recordK2LoadEntitiesOffThread(int entityCount) {

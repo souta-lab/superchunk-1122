@@ -77,6 +77,9 @@ public final class ScCommand extends CommandBase {
         } else if ("diag".equals(sub)) {
             send(sender, PregenMemoryGate.describeStatus());
             send(sender, describeConfig());
+            // q-superchunk-port-0521: K2 capture summary with all four
+            // counters; also logged so a leg can grep it from the server log.
+            send(sender, dev.superchunk.SuperChunkDiag.logK2Summary());
             send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
                     + "(pools are per-provider, mixin-owned; no global registry).");
         } else if ("chunksystem".equals(sub)) {
