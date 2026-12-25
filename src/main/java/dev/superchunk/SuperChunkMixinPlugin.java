@@ -40,6 +40,17 @@ import java.util.Set;
  *   <li>VintageFix (Chunk.getBlockState overwrite, ChunkProviderServer chunk-map swap) and
  *   StellarCore (Chunk TE-cache / alternate-constructor hooks) were audited and have no
  *   injection-point collision with SuperChunk; no stand-down is applied for them.</li>
+ *   <li>Exception to the bullet above (q-superchunk-port-0526, fixed in
+ *   q-superchunk-port-0530): StellarCore 1.6.11's {@code MixinEntityTracker}
+ *   ({@code B:EntityTrackerImprovements=true}, default ON) does collide with
+ *   SuperChunk's {@code EntityTrackerSyncMixin} — both inject at
+ *   {@code EntityTracker.<init>} {@code @At("RETURN")}, and StellarCore replaces
+ *   {@code entries} with a non-thread-safe {@code ObjectOpenHashSet}, silently
+ *   undoing SuperChunk's concurrent set (the seat of the
+ *   {@code ObjectOpenHashSet$SetIterator} NPE in {@code EntityTracker.tick()}).
+ *   No stand-down: the priority contract is that {@code EntityTrackerSyncMixin}
+ *   runs at {@code @Mixin(priority = 2000)}, strictly after StellarCore's
+ *   default 1000, and re-establishes the concurrent set.</li>
  *   <li>OpenTerrainGenerator (q-superchunk-port-0220, residual R4 of q-0217; PLAN §4.1-5
  *   names it explicitly) replaces the overworld generator and biome pipeline wholesale
  *   with its own {@code IChunkGenerator} / biome layers when an OTG world type is in
