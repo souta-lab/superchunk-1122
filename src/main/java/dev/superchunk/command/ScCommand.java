@@ -143,12 +143,17 @@ public final class ScCommand extends CommandBase {
         }
         int pending = 0;
         int holders = 0;
+        int deferPending = 0;
         for (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem system : systems) {
             pending += system.pendingCount();
             holders += system.holderCount();
+            deferPending += system.deferredPopulateCount();
         }
         return "chunksystem active=true pending=" + pending
                 + " holders=" + holders
+                + " deferPending=" + deferPending
+                + " deferRecovered=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_DEFER_RECOVERED.get()
+                + " deferrals=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_NESTED_DEFERRALS.get()
                 + " demanded=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_DEMANDED.get()
                 + " disk=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_FROM_DISK.get()
                 + " generated=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_GENERATED.get()
