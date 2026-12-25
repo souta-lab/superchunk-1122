@@ -102,6 +102,25 @@ public final class SuperChunkDiag {
         return line;
     }
 
+    /**
+     * Log the {@code /sc} chunksystem state line (diag-gated); returns the
+     * line either way (q-superchunk-port-0540). Before this, the line built
+     * by {@code ScCommand.describeChunkSystem()} — the only source of the
+     * populate deferral counters {@code deferrals=} (STAT_POPULATE_NESTED_
+     * DEFERRALS), {@code deferPending=} and {@code deferRecovered=} — was
+     * returned to the command sender only and never reached the server log,
+     * so the q-0527 re-run 3 leg (sc-legfire-0537) could not recover the
+     * mandatory deferral collation from any log file. Logging it here,
+     * under the same logger as {@code k2capsummary}, makes the collation
+     * grep-recoverable from the server log.
+     */
+    public static String logChunkSystemLine(String line) {
+        if (ENABLED) {
+            LOGGER.info(line);
+        }
+        return line;
+    }
+
     /** Probe 1 (design section 4): off-thread loadEntities, with caller stack. */
     public static void recordK2LoadEntitiesOffThread(int entityCount) {
         K2_LOADENT_OFFTHREAD.incrementAndGet();
