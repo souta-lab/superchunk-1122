@@ -29,6 +29,7 @@ import org.spongepowered.asm.mixin.Mutable;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -469,6 +470,55 @@ public abstract class ChunkProviderServerMixin {
                 throw (Error) populateFailure;
             }
             throw new java.util.concurrent.CompletionException(populateFailure);
+        }
+    }
+
+    /**
+     * PopulatedSaveGuard caller-side exclusion (q-superchunk-port-0433,
+     * PREREG-0432 §2): replaces the {@code IChunkLoader.saveChunk} call
+     * inside vanilla {@code saveChunkData}. Order inside the handler is
+     * the registered one — phase trace first, then the guard decision,
+     * then either the original call or (strict skip) no call at all.
+     * The old form cancelled a non-cancellable HEAD inject into
+     * {@code saveChunk} and crashed the server with
+     * {@code CancellationException} (q-superchunk-port-0431); this form
+     * uses no cancel mechanism. {@code saveChunkData} is the only
+     * caller of {@code saveChunk} in vanilla 1.12.2 (PREREG-0432
+     * §2-2-3 census), so the trace snapshot taken here is the only one
+     * per save attempt, skipped attempts included.
+     * {@code saveChunkExtraData} is untouched, as in the old form.
+     */
+    @Redirect(method = "saveChunkData", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/chunk/storage/IChunkLoader;saveChunk(Lnet/minecraft/world/World;Lnet/minecraft/world/chunk/Chunk;)V"))
+    private void superchunk$guardedSaveChunk(IChunkLoader loader, net.minecraft.world.World world,
+                                             Chunk chunk) throws java.io.IOException,
+            net.minecraft.world.MinecraftException {
+        dev.superchunk.chunkio.PopulatedSaveGuardSupport.superchunk$recordTraceIfEnabled(world, chunk);
+        String skipReason = dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                .superchunk$skipReason(world, chunk);
+        if (skipReason == null) {
+            loader.saveChunk(world, chunk);
+            return;
+        }
+        // Skipped: the original call is simply not made. Vanilla clears
+        // the modified flag in saveChunks right after saveChunkData
+        // returns (PREREG-0432 §2-2-5, point V1), so mark the chunk
+        // modified here and again from the saveChunks RETURN hook below.
+        chunk.setModified(true);
+    }
+
+    /**
+     * Point V1 companion: {@code saveChunks} calls
+     * {@code chunk.setModified(false)} immediately after every
+     * {@code saveChunkData} return, including guard-skipped chunks.
+     * Re-mark every chunk the guard skipped during this wave so it
+     * stays dirty and the next save wave retries it.
+     */
+    @Inject(method = "saveChunks", at = @At("RETURN"))
+    private void superchunk$restoreSkippedDirty(boolean all, CallbackInfoReturnable<Boolean> cir) {
+        for (Chunk skipped : dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                .superchunk$drainSkippedChunks()) {
+            skipped.setModified(true);
         }
     }
 
