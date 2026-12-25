@@ -42,6 +42,81 @@ public final class SuperChunkDiag {
     /** K=1 bypasses taken at accumulation-window expiry. */
     public static final AtomicLong K1_BYPASS_WINDOW = new AtomicLong();
 
+    // ---- K2 capture instrumentation (q-superchunk-port-0513, design
+    // qp-sc0510-1032 section 4). Always-on counters; per-event lines only
+    // under ENABLED and rate-capped, because loadEntities sits on the
+    // chunk-load path. Counters are the evidence; lines are the locator.
+    /** WorldServer.loadEntities invoked off the server thread. */
+    public static final AtomicLong K2_LOADENT_OFFTHREAD = new AtomicLong();
+    /** World.removeEntityDangerously invocations, any thread. */
+    public static final AtomicLong K2_DUPREMOVE_TOTAL = new AtomicLong();
+    /** removeEntityDangerously invoked off the server thread. */
+    public static final AtomicLong K2_DUPREMOVE_OFFTHREAD = new AtomicLong();
+    /** removeEntityDangerously off-thread with loadEntities/canAddEntity on the stack. */
+    public static final AtomicLong K2_DUPREMOVE_VIA_LOADENT_OFFTHREAD = new AtomicLong();
+    private static final AtomicLong K2_LOADENT_LINES = new AtomicLong();
+    private static final AtomicLong K2_DUPREMOVE_LINES = new AtomicLong();
+    private static final long K2_LINE_CAP = 64L;
+
+    /** Probe 1 (design section 4): off-thread loadEntities, with caller stack. */
+    public static void recordK2LoadEntitiesOffThread(int entityCount) {
+        K2_LOADENT_OFFTHREAD.incrementAndGet();
+        if (ENABLED && K2_LOADENT_LINES.incrementAndGet() <= K2_LINE_CAP) {
+            LOGGER.info("k2cap loadEntities thread={} server=false n={} stack={}",
+                    Thread.currentThread().getName(), entityCount, k2Stack(12));
+        }
+    }
+
+    /** Probe 2 (design section 4): removeEntityDangerously, stack-classified. */
+    public static void recordK2RemoveEntityDangerously(boolean offThread, java.util.UUID uuid) {
+        K2_DUPREMOVE_TOTAL.incrementAndGet();
+        if (!offThread) {
+            return;
+        }
+        K2_DUPREMOVE_OFFTHREAD.incrementAndGet();
+        boolean viaLoadEntities = false;
+        boolean viaOnLoad = false;
+        for (StackTraceElement frame : Thread.currentThread().getStackTrace()) {
+            String cls = frame.getClassName();
+            String method = frame.getMethodName();
+            if (cls.endsWith("WorldServer") && (method.equals("loadEntities") || method.equals("canAddEntity"))) {
+                viaLoadEntities = true;
+            }
+            if (cls.endsWith("world.chunk.Chunk") || cls.endsWith(".Chunk")) {
+                if (method.equals("onLoad")) {
+                    viaOnLoad = true;
+                }
+            }
+        }
+        if (viaLoadEntities) {
+            K2_DUPREMOVE_VIA_LOADENT_OFFTHREAD.incrementAndGet();
+        }
+        if (ENABLED && K2_DUPREMOVE_LINES.incrementAndGet() <= K2_LINE_CAP) {
+            LOGGER.info("k2cap dupRemove thread={} uuid={} viaLoadEntities={} viaOnLoad={} stack={}",
+                    Thread.currentThread().getName(), uuid, viaLoadEntities, viaOnLoad, k2Stack(16));
+        }
+    }
+
+    private static String k2Stack(int maxFrames) {
+        StackTraceElement[] trace = Thread.currentThread().getStackTrace();
+        StringBuilder out = new StringBuilder();
+        int emitted = 0;
+        for (StackTraceElement frame : trace) {
+            String cls = frame.getClassName();
+            if (cls.startsWith("java.lang.Thread") || cls.startsWith("dev.superchunk.SuperChunkDiag")) {
+                continue;
+            }
+            if (emitted > 0) {
+                out.append(" <- ");
+            }
+            out.append(cls).append('#').append(frame.getMethodName());
+            if (++emitted >= maxFrames) {
+                break;
+            }
+        }
+        return out.toString();
+    }
+
     // Ring / provide aggregates (unbounded call rate -> counters, not lines).
     private static final AtomicLong RING_CALLS = new AtomicLong();
     private static final AtomicLong RING_TOTAL = new AtomicLong();

@@ -378,7 +378,13 @@ public final class ChunkSystem {
         Chunk chunk = this.provider.getLoadedChunk(x, z);
         if (chunk == null) {
             STAT_FALLBACKS.incrementAndGet();
-            chunk = vanillaInlineProvide(x, z);
+            // q-superchunk-port-0513 (K2 fix step 2, Site B unification):
+            // route through inlineFallback so this last unguarded caller
+            // inherits its owner-thread check; an off-thread caller gets
+            // the StatusAbortException self-healing path instead of an
+            // off-thread loadChunk + Chunk.onLoad (design qp-sc0510-1032
+            // section 3.2).
+            chunk = inlineFallback(x, z);
         }
         // No submitPopulateAround here: register() fired it when this
         // chunk (and each neighbour) became ACCESSIBLE.
