@@ -75,7 +75,15 @@ public final class PopulateOrder {
     /**
      * The members of the cascade source set S(x,z) that strictly
      * precede (x,z) in the fixed order, as packed keys, in order:
-     * (x&minus;1,z&minus;1), (x,z&minus;1), (x&minus;1,z). A populate of
+     * (x&minus;1,z&minus;1), (x,z&minus;1), (x+1,z&minus;1),
+     * (x&minus;1,z). The north-east entry (x+1,z&minus;1) is not a
+     * cascade source of (x,z) itself; it orders the north writer
+     * (x,z&minus;1) against the west writer (x&minus;1,z) — both write
+     * into (x,z), and (x,z&minus;1) is exactly the north-east
+     * predecessor of (x&minus;1,z) — so with this entry every pair of
+     * populates whose 2x2 write sets intersect is order-constrained
+     * (q-superchunk-port-0603, seat-2 audit qp-sc0602-0639 route 4).
+     * A populate of
      * (x,z) may only begin after every one of these that carries
      * outstanding POPULATED demand has begun its own body.
      */
@@ -83,6 +91,7 @@ public final class PopulateOrder {
         return new long[]{
                 pack(x - 1, z - 1),
                 pack(x, z - 1),
+                pack(x + 1, z - 1),
                 pack(x - 1, z),
         };
     }

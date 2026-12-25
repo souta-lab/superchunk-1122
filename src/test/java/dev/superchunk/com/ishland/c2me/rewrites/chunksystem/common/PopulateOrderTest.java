@@ -87,16 +87,91 @@ class PopulateOrderTest {
     void predecessorsAreTheEarlierMembersOfTheCascadeSourceSet() {
         // S(5,7) = {(5,7), (4,7), (5,6), (4,6)}; in (z,x) order the
         // predecessors of (5,7) are (4,6), (5,6), (4,7) — in that order.
+        // q-superchunk-port-0603 adds the north-east (6,6): it is not a
+        // cascade source of (5,7), it orders (5,7)'s north writer
+        // against its west writer through predecessors(4,7).
         long[] preds = PopulateOrder.predecessors(5, 7);
-        assertEquals(3, preds.length);
+        assertEquals(4, preds.length);
         assertEquals(PopulateOrder.pack(4, 6), preds[0]);
         assertEquals(PopulateOrder.pack(5, 6), preds[1]);
-        assertEquals(PopulateOrder.pack(4, 7), preds[2]);
+        assertEquals(PopulateOrder.pack(6, 6), preds[2]);
+        assertEquals(PopulateOrder.pack(4, 7), preds[3]);
         // Negative coordinates follow the same rule.
         long[] neg = PopulateOrder.predecessors(-3, -2);
+        assertEquals(4, neg.length);
         assertEquals(PopulateOrder.pack(-4, -3), neg[0]);
         assertEquals(PopulateOrder.pack(-3, -3), neg[1]);
-        assertEquals(PopulateOrder.pack(-4, -2), neg[2]);
+        assertEquals(PopulateOrder.pack(-2, -3), neg[2]);
+        assertEquals(PopulateOrder.pack(-4, -2), neg[3]);
+    }
+
+    @Test
+    void northWriterIsOrderedBeforeWestWriter() {
+        // The seat-2 route-4 pair (qp-sc0602-0639): the north chunk
+        // (cx, cz-1) and the west chunk (cx-1, cz) both write into
+        // (cx, cz). North precedes west in the fixed order, and the
+        // constraint must exist: north is the north-east predecessor
+        // of west.
+        long north = PopulateOrder.pack(5, 6);
+        boolean found = false;
+        for (long pred : PopulateOrder.predecessors(4, 7)) {
+            if (pred == north) {
+                found = true;
+            }
+        }
+        assertTrue(found, "north writer (5,6) must be a predecessor of west writer (4,7)");
+    }
+
+    @Test
+    void everyIntersectingWritePairIsOrderConstrained() {
+        // Write set of (x,z) is {(x,z), (x+1,z), (x,z+1), (x+1,z+1)}.
+        // For every pair u < v (fixed order) whose write sets
+        // intersect, u must appear in predecessors(v): no populate
+        // pair that can write the same chunk is left to a lock race.
+        for (int ux = -6; ux <= 6; ux++) {
+            for (int uz = -6; uz <= 6; uz++) {
+                for (int vx = -6; vx <= 6; vx++) {
+                    for (int vz = -6; vz <= 6; vz++) {
+                        if (PopulateOrder.compare(ux, uz, vx, vz) >= 0) {
+                            continue;
+                        }
+                        // The 2x2 write blocks [x,x+1]x[z,z+1] overlap
+                        // exactly when both deltas are <= 1 (diagonals
+                        // included: they share the corner chunk).
+                        boolean intersect = Math.abs(ux - vx) <= 1 && Math.abs(uz - vz) <= 1;
+                        if (!intersect) {
+                            continue;
+                        }
+                        long u = PopulateOrder.pack(ux, uz);
+                        boolean found = false;
+                        for (long pred : PopulateOrder.predecessors(vx, vz)) {
+                            if (pred == u) {
+                                found = true;
+                            }
+                        }
+                        assertTrue(found, "(" + ux + "," + uz + ") must precede (" + vx + "," + vz + ")");
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void wavefrontLevelStrictlyDecreasesOverPredecessors() {
+        // L(x,z) = x + 2z strictly decreases over every predecessor,
+        // so the gate graph is acyclic and one wavefront (constant L)
+        // never blocks itself: wavefront parallelism is preserved.
+        for (int x = -12; x <= 12; x++) {
+            for (int z = -12; z <= 12; z++) {
+                int level = x + 2 * z;
+                for (long pred : PopulateOrder.predecessors(x, z)) {
+                    int px = PopulateOrder.unpackX(pred);
+                    int pz = PopulateOrder.unpackZ(pred);
+                    assertTrue(px + 2 * pz < level,
+                            "predecessor level must be strictly smaller");
+                }
+            }
+        }
     }
 
     @Test
@@ -142,7 +217,7 @@ class PopulateOrderTest {
                             + (x + d[0]) + "," + (z + d[1]) + ")");
                 }
                 // And it must not gate any other neighbour's populate.
-                int[][] notWritten = {{-1, 0}, {0, -1}, {-1, -1}, {2, 0}, {0, 2}, {-1, 1}, {1, -1}};
+                int[][] notWritten = {{-1, 0}, {0, -1}, {-1, -1}, {2, 0}, {0, 2}, {1, -1}};
                 for (int[] d : notWritten) {
                     for (long pred : PopulateOrder.predecessors(x + d[0], z + d[1])) {
                         assertTrue(pred != self, "(" + x + "," + z + ") must not gate ("

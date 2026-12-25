@@ -55,6 +55,22 @@ public interface ItemStatus<K, V, Ctx> {
     CompletableFuture<Void> upgradeToThis(Ctx context, ItemHolder<K, V, Ctx> holder);
 
     /**
+     * Dispatch-time gate (q-superchunk-port-0603): consulted by
+     * {@link StatusAdvancingScheduler} every time a holder that wants
+     * to advance to this status is considered for dispatch. Returning
+     * false leaves the holder queued (it is re-evaluated on the next
+     * poll); it never fails or downgrades the holder. Unlike
+     * {@link #getDependencies} this gate may consult live context
+     * state that is not a holder-to-status relation (e.g. the
+     * populate start order, whose predecessors may legitimately have
+     * no holder at all). Must be cheap and non-blocking: it runs
+     * under the scheduler's state lock.
+     */
+    default boolean isDispatchReady(Ctx context, ItemHolder<K, V, Ctx> holder) {
+        return true;
+    }
+
+    /**
      * Called when the holder is downgraded past this status back to the
      * first status. Must be cheap, non-blocking and must not throw; the
      * default does nothing. The scheduler clears the holder's item after

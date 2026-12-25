@@ -282,9 +282,14 @@ public final class PopulatedSaveGuardSupport {
         // q-superchunk-port-0400 (unit D'): the original 2x2 cascade
         // sources west / north / north-west, widened to all eight
         // neighbours by the unit F PREREG secondary rule.
+        // PopulateOrder sequence (z ascending, then x ascending) so the
+        // guard's await/submit walk visits sources in the same fixed
+        // order the populates themselves are dispatched in
+        // (q-superchunk-port-0603; previously {0,0} went first, ahead of
+        // its own predecessors).
         int[][] sources = strict
-                ? new int[][]{{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1},
-                        {-1, -1}, {1, -1}, {-1, 1}, {1, 1}}
+                ? new int[][]{{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {0, 0},
+                        {1, 0}, {-1, 1}, {0, 1}, {1, 1}}
                 : new int[][]{{0, 0}};
         ChunkProviderServer provider = ((WorldServer) world).getChunkProvider();
         ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);
