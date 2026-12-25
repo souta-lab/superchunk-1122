@@ -60,6 +60,12 @@ class PopulatedSaveGuardContractTest {
                 "strict skips must be logged under the PopulatedSaveGuard(strict) marker");
         assertTrue(pool.contains("save-wave budget already spent"),
                 "the shared save-wave budget exhaustion path must be present (q-0360)");
+        assertTrue(pool.contains("superchunk$drainSkippedOnShutdown"),
+                "PopulatedSaveGuardSupport must expose the shutdown drain loop (q-0583)");
+        assertTrue(pool.contains("superchunk$isShuttingDown"),
+                "PopulatedSaveGuardSupport must expose shutdown lifecycle detection (q-0583)");
+        assertTrue(pool.contains("superchunk$markServerStopping"),
+                "PopulatedSaveGuardSupport must expose server stopping lifecycle hook (q-0583)");
         assertFalse(pool.contains("CallbackInfo"),
                 "the decision class must not use any cancellable-inject machinery (q-0431)");
     }
@@ -88,8 +94,17 @@ class PopulatedSaveGuardContractTest {
                 "the skip must be a @Redirect (no call made), never a cancel");
         assertTrue(pool.contains("superchunk$restoreSkippedDirty"),
                 "ChunkProviderServerMixin must re-mark skipped chunks dirty at saveChunks RETURN (V1)");
+        assertTrue(pool.contains("superchunk$drainSkippedOnShutdown"),
+                "ChunkProviderServerMixin must drain skipped chunks on shutdown save (q-0583)");
         assertTrue(pool.contains("dev/superchunk/chunkio/PopulatedSaveGuardSupport"),
                 "the hooks must delegate the decision to PopulatedSaveGuardSupport");
+    }
+
+    @Test
+    void superChunkModWiresServerStoppingLifecycle() throws IOException {
+        String pool = classPool("dev.superchunk.SuperChunkMod");
+        assertTrue(pool.contains("superchunk$markServerStopping"),
+                "SuperChunkMod must signal PopulatedSaveGuardSupport on server start/stop (q-0583)");
     }
 
     @Test
