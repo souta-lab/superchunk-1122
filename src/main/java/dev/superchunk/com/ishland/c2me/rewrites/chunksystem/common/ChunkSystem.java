@@ -121,8 +121,11 @@ public final class ChunkSystem {
     // the holder of that region can be waiting for the very structure
     // monitor this thread holds, which is the AB-BA deadlock captured in
     // qp-sc0524-0459 (jstack-0519.txt). Nested populates therefore take
-    // the region with tryLock only and abort (holder downgrade, retried
-    // on the next populate trigger) when it is busy.
+    // the region with tryLock only and abort (holder downgrade) when it
+    // is busy. The abort alone leaves no re-trigger in the steady state
+    // (audit q-superchunk-port-0529), so the defer site also records the
+    // key in populateDeferred and the tick-end scan re-demands it
+    // (q-superchunk-port-0531).
     private static final ThreadLocal<Boolean> POPULATE_EXECUTING = new ThreadLocal<>();
     public static final AtomicLong STAT_POPULATE_NESTED_DEFERRALS = new AtomicLong();
 
@@ -169,6 +172,8 @@ public final class ChunkSystem {
     private final ConcurrentHashMap<Long, Long> populateTicketNanos = new ConcurrentHashMap<>();
     /** Suppressed cascades later fired by a genuine provideChunk demand for the same position. */
     public static final AtomicLong STAT_DEP_PROMOTED = new AtomicLong();
+    /** Deferred populates re-demanded by the tick-end scan (q-superchunk-port-0531). */
+    public static final AtomicLong STAT_POPULATE_DEFER_RECOVERED = new AtomicLong();
 
 
     private final ChunkProviderServer provider;
@@ -211,6 +216,25 @@ public final class ChunkSystem {
      * genuine demand (q-superchunk-port-0331).
      */
     private final Set<Long> cascadeSuppressed = ConcurrentHashMap.newKeySet();
+    /**
+     * Chunks whose POPULATED stage deferred (q-superchunk-port-0525's
+     * nested-populate tryLock abort) and whose holder was therefore
+     * downgraded away, leaving no ticket, no holder and no re-trigger
+     * in the steady state (audit q-superchunk-port-0529: the "next
+     * populate trigger" the defer comment relied on only exists while
+     * neighbours are still registering). The tick-end scan
+     * ({@link #redemandDeferredPopulates}) re-places their demand.
+     *
+     * <p>Unlike {@link #cascadeSuppressed} this set needs no
+     * player-presence gate: an entry exists only for a chunk whose
+     * populate was already genuinely demanded and actually started
+     * executing, so re-demanding it creates no new demand and cannot
+     * widen the frontier — it completes demand that was already
+     * placed. Entries are dropped when the chunk unloads, when a
+     * populate ticket is outstanding again, or when the re-demand
+     * lands.
+     */
+    private final Set<Long> populateDeferred = ConcurrentHashMap.newKeySet();
     /**
      * Positions whose BASE stage came from disk, with the data the
      * ACCESSIBLE stage still owes them: for Anvil loads the root NBT
@@ -578,10 +602,74 @@ public final class ChunkSystem {
                     this.registeredChunks.remove(key);
                     this.fromDisk.remove(key);
                     this.cascadeSuppressed.remove(key);
+                    this.populateDeferred.remove(key);
                 },
                 BASE_CACHE_LIMIT,
                 holder -> holder.getStatus() == ChunkStage.BASE);
+        redemandDeferredPopulates();
         promoteSuppressedNearPlayers();
+    }
+
+    /**
+     * Re-demand guarantee for deferred populates (q-superchunk-port-0531,
+     * defect confirmed by audit q-superchunk-port-0529). A nested
+     * populate that found its region busy deferred with a
+     * {@link StatusAbortException}; the scheduler's downgrade then
+     * completed its tickets exceptionally and removed its holder, and
+     * no path re-triggered it in the steady state: the loaded-hit in
+     * {@link #provideChunk} places no scheduler work, the chunk is in
+     * no suppressed set, and the only cascade trigger is a neighbour's
+     * fresh registration. The chunk stayed loaded and unpopulated, and
+     * neighbours whose POPULATED gate depends on it at ACCESSIBLE
+     * stayed queued behind the absent holder.
+     *
+     * <p>Once per tick this scan walks the bounded deferred set (see
+     * {@link #populateDeferred}) and re-places demand through
+     * {@link #submitPopulateAround}, which already handles every state
+     * the downgrade can leave behind: a missing holder is re-adopted
+     * at ACCESSIBLE (which is also what un-stalls the neighbours'
+     * gates — dependency satisfaction is re-evaluated by key against
+     * the live holder map), and a fresh POPULATED ticket plus its gate
+     * dependency tickets are placed. An entry leaves the set as soon
+     * as a populate ticket is outstanding again; if the region is
+     * still busy the stage defers again and re-records the key, so the
+     * retry cadence is one attempt per tick per deferred chunk, never
+     * a spin inside a tick.
+     */
+    private void redemandDeferredPopulates() {
+        if (this.populateDeferred.isEmpty()) {
+            return;
+        }
+        for (Long boxedKey : this.populateDeferred) {
+            long key = boxedKey;
+            Chunk chunk = this.loadedChunks.get(key);
+            if (chunk == null) {
+                // Unloaded since the defer: the next load re-registers
+                // it and fires the normal cascade.
+                this.populateDeferred.remove(key);
+                continue;
+            }
+            ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+            if (holder != null
+                    && (holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal()
+                    || holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal())) {
+                this.populateDeferred.remove(key);
+                continue; // populated, or a populate ticket is already outstanding again
+            }
+            int x = (int) key;
+            int z = (int) (key >> 32);
+            submitPopulateAround(x, z);
+            ItemHolder<Long, Chunk, ChunkSystem> after = this.scheduling.holder(key);
+            if (after != null && after.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal()) {
+                this.populateDeferred.remove(key);
+                STAT_POPULATE_DEFER_RECOVERED.incrementAndGet();
+            }
+        }
+    }
+
+    /** Deferred populates still awaiting re-demand (diagnostics). */
+    public int deferredPopulateCount() {
+        return this.populateDeferred.size();
     }
 
     /**
@@ -952,6 +1040,13 @@ public final class ChunkSystem {
                 stripes = this.populateRegionLock.tryLockRegion(x, z);
                 if (stripes == null) {
                     STAT_POPULATE_NESTED_DEFERRALS.incrementAndGet();
+                    // The StatusAbortException downgrades the holder
+                    // away (tickets completed exceptionally, holder
+                    // removed), and in the steady state nothing ever
+                    // re-triggers this chunk's populate (audit
+                    // q-superchunk-port-0529). Record the defer so the
+                    // tick-end scan re-demands it (q-superchunk-port-0531).
+                    this.populateDeferred.add(key);
                     return CompletableFuture.failedFuture(new StatusAbortException(
                             "nested populate of (" + x + ", " + z + ") deferred: region busy"));
                 }

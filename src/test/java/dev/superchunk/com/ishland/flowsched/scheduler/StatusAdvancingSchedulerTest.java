@@ -116,6 +116,38 @@ class StatusAdvancingSchedulerTest {
     }
 
     @Test
+    void gateRecoversWhenDependencyHolderVanishesAndIsReadopted() {
+        // q-superchunk-port-0531, audit q-0529 section 4: a holder queued
+        // behind a dependency whose holder was downgraded away (the
+        // populate-defer shape) must advance again once the dependency
+        // key reappears via adopt — dependency satisfaction is keyed,
+        // not holder-identity based.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        ItemTicket<String, String, Ctx> ticketA = sched.addTicket("a", St.S1, 10);
+        pump(sched, ticketA);
+        assertEquals(St.S1, sched.getHolder("a").getStatus());
+
+        // The dependency holder is downgraded away entirely.
+        sched.downgradeToInitial("a");
+        assertNull(sched.getHolder("a"));
+
+        ItemTicket<String, String, Ctx> ticketB = sched.addTicket("b", St.S3, 10);
+        pump(sched, ticketB);
+        // b stalls at S2: its S3 gate needs a@S1 and no holder exists.
+        assertFalse(ticketB.future().isDone());
+        assertEquals(St.S2, sched.getHolder("b").getStatus());
+
+        // The deferred chunk is re-adopted at the required status (the
+        // submitPopulateAround re-demand path in ChunkSystem).
+        sched.adopt("a", St.S1, "item-a");
+        pump(sched, ticketB);
+        assertTrue(ticketB.future().isDone() && !ticketB.future().isCompletedExceptionally());
+        assertEquals(St.S3, sched.getHolder("b").getStatus());
+        sched.shutdown();
+    }
+
+    @Test
     void failureFailsTicketAndNewTicketRetries() {
         Ctx ctx = new Ctx();
         ctx.failS1Once.set(true);
