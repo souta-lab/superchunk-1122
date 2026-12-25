@@ -1522,6 +1522,64 @@ public final class ChunkSystem {
     // diagnostics
     // ------------------------------------------------------------------
 
+    /**
+     * Save-side populated guard (q-superchunk-port-0357, census301 issue 1):
+     * demands POPULATED for (x, z) and helps the scheduler from the calling
+     * thread until the chunk reports terrain-populated or the deadline
+     * passes. Returns true iff the chunk is populated on return. Bounded so
+     * a stuck populate degrades to the pre-guard behaviour (save as-is)
+     * instead of hanging the save path or losing the chunk.
+     */
+    public boolean awaitPopulated(int x, int z, long timeoutMs) {
+        long key = ChunkPos.asLong(x, z);
+        Chunk chunk = this.loadedChunks.get(key);
+        if (chunk == null || chunk.isTerrainPopulated()) {
+            return true;
+        }
+        submitPopulateAround(x, z);
+        long deadline = System.nanoTime() + Math.max(0L, timeoutMs) * 1_000_000L;
+        while (true) {
+            chunk = this.loadedChunks.get(key);
+            if (chunk == null || chunk.isTerrainPopulated()) {
+                return chunk == null || chunk.isTerrainPopulated();
+            }
+            ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+            if (holder != null && holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal()) {
+                return chunk.isTerrainPopulated();
+            }
+            if (System.nanoTime() >= deadline) {
+                return chunk.isTerrainPopulated();
+            }
+            if (!helpOneTask()) {
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return chunk.isTerrainPopulated();
+                }
+            }
+        }
+    }
+
+    /**
+     * Neighbourhood populated query for the strict save guard
+     * (q-superchunk-port-0397, census301 Phase 1A unit D): true iff no
+     * POPULATED cascade from (x, z) can still write into its 2x2 target
+     * area. A chunk that is not loaded cannot run its cascade, so it
+     * counts as populated here; a loaded chunk counts once it reports
+     * terrain-populated or its holder has reached the POPULATED stage.
+     */
+    public boolean isPopulated(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        Chunk chunk = this.loadedChunks.get(key);
+        if (chunk == null || chunk.isTerrainPopulated()) {
+            return true;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        return holder != null
+                && holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal();
+    }
+
     public int pendingCount() {
         return this.scheduling.pendingCount();
     }

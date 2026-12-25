@@ -21,6 +21,7 @@
     "chunkio.AnvilChunkLoaderMixin",
     "chunkio.AnvilChunkLoaderReadMixin",
     "chunkio.AnvilChunkLoaderWriteMixin",
+    "chunkio.PopulatedSaveGuardMixin",
     "server.ChunkProviderServerMixin",
     "server.MinecraftServerSpawnMixin",
     "server.EntityTrackerSyncMixin",

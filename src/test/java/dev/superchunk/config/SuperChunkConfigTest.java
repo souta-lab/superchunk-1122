@@ -53,6 +53,19 @@ class SuperChunkConfigTest {
         assertEquals(1, cfg.gpuConfig().batchLimit());
     }
 
+    // q-superchunk-port-0568: chunkio.saveGuardStrict (save guard strict
+    // form, ported from the feat/sc-phase1a447-1220 lineage) defaults off
+    // and parses as a plain boolean override.
+    @Test
+    void saveGuardStrictDefaultsOffAndParses() {
+        assertFalse(SuperChunkConfig.defaults().saveGuardStrict());
+        assertFalse(SuperChunkConfig.fromProperties(new Properties()).saveGuardStrict());
+
+        Properties props = new Properties();
+        props.setProperty("chunkio.saveGuardStrict", "true");
+        assertTrue(SuperChunkConfig.fromProperties(props).saveGuardStrict());
+    }
+
     // q-superchunk-port-0106: pre-version files cannot distinguish the old
     // auto-generated default radius=1 from an explicit choice, so they are
     // migrated 1 -> 2 exactly once and stamped (config.version=3 since
@@ -300,7 +313,7 @@ class SuperChunkConfigTest {
                 false,
                 true, 256, 1024, 250, true, 8.0,
                 true, 8, true, true, false, 48,
-                true, 64, true, true, true, true, true);
+                true, 64, true, true, true, true, true, false);
         SuperChunkConfig.writeDefaultFile(pinFile, pinCfg);
         String written = Files.readString(pinFile);
         assertTrue(written.contains("worldgen.threads=64\n"), written);
