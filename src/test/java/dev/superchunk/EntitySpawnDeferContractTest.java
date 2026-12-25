@@ -64,6 +64,14 @@ class EntitySpawnDeferContractTest {
         // the fix (the 0468 misread this design guards against).
         assertTrue(src.contains("must not be read as one"));
         assertTrue(src.contains("ObjectOpenHashSet"));
+        // CleanMix 0.10.0 does not reliably merge non-static @Unique field
+        // initializers into EntityTracker.<init> (q-superchunk-port-0497);
+        // sync fields must be explicitly initialized in <init> and lazily
+        // guarded, never field-initializer-only.
+        assertFalse(src.contains("ReentrantLock superchunk$trackLock ="));
+        assertFalse(src.contains("AtomicLong superchunk$offThreadTrackCount ="));
+        assertFalse(src.contains("ThreadLocal.withInitial"));
+        assertTrue(src.contains("superchunk$ensureSyncFields()"));
     }
 
     @Test

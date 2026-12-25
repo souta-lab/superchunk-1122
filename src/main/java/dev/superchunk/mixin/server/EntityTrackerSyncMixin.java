@@ -66,17 +66,37 @@ public abstract class EntityTrackerSyncMixin {
     private static final Logger SUPERCHUNK$LOGGER = LogManager.getLogger("SuperChunk");
 
     @Unique
-    private final ReentrantLock superchunk$trackLock = new ReentrantLock();
+    private volatile ReentrantLock superchunk$trackLock;
 
     @Unique
-    private final AtomicLong superchunk$offThreadTrackCount = new AtomicLong();
+    private volatile AtomicLong superchunk$offThreadTrackCount;
 
     @Unique
-    private final ThreadLocal<Boolean> superchunk$trackLockHeld =
-            ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private volatile ThreadLocal<Boolean> superchunk$trackLockHeld;
+
+    @Unique
+    private void superchunk$ensureSyncFields() {
+        if (this.superchunk$trackLock != null
+                && this.superchunk$offThreadTrackCount != null
+                && this.superchunk$trackLockHeld != null) {
+            return;
+        }
+        synchronized (this) {
+            if (this.superchunk$trackLock == null) {
+                this.superchunk$trackLock = new ReentrantLock();
+            }
+            if (this.superchunk$offThreadTrackCount == null) {
+                this.superchunk$offThreadTrackCount = new AtomicLong();
+            }
+            if (this.superchunk$trackLockHeld == null) {
+                this.superchunk$trackLockHeld = new ThreadLocal<Boolean>();
+            }
+        }
+    }
 
     @Inject(method = "<init>(Lnet/minecraft/world/WorldServer;)V", at = @At("RETURN"))
     private void superchunk$concurrentEntries(WorldServer worldIn, CallbackInfo ci) {
+        this.superchunk$ensureSyncFields();
         Set<EntityTrackerEntry> concurrent = ConcurrentHashMap.newKeySet();
         if (this.entries != null) {
             concurrent.addAll(this.entries);
@@ -95,17 +115,22 @@ public abstract class EntityTrackerSyncMixin {
 
     @Inject(method = "tick", at = @At("HEAD"))
     private void superchunk$lockTickScan(CallbackInfo ci) {
+        this.superchunk$ensureSyncFields();
         this.superchunk$trackLock.lock();
     }
 
     @Inject(method = "tick", at = @At("RETURN"))
     private void superchunk$unlockTickScan(CallbackInfo ci) {
-        this.superchunk$trackLock.unlock();
+        ReentrantLock lock = this.superchunk$trackLock;
+        if (lock != null && lock.isHeldByCurrentThread()) {
+            lock.unlock();
+        }
     }
 
     @Inject(method = "track(Lnet/minecraft/entity/Entity;)V", at = @At("HEAD"))
     private void superchunk$guardOffThreadTrack(Entity entity, CallbackInfo ci) {
         if (!this.superchunk$isServerThread(entity)) {
+            this.superchunk$ensureSyncFields();
             long n = this.superchunk$offThreadTrackCount.incrementAndGet();
             if (n == 1L || n % 100L == 0L) {
                 SUPERCHUNK$LOGGER.warn(
@@ -120,9 +145,13 @@ public abstract class EntityTrackerSyncMixin {
 
     @Inject(method = "track(Lnet/minecraft/entity/Entity;)V", at = @At("RETURN"))
     private void superchunk$releaseOffThreadTrack(Entity entity, CallbackInfo ci) {
-        if (Boolean.TRUE.equals(this.superchunk$trackLockHeld.get())) {
-            this.superchunk$trackLockHeld.set(Boolean.FALSE);
-            this.superchunk$trackLock.unlock();
+        ThreadLocal<Boolean> held = this.superchunk$trackLockHeld;
+        if (held != null && Boolean.TRUE.equals(held.get())) {
+            held.set(Boolean.FALSE);
+            ReentrantLock lock = this.superchunk$trackLock;
+            if (lock != null && lock.isHeldByCurrentThread()) {
+                lock.unlock();
+            }
         }
     }
 }
