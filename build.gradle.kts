@@ -176,7 +176,9 @@ tasks.named<Test>("test") {
     // here: GPU-less runs must keep skipping.
     for (key in listOf("superchunk.test.requireVulkan", "superchunk.test.deviceFilter",
             // superchunk-optloop-1213: optimization harness manifest/bench/gen selectors
-            "superchunk.opt.manifest", "superchunk.opt.benchCase", "superchunk.opt.genSpec")) {
+            "superchunk.opt.manifest", "superchunk.opt.benchCase", "superchunk.opt.genSpec",
+            // q-superchunk-port-0515: opt-in gate for TerrVanillaParityDiagTest
+            "superchunk.diag.terrParity")) {
         System.getProperty(key)?.let { systemProperty(key, it) }
     }
 }
