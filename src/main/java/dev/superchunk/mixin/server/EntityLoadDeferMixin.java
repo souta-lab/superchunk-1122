@@ -15,7 +15,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Layer 2 of the K2 fix (q-superchunk-port-0513; design qp-sc0510-1032
@@ -57,9 +56,6 @@ public abstract class EntityLoadDeferMixin {
     private boolean superchunk$drainingPendingLoads;
 
     @Unique
-    private static final AtomicBoolean superchunk$k2ConfigLogged = new AtomicBoolean();
-
-    @Unique
     private boolean superchunk$isServerThread() {
         MinecraftServer srv = ((WorldServer) (Object) this).getMinecraftServer();
         return srv == null || srv.isCallingFromMinecraftThread();
@@ -73,13 +69,12 @@ public abstract class EntityLoadDeferMixin {
         // K2 capture Probe 1: count (and, under diag, log with stack)
         // every off-thread call, whether or not the defer is enabled.
         SuperChunkDiag.recordK2LoadEntitiesOffThread(entityCollection == null ? 0 : entityCollection.size());
-        if (SuperChunkDiag.ENABLED && superchunk$k2ConfigLogged.compareAndSet(false, true)) {
-            // K2 capture Probe 3: configuration context for site reachability.
-            SuperChunkDiag.LOGGER.info("k2cap config chunkSystem={} prefetch={} deferLoads={}",
-                    SuperChunkMod.config().chunkSystemEnabled(),
-                    SuperChunkMod.config().prefetchEnabled(),
-                    SuperChunkMod.config().deferEntityLoads());
-        }
+        // K2 capture Probe 3: configuration context for site reachability.
+        // Since q-superchunk-port-0521 the once-per-JVM emission lives in
+        // SuperChunkDiag and also fires unconditionally at world load, so a
+        // zero-hit leg still gets the config line; this call is the fallback
+        // for a hit that precedes any world-load event.
+        SuperChunkDiag.logK2Config();
         if (!SuperChunkMod.config().deferEntityLoads() || entityCollection == null || entityCollection.isEmpty()) {
             return;
         }

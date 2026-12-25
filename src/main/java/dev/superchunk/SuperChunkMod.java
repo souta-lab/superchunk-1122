@@ -155,6 +155,13 @@ public final class SuperChunkMod {
 
     @SubscribeEvent
     public void onWorldLoad(WorldEvent.Load event) {
+        // q-superchunk-port-0521: K2 capture Probe 3, unconditional form.
+        // Emit the k2cap config line at world load (once per JVM) instead of
+        // only on the first off-thread loadEntities hit, so a zero-hit leg
+        // still records the configuration its counters were measured under.
+        if (event.getWorld() instanceof WorldServer) {
+            SuperChunkDiag.logK2Config();
+        }
         // q-superchunk-port-0315: GPU warmup. The first real batch dispatch
         // pays ~190ms of SPIR-V pipeline creation inside the measured prep
         // phase (lane sc-populate0314 census §2). World load precedes any
@@ -184,6 +191,9 @@ public final class SuperChunkMod {
 
     @Mod.EventHandler
     public void onServerStopping(FMLServerStoppingEvent event) {
+        // q-superchunk-port-0521: final K2 capture summary (all four
+        // counters, incl. the total that per-event lines cannot reconstruct).
+        SuperChunkDiag.logK2Summary();
         // pop254 §6 #5: backstop for any populate pool whose world unload
         // was not observed.
         PopulatePoolRegistry.closeAll();
