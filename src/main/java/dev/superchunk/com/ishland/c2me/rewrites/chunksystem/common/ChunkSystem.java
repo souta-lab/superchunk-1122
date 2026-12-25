@@ -1523,6 +1523,38 @@ public final class ChunkSystem {
     // ------------------------------------------------------------------
 
     /**
+     * Submits POPULATED demand for a single loaded chunk {@code (x, z)}
+     * without waking its 8 neighbours (q-superchunk-port-0591). Used by
+     * {@link #awaitPopulated} so waiting on one chunk's population does
+     * not strip {@link #cascadeSuppressed} from surrounding dependency
+     * frontier chunks and crawl outward across outer rings during save.
+     */
+    private void submitPopulateSingle(int x, int z) {
+        long key = ChunkPos.asLong(x, z);
+        Chunk chunk = this.loadedChunks.get(key);
+        if (chunk == null) {
+            return;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        if (holder == null) {
+            this.registeredChunks.put(key, chunk);
+            holder = this.scheduling.adopt(key, ChunkStage.ACCESSIBLE, chunk);
+        }
+        if (holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal()
+                || holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal()) {
+            return;
+        }
+        long ticketNs = System.nanoTime();
+        if (this.populateTicketNanos.putIfAbsent(key, ticketNs) == null) {
+            STAT_POP_FIRST_TICKET_NS.accumulateAndGet(ticketNs,
+                    (cur, cand) -> cur == 0L ? cand : Math.min(cur, cand));
+        }
+        this.scheduling.demandPopulate(key);
+        this.cascadeSuppressed.remove(key);
+        demandPopulateDependencies(x, z);
+    }
+
+    /**
      * Save-side populated guard (q-superchunk-port-0357, census301 issue 1):
      * demands POPULATED for (x, z) and helps the scheduler from the calling
      * thread until the chunk reports terrain-populated or the deadline
@@ -1536,7 +1568,7 @@ public final class ChunkSystem {
         if (chunk == null || chunk.isTerrainPopulated()) {
             return true;
         }
-        submitPopulateAround(x, z);
+        submitPopulateSingle(x, z);
         long deadline = System.nanoTime() + Math.max(0L, timeoutMs) * 1_000_000L;
         while (true) {
             chunk = this.loadedChunks.get(key);
@@ -1578,6 +1610,30 @@ public final class ChunkSystem {
         ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
         return holder != null
                 && holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal();
+    }
+
+    /**
+     * Neighbour cascade-settlement query for the strict save guard's 3x3
+     * neighbourhood check (q-superchunk-port-0591): true iff no pending
+     * POPULATED cascade from neighbour {@code (x, z)} can still write into
+     * an adjacent chunk. In addition to unloaded and already-populated
+     * chunks ({@link #isPopulated}), a loaded dependency-frontier chunk
+     * whose cascade is suppressed ({@link #cascadeSuppressed}) and which
+     * carries no outstanding POPULATED demand ({@code targetStatus < POPULATED})
+     * will not run a populate cascade and must not be provoked into
+     * crawling outward during a save.
+     */
+    public boolean isNeighbourCascadeSettled(int x, int z) {
+        if (isPopulated(x, z)) {
+            return true;
+        }
+        long key = ChunkPos.asLong(x, z);
+        if (!this.cascadeSuppressed.contains(key)) {
+            return false;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        return holder == null
+                || holder.getTargetStatus().ordinal() < ChunkStage.POPULATED.ordinal();
     }
 
     public int pendingCount() {
