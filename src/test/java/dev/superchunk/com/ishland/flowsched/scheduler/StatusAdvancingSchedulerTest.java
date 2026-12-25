@@ -239,6 +239,54 @@ class StatusAdvancingSchedulerTest {
     }
 
     @Test
+    void equalPriorityTicketsDispatchInKeyOrder() {
+        // Unit A (q-superchunk-port-0393, re-landed on main by
+        // q-superchunk-port-0567): equal-priority dispatch must follow
+        // the deterministic key total order, not insertion or hash
+        // order, on the help path as well as the worker path.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        sched.addTicket("c", St.S1, 10);
+        sched.addTicket("a", St.S1, 10);
+        sched.addTicket("b", St.S1, 10);
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertEquals(List.of("a:S1", "b:S1", "c:S1"), ctx.log);
+        sched.shutdown();
+    }
+
+    @Test
+    void suppliedKeyOrderGovernsEqualPriorityDispatch() {
+        // The chunk system passes PopulateOrder (z-major) as the key
+        // order; the scheduler must honour whatever total order it is
+        // given rather than falling back to insertion sequence.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = new StatusAdvancingScheduler<>(
+                St.values(), ctx, 0, "test-sched-reversed",
+                java.util.Comparator.<String>reverseOrder());
+        sched.addTicket("a", St.S1, 10);
+        sched.addTicket("b", St.S1, 10);
+        sched.addTicket("c", St.S1, 10);
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertEquals(List.of("c:S1", "b:S1", "a:S1"), ctx.log);
+        sched.shutdown();
+    }
+
+    @Test
+    void keyOrderDoesNotOverridePriority() {
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        sched.addTicket("a", St.S1, 1);
+        sched.addTicket("b", St.S1, 99);
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.ANY));
+        assertEquals(List.of("b:S1"), ctx.log);
+        sched.shutdown();
+    }
+
+    @Test
     void workerPoolAdvancesWithoutHelping() throws Exception {
         Ctx ctx = new Ctx();
         StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 2);

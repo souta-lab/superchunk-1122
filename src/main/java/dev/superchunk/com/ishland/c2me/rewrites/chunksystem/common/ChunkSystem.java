@@ -129,6 +129,31 @@ public final class ChunkSystem {
     // (q-superchunk-port-0531).
     private static final ThreadLocal<Boolean> POPULATE_EXECUTING = new ThreadLocal<>();
     public static final AtomicLong STAT_POPULATE_NESTED_DEFERRALS = new AtomicLong();
+    // Populate start order gate (q-superchunk-port-0567): while a thread
+    // is helping from inside the gate's wait loop, a populate it
+    // dispatches must not gate again — the helped populate may itself
+    // be waiting (transitively) on the chunk whose gate is doing the
+    // helping, which would close a wait cycle. This is the same shape
+    // as POPULATE_LOCK_HELPING's fallback for the region lock: the
+    // helped populate still serialises on the region lock, only the
+    // start-order guarantee is relaxed for that nested dispatch.
+    private static final ThreadLocal<Boolean> POPULATE_ORDER_HELPING = new ThreadLocal<>();
+    /**
+     * Liveness bound for the start gate: a demanded predecessor that
+     * has not begun within this window is treated as stuck (its own
+     * stage chain is wedged in a way helping cannot fix) and the
+     * populate proceeds unordered, counted in
+     * {@link #STAT_POPULATE_ORDER_GATE_TIMEOUTS} so a verification leg
+     * can see the run was not clean. Determinism yields to liveness
+     * only past this bound, never silently.
+     */
+    private static final long POPULATE_ORDER_GATE_WATCHDOG_NANOS = 60_000_000_000L;
+    /** Populate starts that had to wait at the start gate at least once. */
+    public static final AtomicLong STAT_POPULATE_ORDER_GATE_WAITS = new AtomicLong();
+    /** Total wall time spent waiting at the populate start gate. */
+    public static final AtomicLong STAT_POPULATE_ORDER_GATE_WAIT_NS = new AtomicLong();
+    /** Start-gate waits abandoned by the watchdog (the run was not order-clean). */
+    public static final AtomicLong STAT_POPULATE_ORDER_GATE_TIMEOUTS = new AtomicLong();
 
     // Run statistics, surfaced through /sc chunksystem.
     public static final AtomicLong STAT_DEMANDED = new AtomicLong();
@@ -236,6 +261,18 @@ public final class ChunkSystem {
      * lands.
      */
     private final Set<Long> populateDeferred = ConcurrentHashMap.newKeySet();
+    /**
+     * Positions whose populate body has begun (the start gate's
+     * marker, q-superchunk-port-0567). Entries are added by
+     * {@link #runPopulate} immediately before the populate body runs
+     * and removed only when the holder is downgraded (the
+     * {@link #onTickEnd} cleanup), so a waiter can distinguish
+     * "predecessor demanded but not yet begun" from "predecessor
+     * already went" without a completion race: once a predecessor has
+     * populated, its holder no longer carries outstanding POPULATED
+     * demand, so the gate condition is false regardless of the marker.
+     */
+    private final Set<Long> populateBegan = ConcurrentHashMap.newKeySet();
     /**
      * Positions whose BASE stage came from disk, with the data the
      * ACCESSIBLE stage still owes them: for Anvil loads the root NBT
@@ -606,6 +643,7 @@ public final class ChunkSystem {
                     this.fromDisk.remove(key);
                     this.cascadeSuppressed.remove(key);
                     this.populateDeferred.remove(key);
+                    this.populateBegan.remove(key);
                 },
                 BASE_CACHE_LIMIT,
                 holder -> holder.getStatus() == ChunkStage.BASE);
@@ -1031,6 +1069,15 @@ public final class ChunkSystem {
                     new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
         }
         if (this.parallelOverworld != null) {
+            // Start gate (q-superchunk-port-0567): the writers into any
+            // chunk are the populates of its cascade source set S, and
+            // their bodies serialise on the region lock — so fixing the
+            // order in which they *start* fixes the arrival order of
+            // neighbour writes. Wait (before touching the region lock:
+            // holding stripes while waiting for a predecessor that
+            // needs overlapping stripes would deadlock) until every
+            // demanded predecessor in S has begun its body.
+            awaitPopulateStartOrder(x, z);
             long lockStartNs = System.nanoTime();
             int[] stripes;
             if (POPULATE_EXECUTING.get() != null) {
@@ -1096,6 +1143,7 @@ public final class ChunkSystem {
                     return CompletableFuture.failedFuture(
                             new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
                 }
+                this.populateBegan.add(key);
                 timedPopulate(chunk, this.parallelOverworld.workerGenerator());
                 STAT_POPULATE_RUNS.incrementAndGet();
                 return CompletableFuture.completedFuture(null);
@@ -1119,6 +1167,7 @@ public final class ChunkSystem {
                 return CompletableFuture.failedFuture(
                         new StatusAbortException("chunk (" + x + ", " + z + ") unloaded before populate"));
             }
+            this.populateBegan.add(key);
             timedPopulate(chunk, this.generator);
             STAT_POPULATE_RUNS.incrementAndGet();
             return CompletableFuture.completedFuture(null);
@@ -1132,6 +1181,104 @@ public final class ChunkSystem {
             }
             unlockGenSafely();
         }
+    }
+
+    /**
+     * The populate start gate (q-superchunk-port-0567): waits until
+     * every member of the cascade source set S(x,z) that precedes
+     * (x,z) in {@link PopulateOrder} and carries outstanding POPULATED
+     * demand has begun its populate body.
+     *
+     * <p>Why start order is the whole seat: the four writers into a
+     * chunk (its own populate and its west / north / north-west
+     * neighbours') hold overlapping 3&times;3 region stripes, so their
+     * bodies already serialise on {@link #populateRegionLock}; the
+     * only nondeterminism left was <em>which</em> of them acquired
+     * first. Gating the starts on the fixed coordinate order makes the
+     * body sequence — and therefore the arrival order of neighbour
+     * writes at every chunk — a function of the demanded set alone,
+     * matching vanilla's single-sequence cascade. Completion stays
+     * parallel wherever regions are disjoint.
+     *
+     * <p>Scope and liveness:
+     * <ul>
+     *   <li>Nested populates (a populate body already executing on
+     *       this thread, or a dispatch reached by helping from inside
+     *       this gate) skip the gate: their start is owned by the
+     *       outermost dispatch, and gating them could close a wait
+     *       cycle through the region stripes the outer body holds
+     *       (the same reasoning as the 0525 nested tryLock rule and
+     *       the {@link #POPULATE_ORDER_HELPING} fallback).</li>
+     *   <li>A predecessor with no outstanding POPULATED demand (never
+     *       demanded, already populated, or cascade-suppressed
+     *       frontier) never blocks: it is not part of this cascade
+     *       round's writer set.</li>
+     *   <li>While waiting, the thread helps run other scheduler tasks
+     *       (the predecessor may itself be sitting in the ready
+     *       queue), exactly like the region-lock wait loop below.</li>
+     *   <li>The wait is bounded by
+     *       {@link #POPULATE_ORDER_GATE_WATCHDOG_NANOS}; on expiry the
+     *       populate proceeds unordered and the timeout is counted, so
+     *       a wedged predecessor degrades determinism observably
+     *       instead of stalling decoration forever.</li>
+     * </ul>
+     */
+    private void awaitPopulateStartOrder(int x, int z) {
+        if (POPULATE_EXECUTING.get() != null || POPULATE_ORDER_HELPING.get() != null) {
+            return;
+        }
+        long waitStartNs = System.nanoTime();
+        long deadline = waitStartNs + POPULATE_ORDER_GATE_WATCHDOG_NANOS;
+        boolean waited = false;
+        for (long predecessorKey : PopulateOrder.predecessors(x, z)) {
+            while (populatePredecessorPending(predecessorKey)) {
+                if (!waited) {
+                    waited = true;
+                    STAT_POPULATE_ORDER_GATE_WAITS.incrementAndGet();
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    STAT_POPULATE_ORDER_GATE_TIMEOUTS.incrementAndGet();
+                    LOGGER.warn("Populate start gate for ({}, {}) gave up waiting for predecessor ({}, {}); "
+                                    + "proceeding unordered (start-gate timeout #{})",
+                            x, z, PopulateOrder.unpackX(predecessorKey), PopulateOrder.unpackZ(predecessorKey),
+                            STAT_POPULATE_ORDER_GATE_TIMEOUTS.get());
+                    STAT_POPULATE_ORDER_GATE_WAIT_NS.addAndGet(System.nanoTime() - waitStartNs);
+                    return;
+                }
+                POPULATE_ORDER_HELPING.set(Boolean.TRUE);
+                boolean helped;
+                try {
+                    helped = helpOneTask();
+                } finally {
+                    POPULATE_ORDER_HELPING.remove();
+                }
+                if (!helped) {
+                    LockSupport.parkNanos(50_000L);
+                }
+            }
+        }
+        if (waited) {
+            STAT_POPULATE_ORDER_GATE_WAIT_NS.addAndGet(System.nanoTime() - waitStartNs);
+        }
+    }
+
+    /**
+     * True while the predecessor at {@code predecessorKey} still owes
+     * this cascade round a populate start: it has not begun its body
+     * and its holder carries outstanding POPULATED demand. A missing
+     * holder, a satisfied target or an already-begun body all read as
+     * settled.
+     */
+    private boolean populatePredecessorPending(long predecessorKey) {
+        if (this.populateBegan.contains(predecessorKey)) {
+            return false;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(predecessorKey);
+        if (holder == null) {
+            return false;
+        }
+        return holder.getStatus().ordinal() < ChunkStage.POPULATED.ordinal()
+                && holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal();
     }
 
     /**

@@ -221,6 +221,9 @@ public final class ScCommand extends CommandBase {
                 + " popExecMaxMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_MAX_NS.get() / 1_000_000L)
                 + " popConcMax=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_CONC_MAX.get()
                 + " popExecOwner=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POP_EXEC_OWNER.get()
+                + " popOrderWaits=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_ORDER_GATE_WAITS.get()
+                + " popOrderWaitMs=" + (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_ORDER_GATE_WAIT_NS.get() / 1_000_000L)
+                + " popOrderTimeouts=" + dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem.STAT_POPULATE_ORDER_GATE_TIMEOUTS.get()
                 + " popLeadMs=" + popLeadMs()
                 + " popSpanMs=" + popSpanMs();
     }
