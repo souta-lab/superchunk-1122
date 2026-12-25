@@ -116,6 +116,33 @@ class StatusAdvancingSchedulerTest {
     }
 
     @Test
+    void busyHolderSnapshotNamesGatedHolderAndUnmetDependency() {
+        // q-superchunk-port-0549: pending= is busyHolderCount(); the
+        // snapshot must say WHICH holder is busy and what it waits on,
+        // so a leg can separate drain backlog from gated residue.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        ItemTicket<String, String, Ctx> ticketB = sched.addTicket("b", St.S3, 10);
+        pump(sched, ticketB);
+        assertEquals(1, sched.busyHolderCount());
+        List<String> snapshot = sched.busyHolderSnapshot();
+        assertEquals(1, snapshot.size());
+        String line = snapshot.get(0);
+        assertTrue(line.contains("key=b"), line);
+        assertTrue(line.contains("status=S2"), line);
+        assertTrue(line.contains("target=S3"), line);
+        assertTrue(line.contains("queued=false"), line);
+        assertTrue(line.contains("unmetDeps=[a:needs S1 has ABSENT]"), line);
+
+        ItemTicket<String, String, Ctx> ticketA = sched.addTicket("a", St.S1, 10);
+        pump(sched, ticketA);
+        pump(sched, ticketB);
+        assertEquals(0, sched.busyHolderCount());
+        assertTrue(sched.busyHolderSnapshot().isEmpty());
+        sched.shutdown();
+    }
+
+    @Test
     void gateRecoversWhenDependencyHolderVanishesAndIsReadopted() {
         // q-superchunk-port-0531, audit q-0529 section 4: a holder queued
         // behind a dependency whose holder was downgraded away (the

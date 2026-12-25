@@ -89,10 +89,15 @@ public final class ScCommand extends CommandBase {
             // server log. Before this it existed only as /sc chunksystem
             // sender feedback and never reached any log file.
             send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeChunkSystem()));
+            // q-superchunk-port-0549: per-busy-holder breakdown behind
+            // pending=, so a leg can tell queued drain backlog from
+            // dependency-gated residue.
+            send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeBusyHolders()));
             send(sender, "note: per-pool TerrainPrefetchPool counters are not exposed "
                     + "(pools are per-provider, mixin-owned; no global registry).");
         } else if ("chunksystem".equals(sub)) {
             send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeChunkSystem()));
+            send(sender, dev.superchunk.SuperChunkDiag.logChunkSystemLine(describeBusyHolders()));
         } else if ("gpu".equals(sub)) {
             runGpu(sender, server, args);
         } else {
@@ -141,6 +146,35 @@ public final class ScCommand extends CommandBase {
         } catch (Throwable t) {
             send(sender, "gpu parity failed: " + t);
         }
+    }
+
+    /**
+     * q-superchunk-port-0549: the per-holder breakdown behind the
+     * {@code pending=} count of {@link #describeChunkSystem()}. The
+     * re-run 4 leg (q-superchunk-port-0543) ended with pending=10 and
+     * the aggregate count could not say which chunks were busy, whether
+     * they were queued behind the workers, or gated on a dependency
+     * nothing was advancing. Each busy holder is listed with its chunk
+     * key (ChunkPos.asLong), current and target stage, and its unmet
+     * dependency requirements. Capped so a pathological backlog cannot
+     * flood the log.
+     */
+    private static String describeBusyHolders() {
+        final int cap = 64;
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem system
+                : dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystems.all()) {
+            lines.addAll(system.busyHolderDescriptions());
+        }
+        StringBuilder sb = new StringBuilder("chunksystem busyholders n=").append(lines.size());
+        int shown = Math.min(cap, lines.size());
+        for (int i = 0; i < shown; i++) {
+            sb.append(" | ").append(lines.get(i));
+        }
+        if (lines.size() > shown) {
+            sb.append(" | +").append(lines.size() - shown).append(" more");
+        }
+        return sb.toString();
     }
 
     /** C2ME chunk system state: pending demand and lifetime stage counters. */
