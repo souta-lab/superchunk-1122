@@ -328,6 +328,8 @@ public abstract class ChunkProviderServerMixin {
                     dev.superchunk.server.PendingChunkActivations.forWorld(this.world)
                             .offer(chunk, true, (ChunkProviderServer) (Object) this, this.chunkGenerator, null);
                 } else {
+                    SuperChunkDiag.recordK2OnLoad(SuperChunkDiag.ONLOAD_SITEC,
+                            Thread.currentThread() == this.superchunk$serverThread);
                     chunk.onLoad();
                     if (populateSubmitted) {
                         superchunk$submitPopulate(superchunk$populatePool(), chunk, x, z);

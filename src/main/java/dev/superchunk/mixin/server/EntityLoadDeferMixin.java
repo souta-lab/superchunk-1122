@@ -63,7 +63,14 @@ public abstract class EntityLoadDeferMixin {
 
     @Inject(method = "loadEntities", at = @At("HEAD"), cancellable = true)
     private void superchunk$deferLoadEntities(Collection<Entity> entityCollection, CallbackInfo ci) {
-        if (this.superchunk$drainingPendingLoads || this.superchunk$isServerThread()) {
+        boolean serverThread = this.superchunk$isServerThread();
+        // Positive control (q-superchunk-port-0553): count every
+        // loadEntities invocation, on any thread and including the
+        // drain re-entry below, before the defer decision — so a leg
+        // can show the instrument was exercised (loadEntTotal > 0)
+        // independently of the off-thread probe.
+        SuperChunkDiag.recordK2LoadEntitiesCall(serverThread);
+        if (this.superchunk$drainingPendingLoads || serverThread) {
             return;
         }
         // K2 capture Probe 1: count (and, under diag, log with stack)

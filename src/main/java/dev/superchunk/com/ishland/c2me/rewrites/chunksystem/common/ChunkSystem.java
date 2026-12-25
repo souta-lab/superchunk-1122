@@ -1,5 +1,6 @@
 package dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common;
 
+import dev.superchunk.SuperChunkDiag;
 import dev.superchunk.SuperChunkMod;
 import dev.superchunk.chunkio.AsyncAnvilIo;
 import dev.superchunk.gpu.GpuConfig;
@@ -354,6 +355,8 @@ public final class ChunkSystem {
                 submitRing(x, z);
                 return dormant;
             }
+            SuperChunkDiag.recordK2OnLoad(SuperChunkDiag.ONLOAD_DORMANT,
+                    Thread.currentThread() == this.ownerThread);
             dormant.onLoad();
             this.scheduling.adopt(key, ChunkStage.ACCESSIBLE, dormant);
             dormant.populate(this.provider, this.generator);
@@ -965,6 +968,8 @@ public final class ChunkSystem {
                 chunk.setLastSaveTime(this.world.getTotalWorldTime());
                 this.generator.recreateStructures(chunk, x, z);
             }
+            SuperChunkDiag.recordK2OnLoad(SuperChunkDiag.ONLOAD_REGISTER,
+                    Thread.currentThread() == this.ownerThread);
             chunk.onLoad();
             STAT_REGISTERED.incrementAndGet();
             if (this.scheduling.consumeDependencyOnly(key)) {
@@ -1330,6 +1335,8 @@ public final class ChunkSystem {
             long key = ChunkPos.asLong(x, z);
             this.loadedChunks.put(key, chunk);
             this.registeredChunks.put(key, chunk);
+            SuperChunkDiag.recordK2OnLoad(SuperChunkDiag.ONLOAD_FALLBACK,
+                    Thread.currentThread() == this.ownerThread);
             chunk.onLoad();
             this.scheduling.adopt(key, ChunkStage.ACCESSIBLE, chunk);
             chunk.populate(this.provider, this.generator);
