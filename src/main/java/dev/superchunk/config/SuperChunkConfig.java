@@ -74,7 +74,11 @@ public record SuperChunkConfig(
         // q-superchunk-port-0280 (2026-12-13): Lithium sectioned entity
         // movement tracking adapted to Chunk entity lists (hopper fast
         // paths). Appended at the end like the bundles above.
-        boolean lithiumEntityTracking
+        boolean lithiumEntityTracking,
+        // q-superchunk-port-0513 (K2 fix step 2): WorldServer.loadEntities
+        // called off the server thread is deferred to the server thread
+        // (worldgen.deferEntityLoads, default on). Appended at the end.
+        boolean deferEntityLoads
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -122,7 +126,7 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true);
+                false, defaultWorkerCount(), true, true, true, true, true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -308,6 +312,8 @@ public record SuperChunkConfig(
                 // worldgen.fastRandom default: on (bit-identical series).
                 true,
                 // q-superchunk-port-0280: lithium.entityTracking default on.
+                true,
+                // worldgen.deferEntityLoads default: on (K2 step 2).
                 true
         );
     }
@@ -681,6 +687,7 @@ public record SuperChunkConfig(
         boolean chunkSystemEnabled = parseBool(props, "worldgen.chunkSystem", def.chunkSystemEnabled());
         boolean fastRandom = parseBool(props, "worldgen.fastRandom", def.fastRandom());
         boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
+        boolean deferEntityLoads = parseBool(props, "worldgen.deferEntityLoads", def.deferEntityLoads());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -740,7 +747,7 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking);
+                fastRandom, lithiumEntityTracking, deferEntityLoads);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -811,6 +818,13 @@ public record SuperChunkConfig(
                 # (same 48-bit LCG, allocation-light). World output is
                 # unchanged; set to false for the vanilla Random class.
                 worldgen.fastRandom=%s
+                # Entity load defer (K2 fix step 2, q-superchunk-port-0513,
+                # default on): WorldServer.loadEntities invoked off the
+                # server thread (e.g. Chunk.onLoad from a worldgen worker)
+                # is queued and drained on the server thread at the head
+                # of WorldServer.tick, so the duplicate-UUID
+                # removeEntityDangerously branch can never run off-thread.
+                worldgen.deferEntityLoads=%s
 
                 # Lighting: Pulsar is the base lighting engine and a
                 # required dependency: SuperChunk does not load without
@@ -942,6 +956,7 @@ public record SuperChunkConfig(
                 populateThreadsToken,
                 cfg.chunkSystemEnabled(),
                 cfg.fastRandom(),
+                cfg.deferEntityLoads(),
                 cfg.lithiumBlockStateFlags(),
                 cfg.lithiumAiPathing(),
                 cfg.lithiumShapes(),

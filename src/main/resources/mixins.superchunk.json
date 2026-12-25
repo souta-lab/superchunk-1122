@@ -25,6 +25,8 @@
     "server.MinecraftServerSpawnMixin",
     "server.EntityTrackerSyncMixin",
     "server.WorldServerTickSyncMixin",
+    "server.EntityLoadDeferMixin",
+    "server.K2CaptureDiagMixin",
     "server.EnhancedAutosaveServerMixin",
     "server.EnhancedAutosaveChunkLoaderMixin",
     "server.MidTickServerMixin",
