@@ -113,6 +113,16 @@ public enum ChunkStage implements ItemStatus<Long, Chunk, ChunkSystem> {
         }
 
         @Override
+        public boolean isDispatchReady(ChunkSystem context, ItemHolder<Long, Chunk, ChunkSystem> holder) {
+            // Populate start order as a dispatch-time gate
+            // (q-superchunk-port-0603): replaces the spin-and-help
+            // start gate that used to run inside runPopulate, whose
+            // POPULATE_ORDER_HELPING bypass let helped populates skip
+            // the order entirely (seat-2 audit qp-sc0602-0639 route 1).
+            return context.isPopulateOrderReady(holder.getKey());
+        }
+
+        @Override
         public KeyStatusPair<Long, Chunk, ChunkSystem>[] getDependencies(ItemHolder<Long, Chunk, ChunkSystem> holder) {
             return populateDependencies(holder.getKey());
         }

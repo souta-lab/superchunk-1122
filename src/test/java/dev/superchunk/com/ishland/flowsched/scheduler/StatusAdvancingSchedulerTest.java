@@ -18,10 +18,18 @@ class StatusAdvancingSchedulerTest {
         final List<String> log = new CopyOnWriteArrayList<>();
         final AtomicBoolean failS1Once = new AtomicBoolean();
         volatile boolean abortS1;
+        volatile boolean dispatchGateOpen;
     }
 
     enum St implements ItemStatus<String, String, Ctx> {
         S0, S1, S2, S3;
+
+        @Override
+        public boolean isDispatchReady(Ctx ctx, ItemHolder<String, String, Ctx> holder) {
+            // Dispatch-gate fixture (q-superchunk-port-0603): S3 of "gated"
+            // stays undispatched until the context flag opens.
+            return this != S3 || !"gated".equals(holder.getKey()) || ctx.dispatchGateOpen;
+        }
 
         @Override
         @SuppressWarnings("unchecked")
@@ -82,6 +90,45 @@ class StatusAdvancingSchedulerTest {
         assertTrue(ticket.future().isDone() && !ticket.future().isCompletedExceptionally());
         assertEquals(St.S2, sched.getHolder("a").getStatus());
         assertEquals(List.of("a:S1", "a:S2"), ctx.log);
+        sched.shutdown();
+    }
+
+    @Test
+    void dispatchGateDefersFinalStageUntilItOpens() {
+        // q-superchunk-port-0603: isDispatchReady is consulted at poll
+        // time; a gated holder stays queued (not failed, not advanced)
+        // and dispatches once the gate opens.
+        Ctx ctx = new Ctx();
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        ItemTicket<String, String, Ctx> ticket = sched.addTicket("gated", St.S3, 10);
+        pump(sched, ticket);
+        assertFalse(ticket.future().isDone());
+        assertEquals(St.S2, sched.getHolder("gated").getStatus());
+        ctx.dispatchGateOpen = true;
+        pump(sched, ticket);
+        assertTrue(ticket.future().isDone() && !ticket.future().isCompletedExceptionally());
+        assertEquals(St.S3, sched.getHolder("gated").getStatus());
+        sched.shutdown();
+    }
+
+    @Test
+    void nonFinalFilterSkipsFinalStageSteps() {
+        // q-superchunk-port-0603: WORKER_NON_FINAL must not dispatch a
+        // step into the lifecycle's final status, but still runs
+        // earlier steps.
+        Ctx ctx = new Ctx();
+        ctx.dispatchGateOpen = true;
+        StatusAdvancingScheduler<String, String, Ctx> sched = scheduler(ctx, 0);
+        ItemTicket<String, String, Ctx> ticket = sched.addTicket("a", St.S3, 10);
+        assertTrue(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.WORKER_NON_FINAL));
+        assertEquals(St.S1, sched.getHolder("a").getStatus());
+        // Next step is S2 (main-thread only), so the worker filter finds nothing.
+        assertFalse(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.WORKER_NON_FINAL));
+        sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.MAIN);
+        assertEquals(St.S2, sched.getHolder("a").getStatus());
+        // Now the only step left advances to the final status S3: skipped.
+        assertFalse(sched.executeOneReadyTask(StatusAdvancingScheduler.TaskFilter.WORKER_NON_FINAL));
+        assertFalse(ticket.future().isDone());
         sched.shutdown();
     }
 
