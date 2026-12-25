@@ -124,8 +124,12 @@ class PopulatedSaveGuardContractTest {
                 "dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem");
         assertTrue(pool.contains("isPopulated"),
                 "ChunkSystem must expose the neighbourhood populated query (unit D)");
+        assertTrue(pool.contains("isNeighbourCascadeSettled"),
+                "ChunkSystem must expose cascade-suppressed neighbour settlement query (q-0591)");
         assertTrue(pool.contains("awaitPopulated"),
                 "ChunkSystem must expose the bounded populated wait (q-0357)");
+        assertTrue(pool.contains("submitPopulateSingle"),
+                "ChunkSystem.awaitPopulated must demand single-chunk populate without 3x3 crawl (q-0591)");
     }
 
     @Test

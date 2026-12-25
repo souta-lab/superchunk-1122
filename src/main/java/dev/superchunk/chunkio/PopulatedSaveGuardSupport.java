@@ -154,10 +154,17 @@ public final class PopulatedSaveGuardSupport {
     /** Thread-local bypass used only by the shutdown last-resort force-save fallback. */
     private static final ThreadLocal<Boolean> FORCE_SAVE_BYPASS =
             ThreadLocal.withInitial(() -> Boolean.FALSE);
+    /**
+     * Thread-local shutdown drain deadline (nanoTime) active while
+     * {@link #drainSkippedLoop} is running (q-superchunk-port-0591).
+     * Non-null suppresses {@link #SAVE_WAVE_GAP_MS} auto-reopening and
+     * clamps every wave allowance to the remaining shutdown drain budget.
+     */
+    private static final ThreadLocal<Long> DRAIN_DEADLINE_NANOS = new ThreadLocal<>();
     /** nanoTime deadline of the current save wave; 0 = no wave open. */
     private static final java.util.concurrent.atomic.AtomicLong WAVE_DEADLINE_NANOS =
             new java.util.concurrent.atomic.AtomicLong();
-    /** nanoTime of the most recent guard wait (wave-gap detection). */
+    /** nanoTime of the most recent guard wait completion (wave-gap detection). */
     private static final java.util.concurrent.atomic.AtomicLong LAST_WAIT_NANOS =
             new java.util.concurrent.atomic.AtomicLong();
     /**
@@ -172,23 +179,57 @@ public final class PopulatedSaveGuardSupport {
     /**
      * Returns the populate-wait allowance (ms) for one chunk: the time
      * left in the current save wave's shared budget, opening a new wave
-     * when the previous wait is older than the wave gap. Returns 0 when
-     * the wave budget is already spent.
+     * when the previous wait completed longer than {@link #SAVE_WAVE_GAP_MS}
+     * ago (outside shutdown drain). Returns 0 when the wave budget or
+     * active shutdown drain budget is already spent.
+     *
+     * <p>Fix (q-superchunk-port-0591): {@link #LAST_WAIT_NANOS} is now
+     * stamped when a wait <em>completes</em> (or when a budget-spent skip
+     * is recorded), not before waiting. Previously, stamping at wait entry
+     * meant any wait lasting {@code (SAVE_WAVE_GAP_MS, SAVE_WAVE_BUDGET_MS]}
+     * (10–20s) caused the very next chunk to observe {@code now - last > 10s}
+     * and spuriously open a brand-new 20s wave budget mid-wave. During
+     * shutdown drain ({@link #DRAIN_DEADLINE_NANOS} non-null), gap-based
+     * reopening is also disabled and the returned allowance is clamped to
+     * the remaining drain deadline.
      */
     private static long superchunk$waveAllowanceMs() {
-        long now = System.nanoTime();
-        long last = LAST_WAIT_NANOS.getAndSet(now);
+        return waveAllowanceMs(System.nanoTime(), DRAIN_DEADLINE_NANOS.get());
+    }
+
+    /** Package-private testable core of {@link #superchunk$waveAllowanceMs()}. */
+    static long waveAllowanceMs(long nowNanos, Long drainDeadlineNanos) {
+        if (drainDeadlineNanos != null) {
+            long drainRemainingMs = (drainDeadlineNanos - nowNanos) / 1_000_000L;
+            if (drainRemainingMs <= 0L) {
+                return 0L;
+            }
+        }
+        long last = LAST_WAIT_NANOS.get();
         long deadline = WAVE_DEADLINE_NANOS.get();
-        if (deadline == 0L || now - last > SAVE_WAVE_GAP_MS * 1_000_000L) {
-            long fresh = now + SAVE_WAVE_BUDGET_MS * 1_000_000L;
+        boolean gapExpired = drainDeadlineNanos == null
+                && last != 0L
+                && nowNanos - last > SAVE_WAVE_GAP_MS * 1_000_000L;
+        if (deadline == 0L || gapExpired) {
+            long fresh = nowNanos + SAVE_WAVE_BUDGET_MS * 1_000_000L;
             if (WAVE_DEADLINE_NANOS.compareAndSet(deadline, fresh)) {
                 deadline = fresh;
+                LAST_WAIT_NANOS.set(nowNanos);
             } else {
                 deadline = WAVE_DEADLINE_NANOS.get();
             }
         }
-        long remainingMs = (deadline - System.nanoTime()) / 1_000_000L;
-        return Math.max(0L, remainingMs);
+        long remainingMs = Math.max(0L, (deadline - nowNanos) / 1_000_000L);
+        if (drainDeadlineNanos != null) {
+            long drainRemainingMs = Math.max(0L, (drainDeadlineNanos - nowNanos) / 1_000_000L);
+            return Math.min(remainingMs, drainRemainingMs);
+        }
+        return remainingMs;
+    }
+
+    /** Records completion of a guard wait or budget-spent check for quiet-gap measurement. */
+    static void markWaitActivity(long nowNanos) {
+        LAST_WAIT_NANOS.set(nowNanos);
     }
 
     /**
@@ -252,7 +293,12 @@ public final class PopulatedSaveGuardSupport {
         }
         boolean anyPending = false;
         for (int[] d : sources) {
-            if (!system.isPopulated(chunk.x + d[0], chunk.z + d[1])) {
+            int sx = chunk.x + d[0];
+            int sz = chunk.z + d[1];
+            boolean settled = (d[0] == 0 && d[1] == 0)
+                    ? system.isPopulated(sx, sz)
+                    : system.isNeighbourCascadeSettled(sx, sz);
+            if (!settled) {
                 anyPending = true;
                 break;
             }
@@ -262,6 +308,7 @@ public final class PopulatedSaveGuardSupport {
         }
         long allowanceMs = superchunk$waveAllowanceMs();
         if (allowanceMs <= 0L) {
+            markWaitActivity(System.nanoTime());
             BUDGET_SPENT.incrementAndGet();
             if (strict) {
                 return superchunk$recordSkip(chunk, "save-wave budget already spent");
@@ -273,16 +320,23 @@ public final class PopulatedSaveGuardSupport {
         // budget bounds the total wait, never wait-per-source.
         long deadlineNanos = System.nanoTime() + allowanceMs * 1_000_000L;
         boolean populated = true;
-        for (int[] d : sources) {
-            int sx = chunk.x + d[0];
-            int sz = chunk.z + d[1];
-            if (system.isPopulated(sx, sz)) {
-                continue;
+        try {
+            for (int[] d : sources) {
+                int sx = chunk.x + d[0];
+                int sz = chunk.z + d[1];
+                boolean settled = (d[0] == 0 && d[1] == 0)
+                        ? system.isPopulated(sx, sz)
+                        : system.isNeighbourCascadeSettled(sx, sz);
+                if (settled) {
+                    continue;
+                }
+                long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
+                if (remainingMs <= 0L || !system.awaitPopulated(sx, sz, remainingMs)) {
+                    populated = false;
+                }
             }
-            long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;
-            if (remainingMs <= 0L || !system.awaitPopulated(sx, sz, remainingMs)) {
-                populated = false;
-            }
+        } finally {
+            markWaitActivity(System.nanoTime());
         }
         if (!populated) {
             TIMEOUTS.incrementAndGet();
@@ -400,21 +454,36 @@ public final class PopulatedSaveGuardSupport {
         List<T> pending = new ArrayList<>(initialSkipped);
         long drainDeadlineNanos = nanoClock.getAsLong() + Math.max(0L, maxDrainBudgetMs) * 1_000_000L;
         int passes = 0;
-        while (!pending.isEmpty() && nanoClock.getAsLong() < drainDeadlineNanos) {
-            passes++;
-            SHUTDOWN_RETRIES.incrementAndGet();
-            resetWaveBudget.run();
-            SUPERCHUNK_LOGGER.info(
-                    "PopulatedSaveGuard(strict): shutdown save retrying {} skipped chunk(s) with fresh wave budget (pass={})",
-                    pending.size(), passes);
-            for (T chunk : pending) {
-                saveChunk.accept(chunk);
-                setModified.accept(chunk, Boolean.FALSE);
+        DRAIN_DEADLINE_NANOS.set(drainDeadlineNanos);
+        try {
+            while (!pending.isEmpty() && nanoClock.getAsLong() < drainDeadlineNanos) {
+                passes++;
+                SHUTDOWN_RETRIES.incrementAndGet();
+                resetWaveBudget.run();
+                SUPERCHUNK_LOGGER.info(
+                        "PopulatedSaveGuard(strict): shutdown save retrying {} skipped chunk(s) with fresh wave budget (pass={})",
+                        pending.size(), passes);
+                List<T> unattempted = null;
+                for (int i = 0; i < pending.size(); i++) {
+                    if (nanoClock.getAsLong() >= drainDeadlineNanos) {
+                        unattempted = new ArrayList<>(pending.subList(i, pending.size()));
+                        break;
+                    }
+                    T chunk = pending.get(i);
+                    saveChunk.accept(chunk);
+                    setModified.accept(chunk, Boolean.FALSE);
+                }
+                List<T> nextPending = new ArrayList<>(drainNextSkipped.get());
+                if (unattempted != null) {
+                    nextPending.addAll(unattempted);
+                }
+                pending = nextPending;
+                for (T stillSkipped : pending) {
+                    setModified.accept(stillSkipped, Boolean.TRUE);
+                }
             }
-            pending = drainNextSkipped.get();
-            for (T stillSkipped : pending) {
-                setModified.accept(stillSkipped, Boolean.TRUE);
-            }
+        } finally {
+            DRAIN_DEADLINE_NANOS.remove();
         }
         if (pending.isEmpty()) {
             SUPERCHUNK_LOGGER.info(
@@ -444,6 +513,11 @@ public final class PopulatedSaveGuardSupport {
     /** Package-private read for unit tests verifying force-save bypass state. */
     static boolean isForceSaveBypassActive() {
         return Boolean.TRUE.equals(FORCE_SAVE_BYPASS.get());
+    }
+
+    /** Package-private read for unit tests verifying shutdown drain deadline propagation. */
+    static Long currentDrainDeadlineNanos() {
+        return DRAIN_DEADLINE_NANOS.get();
     }
 
     /**
