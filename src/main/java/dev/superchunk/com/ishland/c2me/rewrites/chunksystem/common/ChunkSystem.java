@@ -113,6 +113,18 @@ public final class ChunkSystem {
     // back to the blocking lockRegion instead.
     private static final ThreadLocal<Boolean> POPULATE_LOCK_HELPING = new ThreadLocal<>();
     public static final AtomicLong STAT_POPULATE_LOCK_HELPED = new AtomicLong();
+    // q-superchunk-port-0525: while a thread is executing the populate body
+    // (timedPopulate) it already holds its own region stripes and may also
+    // hold vanilla StructureStart monitors (generateStructure synchronizes
+    // on the start). A nested populate reached from there via
+    // provideChunk -> helpOneTask must never block on another region:
+    // the holder of that region can be waiting for the very structure
+    // monitor this thread holds, which is the AB-BA deadlock captured in
+    // qp-sc0524-0459 (jstack-0519.txt). Nested populates therefore take
+    // the region with tryLock only and abort (holder downgrade, retried
+    // on the next populate trigger) when it is busy.
+    private static final ThreadLocal<Boolean> POPULATE_EXECUTING = new ThreadLocal<>();
+    public static final AtomicLong STAT_POPULATE_NESTED_DEFERRALS = new AtomicLong();
 
     // Run statistics, surfaced through /sc chunksystem.
     public static final AtomicLong STAT_DEMANDED = new AtomicLong();
@@ -928,7 +940,22 @@ public final class ChunkSystem {
         if (this.parallelOverworld != null) {
             long lockStartNs = System.nanoTime();
             int[] stripes;
-            if (Thread.currentThread() == this.ownerThread) {
+            if (POPULATE_EXECUTING.get() != null) {
+                // Nested populate on a thread already inside a populate
+                // body: never block on the region lock (see the
+                // POPULATE_EXECUTING note). tryLock succeeds immediately
+                // for stripes this thread already holds (ReentrantLock)
+                // and for free regions; a busy foreign region defers
+                // this populate instead of deadlocking against its
+                // holder, which may be waiting on a structure monitor
+                // held by this thread's outer populate.
+                stripes = this.populateRegionLock.tryLockRegion(x, z);
+                if (stripes == null) {
+                    STAT_POPULATE_NESTED_DEFERRALS.incrementAndGet();
+                    return CompletableFuture.failedFuture(new StatusAbortException(
+                            "nested populate of (" + x + ", " + z + ") deferred: region busy"));
+                }
+            } else if (Thread.currentThread() == this.ownerThread) {
                 while ((stripes = this.populateRegionLock.tryLockRegion(x, z)) == null) {
                     if (!this.scheduling.executeOne(StatusAdvancingScheduler.TaskFilter.MAIN)) {
                         LockSupport.parkNanos(50_000L);
@@ -962,6 +989,8 @@ public final class ChunkSystem {
             }
             STAT_POP_LOCK_WAIT_NS.addAndGet(System.nanoTime() - lockStartNs);
             ChunkPos prevPopulating = dev.superchunk.worldgen.CascadingPopulatingState.get();
+            Boolean prevExecuting = POPULATE_EXECUTING.get();
+            POPULATE_EXECUTING.set(Boolean.TRUE);
             try {
                 if (this.registeredChunks.get(key) != chunk) {
                     return CompletableFuture.failedFuture(
@@ -973,11 +1002,18 @@ public final class ChunkSystem {
             } catch (Throwable t) {
                 return CompletableFuture.failedFuture(t);
             } finally {
+                if (prevExecuting == null) {
+                    POPULATE_EXECUTING.remove();
+                } else {
+                    POPULATE_EXECUTING.set(prevExecuting);
+                }
                 dev.superchunk.worldgen.CascadingPopulatingState.set(prevPopulating);
                 this.populateRegionLock.unlockRegion(stripes);
             }
         }
         lockGenSafely();
+        Boolean prevExecutingSerial = POPULATE_EXECUTING.get();
+        POPULATE_EXECUTING.set(Boolean.TRUE);
         try {
             if (this.registeredChunks.get(key) != chunk) {
                 return CompletableFuture.failedFuture(
@@ -989,6 +1025,11 @@ public final class ChunkSystem {
         } catch (Throwable t) {
             return CompletableFuture.failedFuture(t);
         } finally {
+            if (prevExecutingSerial == null) {
+                POPULATE_EXECUTING.remove();
+            } else {
+                POPULATE_EXECUTING.set(prevExecutingSerial);
+            }
             unlockGenSafely();
         }
     }
