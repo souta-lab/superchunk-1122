@@ -187,6 +187,11 @@ public final class SchedulingManager {
         return this.scheduler.busyHolderCount();
     }
 
+    /** Diagnostics: per-busy-holder snapshot lines behind {@link #pendingCount()}. */
+    public java.util.List<String> busyHolderSnapshot() {
+        return this.scheduler.busyHolderSnapshot();
+    }
+
     public int holderCount() {
         return this.scheduler.holderCount();
     }

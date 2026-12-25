@@ -1372,6 +1372,11 @@ public final class ChunkSystem {
         return this.scheduling.pendingCount();
     }
 
+    /** Diagnostics (q-superchunk-port-0549): per-busy-holder snapshot lines behind {@link #pendingCount()}. */
+    public java.util.List<String> busyHolderDescriptions() {
+        return this.scheduling.busyHolderSnapshot();
+    }
+
     public int holderCount() {
         return this.scheduling.holderCount();
     }

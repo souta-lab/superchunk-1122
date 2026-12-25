@@ -297,6 +297,52 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         return ran;
     }
 
+    /**
+     * Diagnostics snapshot of every busy holder (the set
+     * {@link #busyHolderCount()} counts): one line per holder with its
+     * key, current and target status, whether a step is in flight or
+     * sitting in the ready queue, its outstanding ticket count, and the
+     * dependency requirements that are currently unmet (with the
+     * dependency's current status, or ABSENT when it has no holder).
+     * The aggregate count alone cannot distinguish a holder merely
+     * queued behind busy workers from one gated on a dependency that
+     * nothing is advancing (q-superchunk-port-0549: a leg ended with
+     * pending=10 and the count carried no way to tell which).
+     */
+    public List<String> busyHolderSnapshot() {
+        this.lock.lock();
+        try {
+            List<String> lines = new ArrayList<>();
+            for (ItemHolder<K, V, Ctx> holder : this.holders.values()) {
+                if (!holder.advancing && !holder.queued
+                        && holder.targetStatus.ordinal() <= holder.getStatus().ordinal()) {
+                    continue;
+                }
+                StringBuilder sb = new StringBuilder();
+                sb.append("key=").append(holder.getKey());
+                sb.append(" status=").append(holder.getStatus());
+                sb.append(" target=").append(holder.targetStatus);
+                sb.append(" advancing=").append(holder.advancing);
+                sb.append(" queued=").append(holder.queued);
+                sb.append(" tickets=").append(holder.tickets.size());
+                List<String> unmetDeps = new ArrayList<>();
+                for (Map.Entry<K, ItemStatus<K, V, Ctx>> entry : holder.depRequirements.entrySet()) {
+                    ItemHolder<K, V, Ctx> dep = this.holders.get(entry.getKey());
+                    if (dep == null) {
+                        unmetDeps.add(entry.getKey() + ":needs " + entry.getValue() + " has ABSENT");
+                    } else if (dep.getStatus().ordinal() < entry.getValue().ordinal()) {
+                        unmetDeps.add(entry.getKey() + ":needs " + entry.getValue() + " has " + dep.getStatus());
+                    }
+                }
+                sb.append(" unmetDeps=[").append(String.join(", ", unmetDeps)).append(']');
+                lines.add(sb.toString());
+            }
+            return lines;
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
     /** Holders with unmet demand or a step in flight. */
     public int busyHolderCount() {
         this.lock.lock();
