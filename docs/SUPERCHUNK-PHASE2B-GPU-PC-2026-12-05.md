@@ -16,9 +16,9 @@ fixture: fixture-pc-slot1 取得 #30733（lanechat）。PC = s0u7a-optiplex3060�
 
 | デバイス | ICD | OpenCL | fp64 |
 |---|---|---|---|
-| UHD Graphics 630 | Rusticl (mesa-opencl-icd) | 3.1 | **不可** — Double-precision (n/a)、`cl_khr_fp64` 無し |
-| RX 6400 (radeonsi, navi24) | Rusticl | 3.1 | **不可** — 同上（`cl_khr_fp16` は有り） |
-| UHD Graphics 630 | **Intel NEO (intel-opencl-icd)** | Intel(R) OpenCL Graphics | **可** — `cl_khr_fp64` 有り |
+| UHD Graphics 630 | Rusticl (mesa-opencl-icd) | 3.1 | **不可**: Double-precision (n/a)、`cl_khr_fp64` 無し |
+| RX 6400 (radeonsi, navi24) | Rusticl | 3.1 | **不可**: 同上（`cl_khr_fp16` は有り） |
+| UHD Graphics 630 | **Intel NEO (intel-opencl-icd)** | Intel(R) OpenCL Graphics | **可**: `cl_khr_fp64` 有り |
 
 - RX 6400 については、この Linux スタック（Rusticl）では fp64 を提供する ICD が無く、物理 GPU fp64 パリティの対象にできないことが確定。対象は UHD 630 / NEO に切り替えた。
 - LWJGL 3.4.1 プローブ（PC・JDK 21・自作 Probe.java、gradle cache の lwjgl/lwjgl-opencl 3.4.1 jar 使用）: プラットフォーム 2 件列挙、Intel プラットフォームで `Intel(R) UHD Graphics 630` を検出、**CL_DEVICE_DOUBLE_FP_CONFIG = 63**（フル fp64 構成）を実測。Rusticl プラットフォームは GPU デバイス 0 件（rc=-1、RUSTICL_ENABLE 未指定時）。
@@ -30,7 +30,7 @@ Gradle は systemd-run --user の transient unit `sc-test-1205` で発火（nohu
 
 試行の推移（いずれも `Mc1122LiveOpenCLTest.java:54` の requireOpenCL assert で停止）:
 
-1. 1回目: `UnsatisfiedLinkError: Failed to locate library: liblwjgl.so` — LWJGL3 コアネイティブがテスト classpath に無い（PC の gradle cache に lwjgl-3.4.1-natives-linux.jar 自体が無かった）。
+1. 1回目: `UnsatisfiedLinkError: Failed to locate library: liblwjgl.so`: LWJGL3 コアネイティブがテスト classpath に無い（PC の gradle cache に lwjgl-3.4.1-natives-linux.jar 自体が無かった）。
 2. 対処: Maven Central から `lwjgl-3.4.1-natives-linux.jar` を PC へ直接取得し展開、`-Dorg.lwjgl.librarypath=/home/s0u7a/lwjgl-natives/linux/x64/org/lwjgl` を追加。
 3. 2回目: ネイティブはロードされたが `RuntimeException: OpenCL error [-1]` で初期化失敗（backend の catch で CPU 継続→ assert 停止）。テスト XML は PC `~/superchunk-test/superchunk-1122/build/test-results/test/TEST-dev.superchunk.gpu.Mc1122LiveOpenCLTest.xml` に残置。
    - なお同一デバイス・同一 jar の LWJGL プローブは morsh シェル＋JDK 21 では正常列挙できている。差分候補は (a) Gradle テストワーカー（JDK 25 デーモン配下）での実行、(b) テスト classpath 上の LWJGL2（MC 1.12.2 側）との混在、(c) systemd unit の環境差。座の切り分けは未完。

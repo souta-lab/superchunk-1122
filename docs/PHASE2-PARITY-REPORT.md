@@ -1,4 +1,4 @@
-# SuperChunk 1.12.2 Phase 2 — OpenCL Terrain Kernels & fp64 Bit-Exact Parity Report
+# SuperChunk 1.12.2 Phase 2: OpenCL Terrain Kernels & fp64 Bit-Exact Parity Report
 
 - **Date (UTC)**: 2026-12-04
 - **Lane**: `superchunk-phase2` (`q-superchunk-port-0003`)
@@ -47,11 +47,11 @@ Executed via Gradle (`./gradlew test --no-daemon`, JDK 25 Gradle host + JDK 21 c
 1. **Real Minecraft 1.12.2 Vanilla Oracle (`cpuReferenceMatchesRealVanillaNoiseGeneratorOctavesBitForBit`)**:
    - Compared `Mc1122CpuReference` directly against compiled vanilla `net.minecraft.world.gen.NoiseGeneratorOctaves` (`depthNoise`, `mainPerlinNoise`, `minLimitPerlinNoise`, `maxLimitPerlinNoise`) at chunk coords `(0,0)`, `(-3,7)`, `(100037,-250501)`.
    - Result: **0 bit differences (`Double.doubleToRawLongBits`) across all 4 generators**.
-2. **Exact `.cl` Kernels — Default Overworld (256 chunks, seed `-4172144997902289642`)**:
+2. **Exact `.cl` Kernels, Default Overworld (256 chunks, seed `-4172144997902289642`)**:
    - Heightmap samples: **211,200 doubles** → **`bitDiffs = 0`**, **`maxAbsDiff = 0.000e+00`**
    - Blocks: **16,777,216 blocks** → **`diffs = 0`**
    - Timing (VM single-threaded C vs Java): CPU `370.0 ms`, kernel `455.8 ms`
-3. **Exact `.cl` Kernels — Amplified Overworld (128 chunks, seed `223195403522338`)**:
+3. **Exact `.cl` Kernels, Amplified Overworld (128 chunks, seed `223195403522338`)**:
    - Heightmap samples: **105,600 doubles** → **`bitDiffs = 0`**, **`maxAbsDiff = 0.000e+00`**
    - Blocks: **8,388,608 blocks** → **`diffs = 0`**
    - Timing (VM single-threaded C vs Java): CPU `294.1 ms`, kernel `147.9 ms`

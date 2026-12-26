@@ -24,7 +24,7 @@ java.lang.RuntimeException: OpenCL error [-1]
 - 回避の試行: `OCL_ICD_VENDORS`（ファイル指定・自作ディレクトリ・symlink の3形）はこの ocl-icd loader では拾われず platforms=-1001。`OCL_ICD_FILENAMES` は追加形で Rusticl が残る。
 - 採用した可逆処置: テスト実行中だけ `sudo mv /etc/OpenCL/vendors/rusticl.icd → rusticl.icd.disabled` し、スクリプトの trap で必ず復元（PC `~/run-junit2.sh`）。実行後に `/etc/OpenCL/vendors/` に rusticl.icd が戻っていることを実測確認済み。
 
-## fp64 パリティ結果（UHD 630 / Intel NEO）— ビット一致は未達
+## fp64 パリティ結果（UHD 630 / Intel NEO）- ビット一致は未達
 
 デバイス実測（テストログ原典）: `Intel(R) UHD Graphics 630 | OpenCL 3.0 NEO (driver 24.35.030872) | CU=23 | mem=14.1 GiB | fp64=true | crDivideFp32=true`。プログラム compile 1,783 ms、ログに `Overworld fp64 OpenCL terrain generation active`。
 
