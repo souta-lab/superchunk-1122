@@ -21,7 +21,16 @@ class StatusAdvancingSchedulerTest {
     }
 
     enum St implements ItemStatus<String, String, Ctx> {
-        S0, S1, S2, S3;
+        S0, S1, S2, S3, S4;
+
+        @Override
+        public int dependencySlotCount() { return this == S4 ? 3 : -1; }
+
+        @Override
+        public String dependencyKey(String owner, int slot) { return owner + slot; }
+
+        @Override
+        public int requiredOrdinal(int slot) { return S1.ordinal(); }
 
         @Override
         @SuppressWarnings("unchecked")
@@ -52,6 +61,11 @@ class StatusAdvancingSchedulerTest {
         @Override
         @SuppressWarnings("unchecked")
         public KeyStatusPair<String, String, Ctx>[] getDependencies(ItemHolder<String, String, Ctx> holder) {
+            if (this == S4) {
+                return new KeyStatusPair[]{new KeyStatusPair<>(dependencyKey(holder.getKey(), 0), S1),
+                        new KeyStatusPair<>(dependencyKey(holder.getKey(), 1), S1),
+                        new KeyStatusPair<>(dependencyKey(holder.getKey(), 2), S1)};
+            }
             if (this == S3 && "b".equals(holder.getKey())) {
                 return new KeyStatusPair[]{new KeyStatusPair<>("a", S1)};
             }
@@ -112,6 +126,20 @@ class StatusAdvancingSchedulerTest {
         pump(sched, ticketB);
         assertTrue(ticketB.future().isDone() && !ticketB.future().isCompletedExceptionally());
         assertEquals(St.S3, sched.getHolder("b").getStatus());
+
+        ItemTicket<String, String, Ctx> gated = sched.addTicket("b", St.S4, 10);
+        sched.adopt("b0", St.S1, "first");
+        sched.adopt("b1", St.S1, "second");
+        pump(sched, gated);
+        assertFalse(gated.future().isDone());
+        sched.adopt("b2", St.S1, "third");
+        sched.downgradeToInitial("b0");
+        pump(sched, gated);
+        assertFalse(gated.future().isDone());
+        sched.adopt("b0", St.S1, "replacement");
+        pump(sched, gated);
+        assertEquals(St.S4, sched.getHolder("b").getStatus());
+        assertNull(sched.getHolder("b").slotKeys);
         sched.shutdown();
     }
 
