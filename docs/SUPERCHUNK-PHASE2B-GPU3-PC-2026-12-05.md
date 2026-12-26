@@ -3,18 +3,18 @@
 2026-12-05 · `superchunk-gpu3-1205` · `q-superchunk-port-0008`
 前任記録: `SUPERCHUNK-PHASE2B-GPU2-PC-2026-12-05.md`（UHD630/NEO、Nether exact／Overworld 相対差 3.9e-9／End 相対差 3.1e-7、error[-1] の座は Rusticl の `CL.createPlatformCapabilities` 例外と確定）。
 
-## (b) enumerate の try/catch 化 — 実装済み（VM 側ソースが正本）
+## (b) enumerate の try/catch 化: 実装済み（VM 側ソースが正本）
 
 `src/main/java/dev/superchunk/gpu/OpenCLBackend.java` の `enumerateGpuDevices()`:
 
 - プラットフォーム単位: `CL.createPlatformCapabilities(platform)` を try/catch (Throwable) で包み、失敗したら `LOGGER.warn` を出してそのプラットフォームだけ skip（`continue`）。Rusticl のような「列挙はできるが capabilities 生成で死ぬ」ICD が同居しても、正常 ICD（NEO 等）の列挙が全滅しなくなった。
 - デバイス単位: `CL.createDeviceCapabilities(device, platformCaps)` も同様に try/catch し、失敗したデバイスだけ skip。
 - **検証済み（同日 18:02、PC fixture-pc-slot2、JUnit 直接実行）**: 修正ソースを PC ツリー（`/home/s0u7a/superchunk-test/superchunk-1122`）へ同期し javac で再コンパイル、**rusticl.icd を有効にしたまま**（前任の sudo mv 退避なし）で `Mc1122LiveOpenCLTest` を実行。ログ原典（PC `~/junit-direct5.log`）:
-  - `[WARN]: Skipping OpenCL platform 140438917245520: createPlatformCapabilities failed: java.lang.RuntimeException: OpenCL error [-1]` — Rusticl を警告つきで skip。
+  - `[WARN]: Skipping OpenCL platform 140438917245520: createPlatformCapabilities failed: java.lang.RuntimeException: OpenCL error [-1]`: Rusticl を警告つきで skip。
   - 続いて `Intel(R) UHD Graphics 630 | OpenCL 3.0 NEO (driver 24.35.030872) | fp64=true` が列挙・選択され、テスト本体が GPU で走った。**合格条件（退避処置なしで NEO 到達）を満たす。**
   - 同ランで (a) も再現: Nether K=128 exact（54,400 density / 8,388,608 blocks）、Overworld は index 198、End は chunk 0 index 0 で前任と同一ビットパターンの不一致。テスト全体は 2 件失敗（いずれも既知のパリティ差分）で EXIT=1。
 
-## (a) fp64 パリティ差分の座 — 机上切り分け
+## (a) fp64 パリティ差分の座: 机上切り分け
 
 ### 前任仮説（超越関数の精度差）は棄却
 
@@ -28,7 +28,7 @@ Nether は同一の `mc1122_octaves_3d_column`・`mc_clamped_lerp`・`/512.0` �
 
 - End: index 0、期待 -47.83194635541091 vs 実測 -47.83193147528064、**絶対差 +1.488e-5**（相対 3.1e-7）。
 - Overworld: index 198、絶対差 +5.43e-6（相対 3.9e-9）。
-- double の丸め順序差・FMA contraction が生む誤差は相対 1e-13 級であり、観測値より **6 桁小さい**。座は「double 演算の並び替え」ではあり得ない。誤差の数量級は **float 精度の量が 1–2 ulp ずれて増幅された**形と整合する（例: End の y<8 ブレンド `value*(1-bottom) + (-30)*bottom` は bottom に対する感度が約 -125 倍。bottom が float 1 ulp（1.2e-7）ずれると結果は約 1.5e-5 ずれる — 観測値と一致）。
+- double の丸め順序差・FMA contraction が生む誤差は相対 1e-13 級であり、観測値より **6 桁小さい**。座は「double 演算の並び替え」ではあり得ない。誤差の数量級は **float 精度の量が 1–2 ulp ずれて増幅された**形と整合する（例: End の y<8 ブレンド `value*(1-bottom) + (-30)*bottom` は bottom に対する感度が約 -125 倍。bottom が float 1 ulp（1.2e-7）ずれると結果は約 1.5e-5 ずれる, 観測値と一致）。
 
 ### 残る候補（優先順）
 
