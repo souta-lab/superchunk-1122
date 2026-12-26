@@ -57,7 +57,7 @@ The deployable artifacts are `build/libs/superchunk-1122-<version>.jar` (no clas
 
 - `superchunk-1122-<version>-dev.jar` and `superchunk-1122-<version>-all-dev.jar` are the pre-reobf (MCP-named) intermediates, for dev runs only. Never use `jar` or `shadowJar` alone as the build procedure.
 
-When staging a jar into a test instance, pin the exact file name **and** its sha256 — computed on the source copy right after the build, before any transfer — in the staging record, then verify the staged copy on the target matches that sha256 before launching. Recording the hash only after transfer proves nothing. Selecting by glob, by newest mtime, or by "the jar in `build/libs/`" is forbidden: stale `-all`/`-dev` jars sit next to the deployable one, and a silent mis-pick invalidates the run.
+When staging a jar into a test instance, pin the exact file name **and** its sha256 (computed on the source copy right after the build, before any transfer) in the staging record, then verify the staged copy on the target matches that sha256 before launching. Recording the hash only after transfer proves nothing. Selecting by glob, by newest mtime, or by "the jar in `build/libs/`" is forbidden: stale `-all`/`-dev` jars sit next to the deployable one, and a silent mis-pick invalidates the run.
 
 ## Architecture & Roadmap
 See `../PLAN.md` for the full upstream audit, 1.12.2 portability matrix, and phased implementation plan (Phase 0–3).
