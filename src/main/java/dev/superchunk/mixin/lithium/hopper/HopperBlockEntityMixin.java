@@ -65,7 +65,9 @@ import java.util.Objects;
  *  - tickedGameTime                                     -> TileEntityHopper.tickedGameTime (shadowed)
  *  - facing field                                       -> BlockHopper.getFacing(getBlockMetadata())
  *  - setBlockState(state)                               -> no 1.12.2 TileEntity equivalent-method;
- *        facing-change invalidation moved to a TODO inject on update() (see below)
+ *        facing-change invalidation is handled by the inject on update() HEAD below
+ *        (superchunk$invalidateOnFacingChange, which compares against
+ *        superchunk$lastSeenFacing and calls invalidateCachedData())
  *  - worldPosition/level                                -> TileEntity.pos / world fields
  *  - sleeping (SleepingBlockEntity)                     -> other category; the EntitySection-based
  *        trackers (SectionedItemEntityMovementTracker etc.) are adapted in
