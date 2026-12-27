@@ -9,6 +9,13 @@ import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
+/**
+ * DETACHED (q-superchunk-port-0635, 2026-12-27): Part of the detached
+ * {@link LithiumConfig} transcription. This type is only referenced as an
+ * argument type by the mixin-override services; it carries no live wiring of
+ * its own. See the DETACHED note on {@code LithiumConfig} and
+ * {@code lithium/README-TRANSCRIPTION.md}.
+ */
 public class Option {
     private final String name;
 

@@ -21,3 +21,4 @@
 - mixin/ai、mixin/gen: 1.12.2 に概念が無く N/A（再構築 q-0238 の判定）
 - mixin/math、mixin/shapes の本番実装: q-superchunk-port-0241 で 1.12.2 向けオリジナル実装として着地済み
 - LithiumMixinPlugin（config 制御）: 転写対象に含めていない。結線時に 1122 側の SuperChunkMixinPlugin へ統合する
+- common/config（LithiumConfig / Option）: 転写済みだが DETACHED（q-superchunk-port-0635、2026-12-27 処分）。`LithiumConfig.load` の呼び出しは無く、上流の `assets/lithium/lithium-mixin-config-{default,dependencies}.properties` は同梱しない。config 制御が必要になった場合は上記のとおり SuperChunkMixinPlugin へ統合する方針であり、properties の転記は行わない
