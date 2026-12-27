@@ -35,7 +35,10 @@ import net.minecraftforge.fml.common.eventhandler.SubscribeEvent;
  *
  * <p>Ticking stays at vanilla behaviour - the extra ring is addressed by the
  * server-side no-tick loader once the override is consumed (see the
- * ext_render_distance mixins' TODOs).
+ * Note (1.12.2) on per-player radius in
+ * {@code notickvd/mixin/ext_render_distance/MixinServerPlayNetworkHandler}:
+ * the sticky override is recorded there, but per-player sending radius does
+ * not exist in the 1.12.2 sending path, so the override is not consumed yet).
  */
 public final class ExtendedRenderDistance {
 
