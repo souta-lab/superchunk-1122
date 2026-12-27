@@ -27,7 +27,7 @@ public final class GpuTerrainBatcher implements AutoCloseable {
      * vanillaDefault settings, GPU median of 5 reps, CPU median of 3 reps,
      * program cache warm after the q-0237 cache-eviction fix in
      * {@link OverworldVkTerrain}; full table in
-     * {@code ~/workspace/night-queue/superchunk-vkperf237-1213/RESULT-2026-12-13.md}):
+     * {@code q-superchunk-port-0237 lane record (2026-12-13, since rotated out)}):
      * per-chunk GPU time fell monotonically from 6.214 ms at K=1 to its
      * measured-range minimum 1.546 ms at K=128, while the CPU reference cost
      * 1.119 ms/chunk at K=128 (marginal GPU cost K=64-&gt;128 was
