@@ -13,6 +13,17 @@ import java.util.Set;
 
 /**
  * Documentation of these options: <a href="https://github.com/jellysquid3/lithium-fabric/wiki/Configuration-File">...</a>
+ *
+ * <p>DETACHED (q-superchunk-port-0635, 2026-12-27): This class is transcribed but
+ * intentionally not wired in. Nothing in this repository calls
+ * {@code LithiumConfig.load(File)}, and the upstream
+ * {@code /assets/lithium/lithium-mixin-config-*.properties} resources are
+ * deliberately not bundled. Mixin gating on the 1.12.2 side is owned by
+ * {@code SuperChunkMixinPlugin}; per {@code lithium/README-TRANSCRIPTION.md},
+ * upstream Lithium config control (LithiumMixinPlugin) was never transcribed
+ * and is to be integrated into SuperChunkMixinPlugin if it is ever needed.
+ * Do not bundle the properties files to "fix" the missing resources unless
+ * this class is actually being wired in.
  */
 @SuppressWarnings("CanBeFinal")
 public class LithiumConfig {
