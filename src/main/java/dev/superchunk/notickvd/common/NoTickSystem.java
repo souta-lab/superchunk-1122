@@ -20,7 +20,7 @@ import java.util.concurrent.ThreadFactory;
  * single-thread daemon executor owned by this class (one thread preserves
  * the upstream single-scheduler-thread discipline for the loader).
  *
- * <p>Upstream also carried SuperChunk's predictiveGen corridor loader
+ * <p>Note (1.12.2): Upstream also carried SuperChunk's predictiveGen corridor loader
  * (fed from a ChunkMap tick mixin in another module). In the 1.12.2 tree the
  * ported tracker publishes directly to its own loader (see the predictive
  * feeds section below), so those feed methods keep the upstream signatures

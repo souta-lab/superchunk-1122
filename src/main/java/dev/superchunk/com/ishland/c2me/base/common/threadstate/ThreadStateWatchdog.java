@@ -1,7 +1,7 @@
 package dev.superchunk.com.ishland.c2me.base.common.threadstate;
 
 /**
- * Transcribed from upstream C2ME (bundled in SuperChunk) src/main/java/dev/superchunk/com/ishland/c2me/base/common/threadstate/ThreadInstrumentation.java (q-superchunk-port-0248, 2026-12-13). Unverified transcription: not compile-checked or runtime-tested yet.
+ * New on the 1.12.2 side (no upstream counterpart class); modelled on the upstream ThreadInstrumentation watchdog pattern (q-superchunk-port-0248, 2026-12-13). Not compile-checked or runtime-tested yet.
  *
  * <p>New on the 1.12.2 side (no upstream counterpart class): periodic
  * minimal form of the upstream reporting shape. Upstream reports are
