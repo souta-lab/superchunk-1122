@@ -15,9 +15,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 /**
  * 1.12.2 mapping: AbstractMinecart#moveAlongTrack(BlockPos, IBlockState) exists with the same
  * purpose. EntityInLevelCallback/levelCallback has no 1.12.2 equivalent (no EntitySection
- * movement tracking); the ToggleableMovementTracker branch is kept against EntityAccessor's
- * TODO field and must be re-wired by the tracking category. Vec3 -> Vec3d, position() -> getPositionVector().
- * Note (1.12.2): injection points (moveAlongTrack HEAD/RETURN), movement-tracker wiring.
+ * movement tracking), so the upstream ToggleableMovementTracker branch cannot be wired here:
+ * there is no movement listener to mask or notify, and the branch is inert by construction
+ * (wontfix-by-design, settled in bf8b149; see the HEAD handler below). Vec3 -> Vec3d,
+ * position() -> getPositionVector().
+ * Note (1.12.2): injection points (moveAlongTrack HEAD/RETURN); no movement-tracker wiring.
  */
 @Mixin(EntityMinecart.class)
 public abstract class AbstractMinecartMixin extends Entity {
@@ -32,7 +34,10 @@ public abstract class AbstractMinecartMixin extends Entity {
     // 2026-12-13), so the inherited method is called directly.
 
     private Vec3d beforeMoveOnRailPos;
-    private int beforeMoveOnRailNotificationMask;
+    // No beforeMoveOnRailNotificationMask field: upstream saved the listener's
+    // notification mask here, but 1.12.2 has no movement listener whose mask
+    // could be saved (see class Javadoc), so the field was dead state and has
+    // been removed (q-superchunk-port-0625).
 
     @Inject(method = "moveAlongTrack", at = @At("HEAD"), require = 0)
     private void superchunk$avoidNotifyingMovementListeners(BlockPos pos, IBlockState state, CallbackInfo ci) {
