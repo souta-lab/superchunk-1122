@@ -127,6 +127,7 @@ public class LithiumEntityCollisions {
                                 if (includeWorldBorder && !this.consumedWorldBorder) {
                                     this.consumedWorldBorder = true;
                                     WorldBorder worldBorder = entity.world.getWorldBorder();
+                                    // Same world-border complement-box substitution as appendWorldBorderCollision; see the Note there. Note (1.12.2).
                                     if (!isWithinWorldBorder(worldBorder, box) && isWithinWorldBorder(worldBorder, entity.getEntityBoundingBox())) {
                                         return getWorldBorderCollisionBox(worldBorder, box);
                                     }
