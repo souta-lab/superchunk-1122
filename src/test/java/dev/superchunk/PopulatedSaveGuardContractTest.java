@@ -75,9 +75,10 @@ class PopulatedSaveGuardContractTest {
         String source = Files.readString(
                 Paths.get("src/main/java/dev/superchunk/chunkio/PopulatedSaveGuardSupport.java"),
                 StandardCharsets.UTF_8);
-        assertTrue(source.contains("{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1},"),
-                "strict form must cover self + the four edge neighbours (unit D-prime)");
-        assertTrue(source.contains("{-1, -1}, {1, -1}, {-1, 1}, {1, 1}"),
+        assertTrue(source.contains("{{-1, -1}, {0, -1}, {1, -1}, {-1, 0}, {0, 0},"),
+                "strict form must cover self + the four edge neighbours (unit D-prime),"
+                        + " in PopulateOrder sequence (q-superchunk-port-0603)");
+        assertTrue(source.contains("{1, 0}, {-1, 1}, {0, 1}, {1, 1}}"),
                 "strict form must cover the four corner neighbours (unit D-prime 3x3)");
         assertTrue(source.contains(": new int[][]{{0, 0}};"),
                 "non-strict form must guard only the chunk itself");
