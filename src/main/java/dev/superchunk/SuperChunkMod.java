@@ -199,6 +199,17 @@ public final class SuperChunkMod {
         // q-superchunk-port-0521: final K2 capture summary (all four
         // counters, incl. the total that per-event lines cannot reconstruct).
         SuperChunkDiag.logK2Summary();
+        // q-superchunk-port-0675: final chunksystem summary at shutdown.
+        // The census harness only snapshots `/sc diag` at Done, so the
+        // populate counters accumulated by the shutdown save wave were
+        // unrecoverable from logs (q-0667 blind spot). Log the same line
+        // here; never let diagnostics break shutdown.
+        try {
+            SuperChunkDiag.logChunkSystemLine(
+                    dev.superchunk.command.ScCommand.describeChunkSystem());
+        } catch (Throwable t) {
+            LOGGER.warn("chunksystem shutdown summary failed", t);
+        }
         // pop254 §6 #5: backstop for any populate pool whose world unload
         // was not observed.
         PopulatePoolRegistry.closeAll();
