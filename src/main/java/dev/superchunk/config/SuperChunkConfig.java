@@ -85,7 +85,14 @@ public record SuperChunkConfig(
         // populated save guard skips (instead of saving as-is) a chunk
         // whose 3x3 cascade-source set is still unpopulated when the
         // shared save-wave wait ends. Appended at the end.
-        boolean saveGuardStrict
+        boolean saveGuardStrict,
+        // q-superchunk-port-0473: EntityTracker race structural fix
+        // (worldgen.deferEntitySpawns). When true, off-server-thread
+        // WorldServer.spawnEntity calls are queued and drained on the
+        // server thread (EntitySpawnDeferMixin + PendingEntitySpawns).
+        // Default true; false restores the pre-fix behaviour exactly
+        // (A/B leg switch). Appended at the end of the current main record.
+        boolean deferEntitySpawns
 ) {
     /**
      * Distribution (delivery) features ported from upstream SuperChunk:
@@ -133,7 +140,10 @@ public record SuperChunkConfig(
                 defaultNoTickVdEnableExtRenderDistanceProtocol(),
                 defaultNoTickVdEnsureChunkCorrectness(),
                 defaultClientMaxRenderDistance(),
-                false, defaultWorkerCount(), true, true, true, true, true, false);
+                false, defaultWorkerCount(), true, true, true, true, true, false,
+                // q-superchunk-port-0473 (fix in q-0480): deferEntitySpawns
+                // default on, matching defaults().
+                true);
     }
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-Config");
 
@@ -324,7 +334,9 @@ public record SuperChunkConfig(
                 true,
                 // chunkio.saveGuardStrict default: off (measurement form;
                 // the bounded non-strict guard needs no toggle).
-                false
+                false,
+                // q-superchunk-port-0473: worldgen.deferEntitySpawns default on.
+                true
         );
     }
 
@@ -699,6 +711,7 @@ public record SuperChunkConfig(
         boolean lithiumEntityTracking = parseBool(props, "lithium.entityTracking", def.lithiumEntityTracking());
         boolean deferEntityLoads = parseBool(props, "worldgen.deferEntityLoads", def.deferEntityLoads());
         boolean saveGuardStrict = parseBool(props, "chunkio.saveGuardStrict", def.saveGuardStrict());
+        boolean deferEntitySpawns = parseBool(props, "worldgen.deferEntitySpawns", def.deferEntitySpawns());
 
         boolean gpuEnabled = parseBool(props, "gpu.enabled", def.gpuConfig().enabled());
         FpMode desiredFp = FpMode.parse(props.getProperty("gpu.desiredFp"), def.gpuConfig().desiredFp());
@@ -758,7 +771,7 @@ public record SuperChunkConfig(
                 noTickVdEnabled, noTickVdMaxConcurrentChunkLoads, noTickVdCompatibilityMode,
                 noTickVdEnableExtRenderDistanceProtocol, noTickVdEnsureChunkCorrectness,
                 clientMaxRenderDistance, populateParallel, populateThreads, lithiumFluidFlow, chunkSystemEnabled,
-                fastRandom, lithiumEntityTracking, deferEntityLoads, saveGuardStrict);
+                fastRandom, lithiumEntityTracking, deferEntityLoads, saveGuardStrict, deferEntitySpawns);
     }
 
     private static int parseThreads(Properties props, int def) {
@@ -825,6 +838,12 @@ public record SuperChunkConfig(
                 # number pins it (clamped to 1-64).
                 worldgen.populateParallel=%s
                 worldgen.populateThreads=%s
+                # Entity spawn deferral (q-0473, default on): entity spawns
+                # requested off the server thread (parallel populate workers)
+                # are queued and executed on the server thread, keeping
+                # EntityTracker server-thread-confined. Set to false to
+                # restore the pre-fix behaviour exactly (A/B legs).
+                worldgen.deferEntitySpawns=%s
                 # C2ME chunk system (2026-12-13, default on): provideChunk is
                 # served by the status-scheduled chunk pipeline (disk load /
                 # generation ahead on workers, registration on the server
@@ -974,6 +993,7 @@ public record SuperChunkConfig(
                 cfg.prefetchRadius(),
                 cfg.populateParallel(),
                 populateThreadsToken,
+                cfg.deferEntitySpawns(),
                 cfg.chunkSystemEnabled(),
                 cfg.fastRandom(),
                 cfg.deferEntityLoads(),
