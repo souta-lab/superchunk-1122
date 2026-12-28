@@ -121,8 +121,26 @@ public final class SurfaceGradientFast {
             int seaLevel,
             BlockPos.MutableBlockPos reusablePos,
             StateIds ids) {
-        IBlockState topState = biome.topBlock;
-        IBlockState fillerState = biome.fillerBlock;
+        generateBiomeTerrainDirectWithBlocks(
+                biome, biome.topBlock, biome.fillerBlock,
+                worldIn, rand, data, x, z, noiseVal, seaLevel, reusablePos, ids);
+    }
+
+    static void generateBiomeTerrainDirectWithBlocks(
+            Biome biome,
+            IBlockState initialTopBlock,
+            IBlockState initialFillerBlock,
+            World worldIn,
+            Random rand,
+            char[] data,
+            int x,
+            int z,
+            double noiseVal,
+            int seaLevel,
+            BlockPos.MutableBlockPos reusablePos,
+            StateIds ids) {
+        IBlockState topState = initialTopBlock;
+        IBlockState fillerState = initialFillerBlock;
         char origTopId = stateId(topState);
         char origFillerId = stateId(fillerState);
         char topId = origTopId;
@@ -189,9 +207,9 @@ public final class SurfaceGradientFast {
                     fillerState = ids.stoneState;
                     fillerId = stoneId;
                 } else if (j1 >= seaLevel - 4 && j1 <= seaLevel + 1) {
-                    topState = biome.topBlock;
+                    topState = initialTopBlock;
                     topId = origTopId;
-                    fillerState = biome.fillerBlock;
+                    fillerState = initialFillerBlock;
                     fillerId = origFillerId;
                 }
 
@@ -273,9 +291,9 @@ public final class SurfaceGradientFast {
                     fillerState = ids.stoneState;
                     fillerId = stoneId;
                 } else if (j1 >= seaLevel - 4 && j1 <= seaLevel + 1) {
-                    topState = biome.topBlock;
+                    topState = initialTopBlock;
                     topId = origTopId;
-                    fillerState = biome.fillerBlock;
+                    fillerState = initialFillerBlock;
                     fillerId = origFillerId;
                 }
 
@@ -334,6 +352,11 @@ public final class SurfaceGradientFast {
         final char airId;
         final IBlockState stoneState;
         final char stoneId;
+        final IBlockState grassState;
+        final IBlockState dirtState;
+        final IBlockState coarseDirtState;
+        final IBlockState podzolState;
+        final IBlockState gravelState;
         final char bedrockId;
         final char gravelId;
         final IBlockState waterState;
@@ -350,8 +373,15 @@ public final class SurfaceGradientFast {
             this.airId = stateId(this.airState);
             this.stoneState = Blocks.STONE.getDefaultState();
             this.stoneId = stateId(this.stoneState);
+            this.grassState = Blocks.GRASS.getDefaultState();
+            this.dirtState = Blocks.DIRT.getDefaultState();
+            this.coarseDirtState = Blocks.DIRT.getDefaultState()
+                    .withProperty(net.minecraft.block.BlockDirt.VARIANT, net.minecraft.block.BlockDirt.DirtType.COARSE_DIRT);
+            this.podzolState = Blocks.DIRT.getDefaultState()
+                    .withProperty(net.minecraft.block.BlockDirt.VARIANT, net.minecraft.block.BlockDirt.DirtType.PODZOL);
+            this.gravelState = Blocks.GRAVEL.getDefaultState();
             this.bedrockId = stateId(Blocks.BEDROCK.getDefaultState());
-            this.gravelId = stateId(Blocks.GRAVEL.getDefaultState());
+            this.gravelId = stateId(this.gravelState);
             this.waterState = Blocks.WATER.getDefaultState();
             this.waterId = stateId(this.waterState);
             this.iceState = Blocks.ICE.getDefaultState();
