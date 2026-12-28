@@ -1,6 +1,7 @@
 package dev.superchunk.mixin.server;
 
 import dev.superchunk.server.SynchronizedIntHashMap;
+import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityTracker;
 import net.minecraft.entity.EntityTrackerEntry;
 import net.minecraft.server.MinecraftServer;
