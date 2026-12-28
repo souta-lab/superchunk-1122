@@ -103,6 +103,20 @@ public final class ParallelOverworldGenerator {
     private final MapGenScatteredFeature scattered;
     private final StructureOceanMonument monument;
     private final WoodlandMansion mansion;
+    /**
+     * Guards structure-start generation across all six {@link MapGenStructure}
+     * instances (q-superchunk-port-0482). Four vanilla structure generators
+     * ({@code MapGenVillage}, {@code MapGenScatteredFeature},
+     * {@code StructureOceanMonument}, {@code WoodlandMansion}) call
+     * {@link World#setRandomSeed(int, int, int)} inside
+     * {@code canSpawnStructureAtCoords}, which mutates and returns the single
+     * shared {@code World.rand} field. Locking only per-structure allowed
+     * concurrent workers in different structures (e.g. village vs scattered
+     * feature) to corrupt {@code World.rand} mid-check and register spurious
+     * structure starts. Lock hierarchy is strictly
+     * {@code structureLock -> per-structure monitor}.
+     */
+    private final Object structureLock = new Object();
     private final ThreadLocal<WorkerState> workerLocal;
 
     private ParallelOverworldGenerator(ChunkGeneratorOverworld canonicalGenerator, World world,
@@ -219,34 +233,36 @@ public final class ParallelOverworldGenerator {
         }
 
         if (this.mapFeaturesEnabled) {
-            if (this.settings.useMineShafts && this.mineshaft != null) {
-                synchronized (this.mineshaft) {
-                    this.mineshaft.generate(this.world, x, z, primer);
+            synchronized (this.structureLock) {
+                if (this.settings.useMineShafts && this.mineshaft != null) {
+                    synchronized (this.mineshaft) {
+                        this.mineshaft.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useVillages && this.village != null) {
-                synchronized (this.village) {
-                    this.village.generate(this.world, x, z, primer);
+                if (this.settings.useVillages && this.village != null) {
+                    synchronized (this.village) {
+                        this.village.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useStrongholds && this.stronghold != null) {
-                synchronized (this.stronghold) {
-                    this.stronghold.generate(this.world, x, z, primer);
+                if (this.settings.useStrongholds && this.stronghold != null) {
+                    synchronized (this.stronghold) {
+                        this.stronghold.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useTemples && this.scattered != null) {
-                synchronized (this.scattered) {
-                    this.scattered.generate(this.world, x, z, primer);
+                if (this.settings.useTemples && this.scattered != null) {
+                    synchronized (this.scattered) {
+                        this.scattered.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMonuments && this.monument != null) {
-                synchronized (this.monument) {
-                    this.monument.generate(this.world, x, z, primer);
+                if (this.settings.useMonuments && this.monument != null) {
+                    synchronized (this.monument) {
+                        this.monument.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMansions && this.mansion != null) {
-                synchronized (this.mansion) {
-                    this.mansion.generate(this.world, x, z, primer);
+                if (this.settings.useMansions && this.mansion != null) {
+                    synchronized (this.mansion) {
+                        this.mansion.generate(this.world, x, z, primer);
+                    }
                 }
             }
         }
