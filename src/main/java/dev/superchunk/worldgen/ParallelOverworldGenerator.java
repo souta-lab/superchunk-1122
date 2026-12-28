@@ -1,5 +1,6 @@
 package dev.superchunk.worldgen;
 
+import dev.superchunk.worldgen.detailsimpl.surface.SurfaceSystemFast;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.chunk.Chunk;
@@ -8,6 +9,7 @@ import net.minecraft.world.gen.ChunkGeneratorOverworld;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
 import net.minecraft.world.gen.IChunkGenerator;
 import net.minecraft.world.gen.MapGenBase;
+import net.minecraft.world.gen.NoiseGeneratorPerlin;
 import net.minecraft.world.gen.structure.MapGenMineshaft;
 import net.minecraft.world.gen.structure.MapGenScatteredFeature;
 import net.minecraft.world.gen.structure.MapGenStronghold;
@@ -39,6 +41,8 @@ public final class ParallelOverworldGenerator {
         static final Field SETTINGS = find("settings", "field_186000_s");
         static final Field CAVE = find("caveGenerator", "field_186003_v");
         static final Field RAVINE = find("ravineGenerator", "field_185979_A");
+        static final Field SURFACE_NOISE = find("surfaceNoise", "field_185994_m");
+        static final Field DEPTH_BUFFER = find("depthBuffer", "field_186002_u");
         static final Field STRONGHOLD = find("strongholdGenerator", "field_186004_w");
         static final Field VILLAGE = find("villageGenerator", "field_186005_x");
         static final Field MINESHAFT = find("mineshaftGenerator", "field_186006_y");
@@ -72,13 +76,18 @@ public final class ParallelOverworldGenerator {
         final Random rand;
         final MapGenBase cave;
         final MapGenBase ravine;
+        final NoiseGeneratorPerlin surfaceNoise;
+        double[] depthBuffer;
         Biome[] biomes = new Biome[256];
 
-        WorkerState(ChunkGeneratorOverworld gen, Random rand, MapGenBase cave, MapGenBase ravine) {
+        WorkerState(ChunkGeneratorOverworld gen, Random rand, MapGenBase cave, MapGenBase ravine,
+                    NoiseGeneratorPerlin surfaceNoise, double[] depthBuffer) {
             this.gen = gen;
             this.rand = rand;
             this.cave = cave;
             this.ravine = ravine;
+            this.surfaceNoise = surfaceNoise;
+            this.depthBuffer = depthBuffer;
         }
     }
 
@@ -94,6 +103,20 @@ public final class ParallelOverworldGenerator {
     private final MapGenScatteredFeature scattered;
     private final StructureOceanMonument monument;
     private final WoodlandMansion mansion;
+    /**
+     * Guards structure-start generation across all six {@link MapGenStructure}
+     * instances (q-superchunk-port-0482). Four vanilla structure generators
+     * ({@code MapGenVillage}, {@code MapGenScatteredFeature},
+     * {@code StructureOceanMonument}, {@code WoodlandMansion}) call
+     * {@link World#setRandomSeed(int, int, int)} inside
+     * {@code canSpawnStructureAtCoords}, which mutates and returns the single
+     * shared {@code World.rand} field. Locking only per-structure allowed
+     * concurrent workers in different structures (e.g. village vs scattered
+     * feature) to corrupt {@code World.rand} mid-check and register spurious
+     * structure starts. Lock hierarchy is strictly
+     * {@code structureLock -> per-structure monitor}.
+     */
+    private final Object structureLock = new Object();
     private final ThreadLocal<WorkerState> workerLocal;
 
     private ParallelOverworldGenerator(ChunkGeneratorOverworld canonicalGenerator, World world,
@@ -113,6 +136,7 @@ public final class ParallelOverworldGenerator {
         this.scattered = scattered;
         this.monument = monument;
         this.mansion = mansion;
+        SurfaceSystemFast.ensureMesaBiomesInitialized(this.seed);
         this.workerLocal = ThreadLocal.withInitial(this::createWorkerState);
     }
 
@@ -167,7 +191,9 @@ public final class ParallelOverworldGenerator {
                     clone,
                     (Random) Fields.RAND.get(clone),
                     (MapGenBase) Fields.CAVE.get(clone),
-                    (MapGenBase) Fields.RAVINE.get(clone));
+                    (MapGenBase) Fields.RAVINE.get(clone),
+                    Fields.SURFACE_NOISE != null ? (NoiseGeneratorPerlin) Fields.SURFACE_NOISE.get(clone) : null,
+                    Fields.DEPTH_BUFFER != null ? (double[]) Fields.DEPTH_BUFFER.get(clone) : new double[256]);
         } catch (IllegalAccessException e) {
             throw new IllegalStateException("Failed to initialize worker ChunkGeneratorOverworld", e);
         }
@@ -189,7 +215,15 @@ public final class ParallelOverworldGenerator {
         ChunkPrimer primer = new ChunkPrimer();
         ws.gen.setBlocksInChunk(x, z, primer);
         ws.biomes = this.world.getBiomeProvider().getBiomes(ws.biomes, x * 16, z * 16, 16, 16);
-        ws.gen.replaceBiomeBlocks(x, z, primer, ws.biomes);
+        double[] updatedDepth = ws.surfaceNoise != null
+                ? SurfaceSystemFast.tryReplaceBiomeBlocks(
+                        ws.gen, this.world, ws.rand, ws.surfaceNoise, ws.depthBuffer, x, z, primer, ws.biomes)
+                : null;
+        if (updatedDepth != null) {
+            ws.depthBuffer = updatedDepth;
+        } else {
+            ws.gen.replaceBiomeBlocks(x, z, primer, ws.biomes);
+        }
 
         if (this.settings.useCaves) {
             ws.cave.generate(this.world, x, z, primer);
@@ -199,34 +233,36 @@ public final class ParallelOverworldGenerator {
         }
 
         if (this.mapFeaturesEnabled) {
-            if (this.settings.useMineShafts && this.mineshaft != null) {
-                synchronized (this.mineshaft) {
-                    this.mineshaft.generate(this.world, x, z, primer);
+            synchronized (this.structureLock) {
+                if (this.settings.useMineShafts && this.mineshaft != null) {
+                    synchronized (this.mineshaft) {
+                        this.mineshaft.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useVillages && this.village != null) {
-                synchronized (this.village) {
-                    this.village.generate(this.world, x, z, primer);
+                if (this.settings.useVillages && this.village != null) {
+                    synchronized (this.village) {
+                        this.village.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useStrongholds && this.stronghold != null) {
-                synchronized (this.stronghold) {
-                    this.stronghold.generate(this.world, x, z, primer);
+                if (this.settings.useStrongholds && this.stronghold != null) {
+                    synchronized (this.stronghold) {
+                        this.stronghold.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useTemples && this.scattered != null) {
-                synchronized (this.scattered) {
-                    this.scattered.generate(this.world, x, z, primer);
+                if (this.settings.useTemples && this.scattered != null) {
+                    synchronized (this.scattered) {
+                        this.scattered.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMonuments && this.monument != null) {
-                synchronized (this.monument) {
-                    this.monument.generate(this.world, x, z, primer);
+                if (this.settings.useMonuments && this.monument != null) {
+                    synchronized (this.monument) {
+                        this.monument.generate(this.world, x, z, primer);
+                    }
                 }
-            }
-            if (this.settings.useMansions && this.mansion != null) {
-                synchronized (this.mansion) {
-                    this.mansion.generate(this.world, x, z, primer);
+                if (this.settings.useMansions && this.mansion != null) {
+                    synchronized (this.mansion) {
+                        this.mansion.generate(this.world, x, z, primer);
+                    }
                 }
             }
         }
