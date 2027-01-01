@@ -73,6 +73,19 @@ public final class SchedulingManager {
      */
     private final Set<Long> dependencyOnly = ConcurrentHashMap.newKeySet();
 
+    /**
+     * Keys placed by {@link #demandPrewarm} (the spawn-grid prewarm
+     * set, q-superchunk-port-0603): dependency demand must not mark
+     * these dependency-only. Before this set existed, the spawn grid's
+     * own provideChunk walk raced ahead of the prewarm and trapped
+     * 121-174 of the 625 spawn chunks in the dependency-only /
+     * cascade-suppressed state, where the populate order gate read
+     * them as "not demanded" and let successors run first
+     * (seat-2 audit qp-sc0602-0639 route 2). Entries are removed when
+     * the holder is downgraded by {@link #reconcile}.
+     */
+    private final Set<Long> prewarmedKeys = ConcurrentHashMap.newKeySet();
+
     public SchedulingManager(ChunkSystem system, int workerThreads) {
         // The scheduler's deterministic key order is the populate start
         // order itself (PopulateOrder: z ascending, then x ascending),
@@ -112,8 +125,20 @@ public final class SchedulingManager {
      * demand lands on the same key.
      */
     public void demandDependency(long key, ChunkStage target) {
-        this.dependencyOnly.add(key);
+        if (!this.prewarmedKeys.contains(key)) {
+            this.dependencyOnly.add(key);
+        }
         this.scheduler.addTicket(key, target, PRIORITY_POPULATE);
+    }
+
+    /** True while {@code key}'s advancement is driven solely by dependency demand. */
+    public boolean isDependencyOnly(long key) {
+        return this.dependencyOnly.contains(key);
+    }
+
+    /** True while {@code key} belongs to the prewarm (spawn grid) set. */
+    public boolean isPrewarmed(long key) {
+        return this.prewarmedKeys.contains(key);
     }
 
     /**
@@ -127,18 +152,24 @@ public final class SchedulingManager {
 
     /** Places a high-priority BASE prewarm ticket (outranks populate so workers finish terrain first). */
     public void demandPrewarm(long key) {
+        this.prewarmedKeys.add(key);
         this.scheduler.addTicket(key, ChunkStage.BASE, PRIORITY_DEMAND - 1);
     }
 
     /**
-     * Places a ticket at a 4x4 graph-colored populate priority (50..65) so
-     * workers simultaneously pull chunks >= 4 apart with zero 3x3 lock contention.
+     * Places a populate ticket at the flat populate priority
+     * (q-superchunk-port-0603). The previous 4x4 graph coloring
+     * (priority 50..65 by {@code ((x & 3) << 2) | (z & 3)}) inverted
+     * the populate order on 75% of predecessor edges — a successor
+     * outranked its own predecessors — and, combined with the old
+     * spin-and-help start gate, was the largest seat-2 divergence
+     * source (audit qp-sc0602-0639 route 1). With a flat priority the
+     * scheduler's PopulateOrder.KEY_ORDER tie-break dispatches
+     * populates in the fixed order itself, and the dispatch-time
+     * gate in ChunkStage.POPULATED enforces it exactly.
      */
     public void demandPopulate(long key) {
-        int x = (int) key;
-        int z = (int) (key >> 32);
-        int color = ((x & 3) << 2) | (z & 3);
-        this.scheduler.addTicket(key, ChunkStage.POPULATED, PRIORITY_POPULATE + color);
+        this.scheduler.addTicket(key, ChunkStage.POPULATED, PRIORITY_POPULATE);
     }
 
     /** Places a ring ticket at the distance-scaled ring priority. */
@@ -183,6 +214,7 @@ public final class SchedulingManager {
             }
             if (holder.getStatus().ordinal() >= ChunkStage.ACCESSIBLE.ordinal() && isGone.test(holder)) {
                 this.dependencyOnly.remove(key);
+                this.prewarmedKeys.remove(key);
                 onDowngrade.accept(key);
                 this.scheduler.downgradeToInitial(key);
             }

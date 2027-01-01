@@ -81,7 +81,16 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         /** Only steps that require the main thread. */
         MAIN,
         /** Any step (used by a waiting thread helping its own ticket). */
-        ANY
+        ANY,
+        /**
+         * Worker steps that do not advance a holder to the lifecycle's
+         * final status (q-superchunk-port-0603): used by a thread that
+         * is already executing a final-status body (a populate) and
+         * helps from inside it — helping another final-status body
+         * from there would nest final bodies and bypass the dispatch
+         * gate of the nested one.
+         */
+        WORKER_NON_FINAL
     }
 
     private final ItemStatus<K, V, Ctx>[] statuses;
@@ -897,11 +906,15 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
             if (!dependenciesSatisfiedLocked(candidate)) {
                 return false; // a dependency dropped after enqueue; stays queued until it recovers
             }
+            if (!next.isDispatchReady(this.context, candidate)) {
+                return false; // dispatch-time gate (e.g. populate start order); stays queued
+            }
             boolean main = next.requiresMainThread();
             return switch (filter) {
                 case WORKER -> !main;
                 case MAIN -> main;
                 case ANY -> true;
+                case WORKER_NON_FINAL -> !main && next != this.statuses[this.statuses.length - 1];
             };
         });
         if (holder != null) {

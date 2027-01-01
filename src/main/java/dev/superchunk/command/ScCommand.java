@@ -178,7 +178,7 @@ public final class ScCommand extends CommandBase {
     }
 
     /** C2ME chunk system state: pending demand and lifetime stage counters. */
-    private static String describeChunkSystem() {
+    public static String describeChunkSystem() {
         java.util.List<dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystem> systems =
                 dev.superchunk.com.ishland.c2me.rewrites.chunksystem.common.ChunkSystems.all();
         if (systems.isEmpty()) {
