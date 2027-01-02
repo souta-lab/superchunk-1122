@@ -31,6 +31,17 @@ import java.util.Random;
 public final class ParallelOverworldGenerator {
 
     private static final Logger LOGGER = LogManager.getLogger("SuperChunk-ParallelGen");
+    /**
+     * Serialises {@code ChunkGeneratorOverworld.replaceBiomeBlocks} across
+     * worker threads (q-superchunk-port-0711): vanilla {@link Biome} subclasses
+     * ({@code BiomeSavannaMutated}, {@code BiomeHills}, {@code BiomeTaiga},
+     * {@code BiomeMesa}) mutate shared {@code topBlock}/{@code fillerBlock}
+     * (and mesa band/noise) fields on the JVM-wide singleton {@code Biome}
+     * instances inside {@code genTerrainBlocks}. Concurrent calls race on
+     * those fields and corrupt stone/dirt/coarse_dirt/sand columns even in
+     * unpopulated frontier chunks.
+     */
+    private static final Object SURFACE_LOCK = new Object();
 
     private static final class Fields {
         static final Field RAND = find("rand", "field_185990_i");
@@ -189,7 +200,9 @@ public final class ParallelOverworldGenerator {
         ChunkPrimer primer = new ChunkPrimer();
         ws.gen.setBlocksInChunk(x, z, primer);
         ws.biomes = this.world.getBiomeProvider().getBiomes(ws.biomes, x * 16, z * 16, 16, 16);
-        ws.gen.replaceBiomeBlocks(x, z, primer, ws.biomes);
+        synchronized (SURFACE_LOCK) {
+            ws.gen.replaceBiomeBlocks(x, z, primer, ws.biomes);
+        }
 
         if (this.settings.useCaves) {
             ws.cave.generate(this.world, x, z, primer);

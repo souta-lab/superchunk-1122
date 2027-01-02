@@ -480,6 +480,15 @@ public final class StatusAdvancingScheduler<K, V, Ctx> {
         return evicted;
     }
 
+    public void signalWorkAvailable() {
+        this.lock.lock();
+        try {
+            this.workAvailable.signalAll();
+        } finally {
+            this.lock.unlock();
+        }
+    }
+
     public void shutdown() {
         this.shutdown = true;
         this.lock.lock();

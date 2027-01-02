@@ -44,6 +44,16 @@ public abstract class MinecraftServerSpawnMixin {
         }
         if (system != null) {
             system.prewarmSpawnGrid(spawn.getX(), spawn.getZ());
+        } else {
+            ChunkSystem.endSpawnPositionInit(overworld);
+        }
+    }
+
+    @Inject(method = "initialWorldChunkLoad", at = @At("RETURN"))
+    private void superchunk$endSpawnPrewarmHold(CallbackInfo ci) {
+        WorldServer overworld = DimensionManager.getWorld(0);
+        if (overworld != null) {
+            ChunkSystem.endSpawnPositionInit(overworld);
         }
     }
 }

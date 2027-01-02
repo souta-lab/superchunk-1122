@@ -261,6 +261,11 @@ public final class SchedulingManager {
         return this.scheduler.holderCount();
     }
 
+    /** Wakes waiting worker threads (e.g. when a dispatch-time gate opens). */
+    public void signalWorkAvailable() {
+        this.scheduler.signalWorkAvailable();
+    }
+
     public void shutdown() {
         this.scheduler.shutdown();
     }

@@ -6,7 +6,9 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import net.minecraft.world.biome.Biome;
 import net.minecraft.world.biome.BiomeDecorator;
+import net.minecraft.world.biome.BiomePlains;
 import net.minecraft.world.gen.ChunkGeneratorSettings;
+import net.minecraft.world.gen.NoiseGeneratorPerlin;
 import net.minecraft.world.gen.feature.WorldGenerator;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -94,8 +96,13 @@ public abstract class BiomeDecoratorDecorationStepCacheMixin {
 
     @Unique
     private BiomeDecorator superchunk$cloneForWorker() {
-        BiomeDecorator self = (BiomeDecorator) (Object) this;
         BiomeDecorator copy = new BiomeDecorator();
+        superchunk$syncConfigFrom((BiomeDecorator) (Object) this, copy);
+        return copy;
+    }
+
+    @Unique
+    private static void superchunk$syncConfigFrom(BiomeDecorator self, BiomeDecorator copy) {
         copy.waterlilyPerChunk = self.waterlilyPerChunk;
         copy.treesPerChunk = self.treesPerChunk;
         copy.extraTreeChance = self.extraTreeChance;
@@ -110,7 +117,28 @@ public abstract class BiomeDecoratorDecorationStepCacheMixin {
         copy.clayPerChunk = self.clayPerChunk;
         copy.bigMushroomsPerChunk = self.bigMushroomsPerChunk;
         copy.generateFalls = self.generateFalls;
-        return copy;
+    }
+
+    @Unique
+    private static void superchunk$applyDeterministicPlainsCounts(BiomeDecorator local, Biome biome, BlockPos pos) {
+        // BiomePlains.decorate mutates singleton Biomes.PLAINS.decorator.flowersPerChunk
+        // and grassPerChunk per chunk before calling super.decorate; recompute them
+        // deterministically on the worker-local decorator so concurrent Plains workers
+        // never race on the singleton decorator's counts (q-superchunk-port-0711).
+        if (biome != null && biome.getClass() == BiomePlains.class && pos != null) {
+            NoiseGeneratorPerlin grassNoise = BiomeNoiseAccessor.superchunk$getGrassColorNoise();
+            if (grassNoise != null) {
+                double d0 = grassNoise.getValue((double) (pos.getX() + 8) / 200.0D,
+                        (double) (pos.getZ() + 8) / 200.0D);
+                if (d0 < -0.8D) {
+                    local.flowersPerChunk = 15;
+                    local.grassPerChunk = 5;
+                } else {
+                    local.flowersPerChunk = 4;
+                    local.grassPerChunk = 10;
+                }
+            }
+        }
     }
 
     @Inject(method = "decorate(Lnet/minecraft/world/World;Ljava/util/Random;Lnet/minecraft/world/biome/Biome;Lnet/minecraft/util/math/BlockPos;)V",
@@ -127,7 +155,10 @@ public abstract class BiomeDecoratorDecorationStepCacheMixin {
             if (local == null) {
                 local = superchunk$cloneForWorker();
                 this.superchunk$workerDecorator.set(local);
+            } else {
+                superchunk$syncConfigFrom((BiomeDecorator) (Object) this, local);
             }
+            superchunk$applyDeterministicPlainsCounts(local, biome, pos);
             SUPERCHUNK_IN_WORKER_CLONE.set(Boolean.TRUE);
             try {
                 local.decorate(worldIn, random, biome, pos);

@@ -218,6 +218,18 @@ public final class ChunkSystem {
     private final Long2ObjectMap<Chunk> loadedChunks;
     private static final java.util.Map<ChunkProviderServer, ChunkSystem> BY_PROVIDER =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    /**
+     * Worlds currently inside {@code WorldServer.createSpawnPosition} and
+     * awaiting {@link #prewarmSpawnGrid} (q-superchunk-port-0711): while a
+     * world is in this set, {@link #isPopulateOrderReady} holds back
+     * {@code POPULATED} dispatch so chunks probed during spawn-point search
+     * (e.g. {@code (16..19, 9..10)}) cannot populate out of
+     * {@link PopulateOrder} before {@code prewarmSpawnGrid} registers all
+     * 625 spawn-grid keys in {@code prewarmedKeys}. Weak keys prevent leaks.
+     */
+    private static final java.util.Set<WorldServer> WORLDS_AWAITING_SPAWN_PREWARM =
+            java.util.Collections.synchronizedSet(
+                    java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>()));
 
     private final ReentrantLock genLock;
     private final ParallelOverworldGenerator parallelOverworld;
@@ -330,6 +342,39 @@ public final class ChunkSystem {
     }
 
     /**
+     * Marks {@code world} as undergoing {@code createSpawnPosition} so
+     * {@code POPULATED} dispatch waits until {@link #prewarmSpawnGrid} has
+     * populated {@code prewarmedKeys} (q-superchunk-port-0711).
+     */
+    public static void beginSpawnPositionInit(WorldServer world) {
+        if (world != null) {
+            WORLDS_AWAITING_SPAWN_PREWARM.add(world);
+        }
+    }
+
+    /**
+     * Clears the pre-prewarm {@code POPULATED} dispatch hold for {@code world}
+     * and wakes waiting scheduler workers (q-superchunk-port-0711).
+     */
+    public static void endSpawnPositionInit(WorldServer world) {
+        if (world == null) {
+            return;
+        }
+        if (WORLDS_AWAITING_SPAWN_PREWARM.remove(world)) {
+            ChunkProviderServer provider = world.getChunkProvider();
+            ChunkSystem system = provider != null ? BY_PROVIDER.get(provider) : null;
+            if (system != null) {
+                system.scheduling.signalWorkAvailable();
+            }
+        }
+    }
+
+    /** True while this world is still between {@code createSpawnPosition} and {@code prewarmSpawnGrid}. */
+    boolean isAwaitingSpawnPrewarm() {
+        return this.world != null && WORLDS_AWAITING_SPAWN_PREWARM.contains(this.world);
+    }
+
+    /**
      * Pre-submits the 25x25 vanilla spawn grid into the scheduler at high
      * BASE priority so all CPU workers generate the spawn region in parallel.
      *
@@ -381,6 +426,7 @@ public final class ChunkSystem {
                 this.scheduling.demandPrewarm(key);
             }
         }
+        endSpawnPositionInit(this.world);
     }
 
     // ------------------------------------------------------------------
@@ -681,6 +727,9 @@ public final class ChunkSystem {
 
     /** Drains queued main-thread (ACCESSIBLE) steps. Called at provider tick head. */
     public void onTickStart() {
+        if (isAwaitingSpawnPrewarm()) {
+            endSpawnPositionInit(this.world);
+        }
         this.scheduling.drainMain(MAIN_DRAIN_BUDGET);
     }
 
@@ -1305,6 +1354,9 @@ public final class ChunkSystem {
      * determinism observably instead of stalling decoration forever.
      */
     public boolean isPopulateOrderReady(long key) {
+        if (isAwaitingSpawnPrewarm()) {
+            return false;
+        }
         int x = (int) key;
         int z = (int) (key >> 32);
         for (long predecessorKey : PopulateOrder.predecessors(x, z)) {

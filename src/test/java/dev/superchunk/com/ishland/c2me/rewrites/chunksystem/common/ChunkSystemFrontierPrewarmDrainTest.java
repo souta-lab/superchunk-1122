@@ -205,6 +205,84 @@ class ChunkSystemFrontierPrewarmDrainTest {
         assertFalse(h.scheduling().hasPendingAccessible());
     }
 
+    @Test
+    void q0711_spawnInitHoldBlocksPopulatedDispatchUntilPrewarmMarksPredecessors() throws Exception {
+        TestHarness h = TestHarness.create();
+        int spawnX = 346;
+        int spawnZ = 169;
+        long key16_9 = ChunkPos.asLong(16, 9);
+        long pred15_8 = ChunkPos.asLong(15, 8);
+        long pred16_8 = ChunkPos.asLong(16, 8);
+        long pred17_8 = ChunkPos.asLong(17, 8);
+        long pred15_9 = ChunkPos.asLong(15, 9);
+
+        // Simulate WorldServer.createSpawnPosition() HEAD setting the pre-prewarm hold.
+        ChunkSystem.beginSpawnPositionInit(h.world);
+        try {
+            assertTrue(h.system.isAwaitingSpawnPrewarm(),
+                    "world must report awaiting spawn prewarm after beginSpawnPositionInit");
+
+            // Simulate createSpawnPosition() demanding (16, 9) and its E/S/SE
+            // populate dependencies becoming ACCESSIBLE before prewarmSpawnGrid() runs.
+            h.scheduling().demand(key16_9, ChunkStage.ACCESSIBLE);
+            h.drainAllWorkerNonFinalAndMain();
+
+            assertTrue(h.loadedChunks.containsKey(key16_9), "(16,9) must register ACCESSIBLE during spawn init");
+            assertTrue(h.loadedChunks.containsKey(ChunkPos.asLong(17, 9)), "(17,9) dep must register");
+            assertTrue(h.loadedChunks.containsKey(ChunkPos.asLong(16, 10)), "(16,10) dep must register");
+            assertTrue(h.loadedChunks.containsKey(ChunkPos.asLong(17, 10)), "(17,10) dep must register");
+
+            // Before prewarmSpawnGrid, (16,9) must NOT dispatch POPULATED even though
+            // its E/S/SE dependencies are satisfied and predecessors have no holders yet.
+            assertFalse(h.system.isPopulateOrderReady(key16_9),
+                    "isPopulateOrderReady must hold back (16,9) while awaiting spawn prewarm");
+            assertFalse(h.scheduling().executeOne(StatusAdvancingScheduler.TaskFilter.WORKER),
+                    "scheduler must not dispatch POPULATED for (16,9) before prewarmSpawnGrid");
+            assertEquals(ChunkStage.ACCESSIBLE, h.scheduling().holder(key16_9).getStatus(),
+                    "(16,9) must remain at ACCESSIBLE until prewarmSpawnGrid completes");
+
+            // Now initialWorldChunkLoad() runs prewarmSpawnGrid(346, 169).
+            h.system.prewarmSpawnGrid(spawnX, spawnZ);
+            assertFalse(h.system.isAwaitingSpawnPrewarm(),
+                    "prewarmSpawnGrid must clear the awaiting-spawn-prewarm hold");
+
+            // Because prewarmSpawnGrid registered all 625 grid keys in prewarmedKeys
+            // BEFORE clearing the hold, (16,9) is STILL blocked by its 4 predecessors.
+            assertFalse(h.system.isPopulateOrderReady(key16_9),
+                    "(16,9) must now be blocked by prewarmed predecessors (15..17,8) and (15,9)");
+
+            // Adopting all 4 predecessors as POPULATED unblocks (16,9).
+            for (long pred : new long[]{pred15_8, pred16_8, pred17_8, pred15_9}) {
+                Chunk c = new Chunk(h.world, (int) pred, (int) (pred >> 32));
+                h.scheduling().adopt(pred, ChunkStage.POPULATED, c);
+            }
+            assertTrue(h.system.isPopulateOrderReady(key16_9),
+                    "(16,9) must become dispatch-ready once all 4 PopulateOrder predecessors complete");
+        } finally {
+            ChunkSystem.endSpawnPositionInit(h.world);
+        }
+    }
+
+    @Test
+    void q0711_onTickStartReleasesSpawnInitHoldAsLivenessSafetyNet() throws Exception {
+        TestHarness h = TestHarness.create();
+        long key = ChunkPos.asLong(16, 9);
+        ChunkSystem.beginSpawnPositionInit(h.world);
+        try {
+            assertTrue(h.system.isAwaitingSpawnPrewarm());
+            assertFalse(h.system.isPopulateOrderReady(key));
+
+            // Even if prewarmSpawnGrid was never called, the first tick releases the hold.
+            h.system.onTickStart();
+            assertFalse(h.system.isAwaitingSpawnPrewarm(),
+                    "onTickStart must release any leftover spawn-init hold");
+            assertTrue(h.system.isPopulateOrderReady(key),
+                    "once released with no blocking predecessors, order gate must open");
+        } finally {
+            ChunkSystem.endSpawnPositionInit(h.world);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Minimal allocation-only test harness (mirrors K2SiteCDeterministicTest)
     // ------------------------------------------------------------------
