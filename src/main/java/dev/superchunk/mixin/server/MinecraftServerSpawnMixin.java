@@ -75,6 +75,13 @@ public abstract class MinecraftServerSpawnMixin {
         if (system != null) {
             BlockPos spawn = overworld.getSpawnPoint();
             system.awaitSpawnGridPopulated(spawn.getX(), spawn.getZ(), 180_000L);
+            // q-superchunk-port-0714: the grid wait does not cover the
+            // populate-dependency frontier ring outside the grid; those
+            // holders finished POPULATED only during the post-Done tick
+            // window in q-0713 (diag 625 -> stopping 628) and produced the
+            // remaining frontier Class A diffs. Wait for every outstanding
+            // POPULATED demand as well, bounded at 60s.
+            system.awaitDemandedPopulated(60_000L);
         }
     }
 }

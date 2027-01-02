@@ -1820,6 +1820,82 @@ public final class ChunkSystem {
     }
 
     /**
+     * Count of holders whose populate has been demanded (target status at
+     * least POPULATED) but has not completed yet. This is the frontier set:
+     * grid-edge populate cascades demand POPULATED for one ring of chunks
+     * outside the 25x25 spawn grid, and those holders are not covered by
+     * {@link #awaitSpawnGridPopulated}.
+     */
+    public int countDemandedPopulatePending() {
+        int pending = 0;
+        for (Long key : this.scheduling.scheduler().holderKeys()) {
+            ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.scheduler().getHolder(key);
+            if (holder != null
+                    && holder.getTargetStatus().ordinal() >= ChunkStage.POPULATED.ordinal()
+                    && holder.getStatus().ordinal() < ChunkStage.POPULATED.ordinal()) {
+                pending++;
+            }
+        }
+        return pending;
+    }
+
+    /**
+     * Frontier POPULATED completion wait (q-superchunk-port-0714): helps the
+     * scheduler from the calling (server) thread until every holder with an
+     * outstanding POPULATED demand has completed, or the deadline passes.
+     * q-0713 closed the spawn grid itself (625/625 before Done), but the
+     * census still showed Class A diffs in exactly the 3 frontier chunks
+     * whose populate only completed during the post-Done tick window
+     * (diag populated=625, stopping populated=628): their decoration and
+     * scheduled block updates landed after Done, while the vanilla
+     * reference had settled them before Done, so random/scheduled tick
+     * outcomes diverged (grass-&gt;dirt, water flow). Waiting for the
+     * demanded frontier here moves that populate into the same pre-Done
+     * phase as the grid. Bounded like {@link #awaitSpawnGridPopulated}:
+     * on timeout, or when the pending count has not decreased for
+     * {@code stallBreakMs}, it returns the pending count reached and
+     * startup proceeds (degraded, never a hang).
+     *
+     * @return number of demanded-populate holders still pending on return
+     *         (0 = all demanded populate completed)
+     */
+    public int awaitDemandedPopulated(long timeoutMs) {
+        final long stallBreakMs = 15_000L;
+        long startNs = System.nanoTime();
+        long deadline = startNs + Math.max(0L, timeoutMs) * 1_000_000L;
+        int lastPending = Integer.MAX_VALUE;
+        long lastDecreaseNs = startNs;
+        while (true) {
+            int pending = countDemandedPopulatePending();
+            long nowNs = System.nanoTime();
+            if (pending < lastPending) {
+                lastPending = pending;
+                lastDecreaseNs = nowNs;
+            }
+            if (pending <= 0) {
+                LOGGER.info("ChunkSystem demanded POPULATED complete before Done: "
+                        + "pending=0 elapsedMs={}",
+                        (nowNs - startNs) / 1_000_000L);
+                return 0;
+            }
+            if (nowNs >= deadline || nowNs - lastDecreaseNs >= stallBreakMs * 1_000_000L) {
+                LOGGER.warn("ChunkSystem demanded POPULATED wait ended before Done: "
+                        + "pending={} elapsedMs={} (startup proceeds degraded)",
+                        pending, (nowNs - startNs) / 1_000_000L);
+                return pending;
+            }
+            if (!helpOneTask()) {
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return countDemandedPopulatePending();
+                }
+            }
+        }
+    }
+
+    /**
      * Neighbourhood populated query for the strict save guard
      * (q-superchunk-port-0397, census301 Phase 1A unit D): true iff no
      * POPULATED cascade from (x, z) can still write into its 2x2 target

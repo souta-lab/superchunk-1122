@@ -307,6 +307,40 @@ class ChunkSystemFrontierPrewarmDrainTest {
     }
 
     @Test
+    void q0714_awaitDemandedPopulatedReturnsZeroWhenNoPopulateDemandOutstanding() throws Exception {
+        TestHarness h = TestHarness.create();
+        // One POPULATED holder and one ACCESSIBLE-only dependency holder:
+        // neither is a demanded-but-incomplete populate.
+        long doneKey = ChunkPos.asLong(40, 40);
+        h.scheduling().adopt(doneKey, ChunkStage.POPULATED,
+                new Chunk(h.world, (int) doneKey, (int) (doneKey >> 32)));
+        h.scheduling().demandDependency(ChunkPos.asLong(41, 40), ChunkStage.ACCESSIBLE);
+        assertEquals(0, h.system.countDemandedPopulatePending());
+        long startNs = System.nanoTime();
+        int pending = h.system.awaitDemandedPopulated(5_000L);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertEquals(0, pending, "no outstanding populate demand must report 0 pending");
+        assertTrue(elapsedMs < 4_000L,
+                "no-demand wait must return immediately (took " + elapsedMs + "ms)");
+    }
+
+    @Test
+    void q0714_awaitDemandedPopulatedTimesOutBoundedWithPendingCount() throws Exception {
+        TestHarness h = TestHarness.create();
+        // A POPULATED demand on a chunkless key can never complete in this
+        // harness, so the wait must end via its deadline with pending=1.
+        long stuckKey = ChunkPos.asLong(50, 50);
+        h.scheduling().demand(stuckKey, ChunkStage.POPULATED);
+        assertEquals(1, h.system.countDemandedPopulatePending());
+        long startNs = System.nanoTime();
+        int pending = h.system.awaitDemandedPopulated(300L);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertEquals(1, pending, "timeout must return the pending count reached");
+        assertTrue(elapsedMs >= 250L && elapsedMs < 10_000L,
+                "wait must be bounded by its deadline (took " + elapsedMs + "ms)");
+    }
+
+    @Test
     void q0711_onTickStartReleasesSpawnInitHoldAsLivenessSafetyNet() throws Exception {
         TestHarness h = TestHarness.create();
         long key = ChunkPos.asLong(16, 9);
