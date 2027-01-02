@@ -95,6 +95,8 @@ public final class ChunkSystem {
 
     /** Main-thread registrations drained per provider tick. */
     private static final int MAIN_DRAIN_BUDGET = 32;
+    /** Maximum time (ms) spent draining pending ACCESSIBLE registrations before shutdown save. */
+    static final long SHUTDOWN_ACCESSIBLE_DRAIN_BUDGET_MS = 10_000L;
     /** Settled BASE (materialised, unregistered) chunks kept as a prefetch cache. */
     private static final int BASE_CACHE_LIMIT = 1024;
     /** Watchdog for the provideChunk helping loop; on expiry the vanilla inline path runs. */
@@ -330,6 +332,18 @@ public final class ChunkSystem {
     /**
      * Pre-submits the 25x25 vanilla spawn grid into the scheduler at high
      * BASE priority so all CPU workers generate the spawn region in parallel.
+     *
+     * <p>Fix (q-superchunk-port-0709, Seat B): {@code WorldServer.createSpawnPosition()}
+     * runs before {@code initialWorldChunkLoad()} invokes this method and may
+     * already have loaded spawn-area chunks — and their east/south/SE
+     * populate dependencies inside the 25x25 grid — before {@code prewarmedKeys}
+     * was populated, trapping those internal chunks in {@code dependencyOnly} /
+     * {@code cascadeSuppressed}. Pass 1 marks every key in the 25x25 grid as
+     * prewarmed (clearing {@code dependencyOnly} and {@code cascadeSuppressed})
+     * before Pass 2 places any tickets; Pass 2 ensures already-registered/loaded
+     * grid chunks also receive populate demand (or POPULATED adoption if already
+     * terrain-populated), while not-yet-loaded grid chunks receive the BASE
+     * prewarm ticket.
      */
     public void prewarmSpawnGrid(int spawnX, int spawnZ) {
         for (int k = -192; k <= 192; k += 16) {
@@ -337,7 +351,31 @@ public final class ChunkSystem {
                 int cx = (spawnX + k) >> 4;
                 int cz = (spawnZ + l) >> 4;
                 long key = ChunkPos.asLong(cx, cz);
-                if (this.registeredChunks.containsKey(key) || this.loadedChunks.containsKey(key)) {
+                this.scheduling.markPrewarmed(key);
+                if (this.cascadeSuppressed.remove(key)) {
+                    STAT_DEP_PROMOTED.incrementAndGet();
+                }
+            }
+        }
+        for (int k = -192; k <= 192; k += 16) {
+            for (int l = -192; l <= 192; l += 16) {
+                int cx = (spawnX + k) >> 4;
+                int cz = (spawnZ + l) >> 4;
+                long key = ChunkPos.asLong(cx, cz);
+                Chunk existing = this.loadedChunks.get(key);
+                if (existing == null) {
+                    existing = this.registeredChunks.get(key);
+                }
+                if (existing != null) {
+                    this.registeredChunks.putIfAbsent(key, existing);
+                    if (existing.isTerrainPopulated()) {
+                        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+                        if (holder == null || holder.getStatus().ordinal() < ChunkStage.POPULATED.ordinal()) {
+                            this.scheduling.adopt(key, ChunkStage.POPULATED, existing);
+                        }
+                    } else {
+                        submitPopulateSingle(cx, cz);
+                    }
                     continue;
                 }
                 this.scheduling.demandPrewarm(key);
@@ -644,6 +682,47 @@ public final class ChunkSystem {
     /** Drains queued main-thread (ACCESSIBLE) steps. Called at provider tick head. */
     public void onTickStart() {
         this.scheduling.drainMain(MAIN_DRAIN_BUDGET);
+    }
+
+    /**
+     * Drains pending {@link ChunkStage#ACCESSIBLE} registration tasks on the
+     * owner (server) thread before shutdown {@code saveChunks(true)} snapshots
+     * {@code loadedChunks} (q-superchunk-port-0709, {@code only_off=23} fix).
+     *
+     * @return total number of MAIN registration tasks drained
+     */
+    public int drainPendingAccessibleForShutdown() {
+        return drainPendingAccessibleForShutdown(SHUTDOWN_ACCESSIBLE_DRAIN_BUDGET_MS);
+    }
+
+    int drainPendingAccessibleForShutdown(long maxBudgetMs) {
+        if (Thread.currentThread() != this.ownerThread) {
+            return 0;
+        }
+        int drained = this.scheduling.drainMain(Integer.MAX_VALUE);
+        if (!this.scheduling.hasPendingAccessible()) {
+            if (drained > 0) {
+                LOGGER.info("ChunkSystem: drained {} pending ACCESSIBLE registration(s) before shutdown save",
+                        drained);
+            }
+            return drained;
+        }
+        long deadline = System.nanoTime() + Math.max(0L, maxBudgetMs) * 1_000_000L;
+        while (this.scheduling.hasPendingAccessible() && System.nanoTime() < deadline) {
+            int step = this.scheduling.drainMain(Integer.MAX_VALUE);
+            drained += step;
+            if (step == 0) {
+                if (!this.scheduling.executeOne(StatusAdvancingScheduler.TaskFilter.WORKER_NON_FINAL)) {
+                    LockSupport.parkNanos(50_000L);
+                }
+            }
+        }
+        drained += this.scheduling.drainMain(Integer.MAX_VALUE);
+        if (drained > 0) {
+            LOGGER.info("ChunkSystem: drained {} pending ACCESSIBLE registration(s) before shutdown save",
+                    drained);
+        }
+        return drained;
     }
 
     /**

@@ -82,6 +82,8 @@ class PopulatedSaveGuardContractTest {
                 "strict form must cover the four corner neighbours (unit D-prime 3x3)");
         assertTrue(source.contains(": new int[][]{{0, 0}};"),
                 "non-strict form must guard only the chunk itself");
+        assertFalse(source.contains("(d[0] == 0 && d[1] == 0)"),
+                "self (0,0) must also use isNeighbourCascadeSettled so cascadeSuppressed frontier chunks do not force populate (q-0709 Seat A)");
     }
 
     @Test
@@ -97,6 +99,10 @@ class PopulatedSaveGuardContractTest {
                 "ChunkProviderServerMixin must re-mark skipped chunks dirty at saveChunks RETURN (V1)");
         assertTrue(pool.contains("superchunk$drainSkippedOnShutdown"),
                 "ChunkProviderServerMixin must drain skipped chunks on shutdown save (q-0583)");
+        assertTrue(pool.contains("superchunk$drainAccessibleBeforeShutdownSave"),
+                "ChunkProviderServerMixin must drain pending ACCESSIBLE registrations at saveChunks HEAD on shutdown (q-0709)");
+        assertTrue(pool.contains("drainPendingAccessibleForShutdown"),
+                "ChunkProviderServerMixin must delegate shutdown ACCESSIBLE drain to ChunkSystem (q-0709)");
         assertTrue(pool.contains("dev/superchunk/chunkio/PopulatedSaveGuardSupport"),
                 "the hooks must delegate the decision to PopulatedSaveGuardSupport");
     }
@@ -131,6 +137,8 @@ class PopulatedSaveGuardContractTest {
                 "ChunkSystem must expose the bounded populated wait (q-0357)");
         assertTrue(pool.contains("submitPopulateSingle"),
                 "ChunkSystem.awaitPopulated must demand single-chunk populate without 3x3 crawl (q-0591)");
+        assertTrue(pool.contains("drainPendingAccessibleForShutdown"),
+                "ChunkSystem must expose shutdown ACCESSIBLE registration drain (q-0709)");
     }
 
     @Test

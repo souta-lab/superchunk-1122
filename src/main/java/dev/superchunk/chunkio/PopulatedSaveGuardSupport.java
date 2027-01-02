@@ -300,10 +300,12 @@ public final class PopulatedSaveGuardSupport {
         for (int[] d : sources) {
             int sx = chunk.x + d[0];
             int sz = chunk.z + d[1];
-            boolean settled = (d[0] == 0 && d[1] == 0)
-                    ? system.isPopulated(sx, sz)
-                    : system.isNeighbourCascadeSettled(sx, sz);
-            if (!settled) {
+            // q-superchunk-port-0709 (Seat A): self (0,0) also uses
+            // isNeighbourCascadeSettled so cascadeSuppressed dependency-only
+            // frontier chunks (cx=34/cz=23, targetStatus < POPULATED) are
+            // treated as settled for themselves instead of provoking
+            // hash-order submitPopulateSingle during saveChunks.
+            if (!system.isNeighbourCascadeSettled(sx, sz)) {
                 anyPending = true;
                 break;
             }
@@ -329,10 +331,7 @@ public final class PopulatedSaveGuardSupport {
             for (int[] d : sources) {
                 int sx = chunk.x + d[0];
                 int sz = chunk.z + d[1];
-                boolean settled = (d[0] == 0 && d[1] == 0)
-                        ? system.isPopulated(sx, sz)
-                        : system.isNeighbourCascadeSettled(sx, sz);
-                if (settled) {
+                if (system.isNeighbourCascadeSettled(sx, sz)) {
                     continue;
                 }
                 long remainingMs = (deadlineNanos - System.nanoTime()) / 1_000_000L;

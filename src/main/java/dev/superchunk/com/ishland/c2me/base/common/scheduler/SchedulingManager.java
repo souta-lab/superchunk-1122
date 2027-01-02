@@ -150,9 +150,18 @@ public final class SchedulingManager {
         return this.dependencyOnly.remove(key);
     }
 
+    /**
+     * Marks {@code key} as part of the spawn-grid prewarm set and clears any
+     * prior {@link #dependencyOnly} marker (q-superchunk-port-0709, Seat B).
+     */
+    public void markPrewarmed(long key) {
+        this.prewarmedKeys.add(key);
+        this.dependencyOnly.remove(key);
+    }
+
     /** Places a high-priority BASE prewarm ticket (outranks populate so workers finish terrain first). */
     public void demandPrewarm(long key) {
-        this.prewarmedKeys.add(key);
+        markPrewarmed(key);
         this.scheduler.addTicket(key, ChunkStage.BASE, PRIORITY_DEMAND - 1);
     }
 
@@ -189,6 +198,23 @@ public final class SchedulingManager {
     /** Drains queued main-thread steps; returns how many ran. */
     public int drainMain(int budget) {
         return this.scheduler.drainMainTasks(budget);
+    }
+
+    /**
+     * True when any holder still has unmet {@link ChunkStage#ACCESSIBLE}
+     * (or higher) demand and has not yet reached {@code ACCESSIBLE}
+     * (q-superchunk-port-0709, shutdown registration drain).
+     */
+    public boolean hasPendingAccessible() {
+        for (Long key : this.scheduler.holderKeys()) {
+            ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduler.getHolder(key);
+            if (holder != null
+                    && holder.getStatus().ordinal() < ChunkStage.ACCESSIBLE.ordinal()
+                    && holder.getTargetStatus().ordinal() >= ChunkStage.ACCESSIBLE.ordinal()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Executes one ready task matching {@code filter} on the calling thread. */

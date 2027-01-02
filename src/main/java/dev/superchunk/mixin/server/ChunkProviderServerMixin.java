@@ -513,6 +513,26 @@ public abstract class ChunkProviderServerMixin {
     }
 
     /**
+     * Shutdown ACCESSIBLE drain (q-superchunk-port-0709, {@code only_off=23}
+     * fix): before {@code saveChunks(true)} snapshots {@code loadedChunks}
+     * during server shutdown, drain all queued main-thread {@code ACCESSIBLE}
+     * registration tasks so every generated dependency-frontier chunk is
+     * registered in {@code loadedChunks} and included in the shutdown save
+     * snapshot.
+     */
+    @Inject(method = "saveChunks", at = @At("HEAD"))
+    private void superchunk$drainAccessibleBeforeShutdownSave(boolean all, CallbackInfoReturnable<Boolean> cir) {
+        if (!all || !dev.superchunk.chunkio.PopulatedSaveGuardSupport
+                .superchunk$isShuttingDown(this.world)) {
+            return;
+        }
+        ChunkSystem system = superchunk$chunkSystemIfPresent();
+        if (system != null) {
+            system.drainPendingAccessibleForShutdown();
+        }
+    }
+
+    /**
      * Point V1 companion: {@code saveChunks} calls
      * {@code chunk.setModified(false)} immediately after every
      * {@code saveChunkData} return, including guard-skipped chunks.
