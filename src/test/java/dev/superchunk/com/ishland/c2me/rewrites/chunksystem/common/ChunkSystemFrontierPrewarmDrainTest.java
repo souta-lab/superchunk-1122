@@ -264,6 +264,49 @@ class ChunkSystemFrontierPrewarmDrainTest {
     }
 
     @Test
+    void q0713_awaitSpawnGridPopulatedReturns625WhenGridComplete() throws Exception {
+        TestHarness h = TestHarness.create();
+        int spawnX = 346;
+        int spawnZ = 169;
+        // Adopt every spawn-grid chunk as POPULATED (ChunkPos.asLong packs
+        // x in the low word and z in the high word, as in the q0711 test).
+        for (int k = -192; k <= 192; k += 16) {
+            for (int l = -192; l <= 192; l += 16) {
+                int cx = (spawnX + k) >> 4;
+                int cz = (spawnZ + l) >> 4;
+                long key = ChunkPos.asLong(cx, cz);
+                h.scheduling().adopt(key, ChunkStage.POPULATED, new Chunk(h.world, cx, cz));
+            }
+        }
+        assertEquals(625, h.system.countSpawnGridPopulated(spawnX, spawnZ));
+        long startNs = System.nanoTime();
+        int populated = h.system.awaitSpawnGridPopulated(spawnX, spawnZ, 5_000L);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertEquals(625, populated, "complete grid must report 625 populated");
+        assertTrue(elapsedMs < 4_000L,
+                "complete grid must return immediately, not wait out the timeout (took " + elapsedMs + "ms)");
+    }
+
+    @Test
+    void q0713_awaitSpawnGridPopulatedTimesOutBoundedWithPartialCount() throws Exception {
+        TestHarness h = TestHarness.create();
+        int spawnX = 346;
+        int spawnZ = 169;
+        // Exactly one grid chunk populated; the other 624 have no holder and
+        // no chunk, so the wait can only end via its deadline.
+        long onlyKey = ChunkPos.asLong((spawnX - 192) >> 4, (spawnZ - 192) >> 4);
+        h.scheduling().adopt(onlyKey, ChunkStage.POPULATED,
+                new Chunk(h.world, (int) onlyKey, (int) (onlyKey >> 32)));
+        assertEquals(1, h.system.countSpawnGridPopulated(spawnX, spawnZ));
+        long startNs = System.nanoTime();
+        int populated = h.system.awaitSpawnGridPopulated(spawnX, spawnZ, 300L);
+        long elapsedMs = (System.nanoTime() - startNs) / 1_000_000L;
+        assertEquals(1, populated, "timeout must return the partial populated count reached");
+        assertTrue(elapsedMs >= 250L && elapsedMs < 10_000L,
+                "wait must be bounded by its deadline (took " + elapsedMs + "ms)");
+    }
+
+    @Test
     void q0711_onTickStartReleasesSpawnInitHoldAsLivenessSafetyNet() throws Exception {
         TestHarness h = TestHarness.create();
         long key = ChunkPos.asLong(16, 9);

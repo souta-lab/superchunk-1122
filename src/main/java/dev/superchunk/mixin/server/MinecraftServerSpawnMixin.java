@@ -49,11 +49,32 @@ public abstract class MinecraftServerSpawnMixin {
         }
     }
 
+    /**
+     * q-superchunk-port-0713: before {@code initialWorldChunkLoad} returns
+     * (and therefore before the caller logs {@code Done} and the first
+     * server tick runs), wait until the prewarmed spawn grid has completed
+     * POPULATED. Without this wait, populate finished during post-Done
+     * ticking / shutdown drain and random ticks on already-loaded frontier
+     * chunks diverged between runs (q-0712 RESULT §3.2/§5).
+     */
     @Inject(method = "initialWorldChunkLoad", at = @At("RETURN"))
     private void superchunk$endSpawnPrewarmHold(CallbackInfo ci) {
         WorldServer overworld = DimensionManager.getWorld(0);
-        if (overworld != null) {
-            ChunkSystem.endSpawnPositionInit(overworld);
+        if (overworld == null) {
+            return;
+        }
+        ChunkSystem.endSpawnPositionInit(overworld);
+        if (!SuperChunkMod.config().chunkSystemEnabled()) {
+            return;
+        }
+        ChunkProviderServer provider = overworld.getChunkProvider();
+        if (provider == null) {
+            return;
+        }
+        ChunkSystem system = ChunkSystem.getOrCreateForSpawn(provider);
+        if (system != null) {
+            BlockPos spawn = overworld.getSpawnPoint();
+            system.awaitSpawnGridPopulated(spawn.getX(), spawn.getZ(), 180_000L);
         }
     }
 }

@@ -1747,6 +1747,78 @@ public final class ChunkSystem {
         }
     }
 
+    /** True iff the spawn-grid chunk at {@code key} has completed POPULATED. */
+    private boolean isSpawnGridChunkPopulated(long key) {
+        Chunk chunk = this.loadedChunks.get(key);
+        if (chunk == null) {
+            chunk = this.registeredChunks.get(key);
+        }
+        if (chunk != null && chunk.isTerrainPopulated()) {
+            return true;
+        }
+        ItemHolder<Long, Chunk, ChunkSystem> holder = this.scheduling.holder(key);
+        return holder != null
+                && holder.getStatus().ordinal() >= ChunkStage.POPULATED.ordinal();
+    }
+
+    /** Number of the 625 spawn-grid chunks that have completed POPULATED. */
+    public int countSpawnGridPopulated(int spawnX, int spawnZ) {
+        int populated = 0;
+        for (int k = -192; k <= 192; k += 16) {
+            for (int l = -192; l <= 192; l += 16) {
+                long key = ChunkPos.asLong((spawnX + k) >> 4, (spawnZ + l) >> 4);
+                if (isSpawnGridChunkPopulated(key)) {
+                    populated++;
+                }
+            }
+        }
+        return populated;
+    }
+
+    /**
+     * Spawn-grid POPULATED completion wait (q-superchunk-port-0713): helps
+     * the scheduler from the calling (server) thread until every chunk of
+     * the 25x25 spawn grid prewarmed by {@link #prewarmSpawnGrid} has
+     * completed POPULATED, or the deadline passes. Called at the RETURN of
+     * {@code MinecraftServer.initialWorldChunkLoad()} — i.e. before the
+     * caller logs {@code Done} and before the first server tick — so grid
+     * populate can no longer spill into post-Done ticking / shutdown drain
+     * (q-0712: Done at populated=0, Time=25 vs 36 between runs, frontier
+     * (13,23)/(14,23) grass-&gt;dirt diffs from random ticks on loaded
+     * frontier chunks, total_s 75s -&gt; 97-103s). Bounded like
+     * {@link #awaitPopulated}: on timeout it returns the populated count
+     * reached and startup proceeds (degraded, never a hang).
+     *
+     * @return number of spawn-grid chunks populated on return (625 = all)
+     */
+    public int awaitSpawnGridPopulated(int spawnX, int spawnZ, long timeoutMs) {
+        long startNs = System.nanoTime();
+        long deadline = startNs + Math.max(0L, timeoutMs) * 1_000_000L;
+        while (true) {
+            int populated = countSpawnGridPopulated(spawnX, spawnZ);
+            if (populated >= 625) {
+                LOGGER.info("ChunkSystem spawn grid POPULATED complete before Done: "
+                        + "populated={}/625 elapsedMs={}",
+                        populated, (System.nanoTime() - startNs) / 1_000_000L);
+                return populated;
+            }
+            if (System.nanoTime() >= deadline) {
+                LOGGER.warn("ChunkSystem spawn grid POPULATED wait timed out before Done: "
+                        + "populated={}/625 elapsedMs={} (startup proceeds degraded)",
+                        populated, (System.nanoTime() - startNs) / 1_000_000L);
+                return populated;
+            }
+            if (!helpOneTask()) {
+                try {
+                    Thread.sleep(1L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return countSpawnGridPopulated(spawnX, spawnZ);
+                }
+            }
+        }
+    }
+
     /**
      * Neighbourhood populated query for the strict save guard
      * (q-superchunk-port-0397, census301 Phase 1A unit D): true iff no
